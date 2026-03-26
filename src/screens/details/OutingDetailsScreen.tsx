@@ -69,6 +69,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const outing = useAppStore((s) => s.outings.find((item) => item.id === outingId));
   const getOutingStatus = useAppStore((s) => s.getOutingStatus);
   const isUserInvited = useAppStore((s) => s.isUserInvited);
+  const outingParticipants = useAppStore((s) => s.outingParticipants);
   const rsvpOuting = useAppStore((s) => s.rsvpOuting);
   const acceptInvitation = useAppStore((s) => s.acceptInvitation);
   const getPendingOutingRequests = useAppStore((s) => s.getPendingOutingRequests);
@@ -90,6 +91,11 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const invited = outing ? isUserInvited(outing.id, currentUserId) : false;
   const pendingRequests = outing ? getPendingOutingRequests(outing.id) : [];
   const isHost = outing ? outing.createdBy === currentUserId : false;
+
+  const participantMap = outing ? (outingParticipants[outing.id] || {}) : {};
+  const confirmedIds = Object.entries(participantMap)
+    .filter(([, status]) => status === 'confirmed')
+    .map(([id]) => Number(id));
 
   useEffect(() => {
     if (!notice) return;
@@ -258,9 +264,9 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           </View>
           
           <Pressable onPress={() => setAttendeesVisible(true)} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: sp.sm }}>
-            {(outing.invitedUserIds?.length || 0) > 0 ? (
+            {confirmedIds.length > 0 ? (
               <View style={{ flexDirection: 'row', marginRight: 12 }}>
-                {outing.invitedUserIds.slice(0, 5).map((id, i) => {
+                {confirmedIds.slice(0, 5).map((id, i) => {
                   const person = PEOPLE.find(p => p.id === id);
                   if (!person) return null;
                   return (
@@ -366,7 +372,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
               </Pressable>
             </View>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: sp.md, paddingBottom: 40 }}>
-              {outing.invitedUserIds?.map(uid => {
+              {confirmedIds.map(uid => {
                 const person = PEOPLE.find(p => p.id === uid);
                 if (!person) return null;
                 return (

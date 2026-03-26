@@ -3,7 +3,7 @@ import { EventItem, EVENTS, Group, GROUPS, PEOPLE } from '../data/mock';
 
 export type OutingVisibility = 'public' | 'private';
 export type JoinMode = 'instant' | 'host_review';
-export type ParticipantStatus = 'invited' | 'pending' | 'confirmed';
+export type ParticipantStatus = 'invited' | 'pending' | 'confirmed' | 'attended' | 'missed' | 'cancelled';
 export type ProfileVisibility = 'public' | 'private';
 export type NotificationType =
   | 'follow'
@@ -43,6 +43,7 @@ export interface DirectMessage {
   fromUserId: number;
   text: string;
   time: string;
+  read?: boolean;
 }
 
 export interface DirectConversation {
@@ -50,6 +51,7 @@ export interface DirectConversation {
   userId: number;
   messages: DirectMessage[];
   updatedAt: number;
+  unreadCount?: number;
 }
 
 export interface ChatGroupThread {
@@ -59,6 +61,15 @@ export interface ChatGroupThread {
   messages: DirectMessage[];
   createdBy: number;
   updatedAt: number;
+  unreadCount?: number;
+}
+
+export interface MockIncomingRequest {
+  id: number;
+  userId: number;
+  type: 'chat' | 'note';
+  text?: string;
+  time: string;
 }
 
 export interface NotificationItem {
@@ -69,6 +80,8 @@ export interface NotificationItem {
   read: boolean;
   userId?: number;
   outingId?: number;
+  groupId?: number;
+  chatId?: number;
 }
 
 interface CreateOutingPayload {
@@ -98,6 +111,11 @@ interface ProfileSummary {
   city: string;
   memberSince: string;
   recent: { event: string; pts: number; date: string }[];
+  bio: string;
+  activities: string[];
+  email?: string;
+  mobile?: string;
+  discover?: string;
 }
 
 interface AppState {
@@ -121,7 +139,9 @@ interface AppState {
   notifications: NotificationItem[];
   directConversations: DirectConversation[];
   chatGroups: ChatGroupThread[];
+  incomingRequests: MockIncomingRequest[];
   setOnboardingComplete: (value: boolean) => void;
+  completeOnboarding: (data: { name: string; email: string; mobile: string; activities: string[]; discover: string }) => void;
   getProfile: () => ProfileSummary;
   updateProfile: (patch: Partial<ProfileSummary>) => void;
   createOuting: (payload: CreateOutingPayload) => { outingId: number; groupId: number };
@@ -140,6 +160,7 @@ interface AppState {
   getFollowState: (targetId: number) => 'following' | 'requested' | 'follow';
   isFriend: (targetId: number) => boolean;
   openDirectConversation: (targetId: number, userId?: number) => number;
+  createDirectConversation: (targetId: number, userId?: number) => number;
   sendDirectMessage: (conversationId: number, text: string, userId?: number) => DirectMessageSendStatus;
   createChatGroup: (name: string, memberIds: number[], userId?: number) => CreateChatGroupResult;
   sendGroupMessage: (groupId: number, text: string, userId?: number) => GroupMessageSendStatus;
@@ -154,8 +175,15 @@ interface AppState {
   reportUser: (targetId: number) => 'reported';
   isBlocked: (targetId: number) => boolean;
   isMuted: (targetId: number) => boolean;
+  acceptChatRequest: (requestId: number) => void;
+  declineChatRequest: (requestId: number) => void;
+  markConversationRead: (id: number, type: 'direct' | 'group') => void;
   markNotificationRead: (id: number) => void;
   markAllNotificationsRead: () => void;
+  getMyUpcomingOutings: () => Outing[];
+  getMyPendingOutings: () => Outing[];
+  getMyHostedOutings: () => Outing[];
+  getMyPastOutings: () => Outing[];
 }
 
 const initialOutings: Outing[] = EVENTS.map((event, idx) => ({
@@ -241,16 +269,18 @@ const initialDirectConversations: DirectConversation[] = [
     id: 1,
     userId: 2,
     updatedAt: Date.now() - 1000 * 60 * 25,
+    unreadCount: 0,
     messages: [
-      { id: nextId(), fromUserId: 2, text: 'Morning run tomorrow?', time: '10:30' },
-      { id: nextId(), fromUserId: 1, text: 'Yes, see you at 6.', time: '10:32' },
+      { id: nextId(), fromUserId: 2, text: 'Morning run tomorrow?', time: '10:30', read: true },
+      { id: nextId(), fromUserId: 1, text: 'Yes, see you at 6.', time: '10:32', read: true },
     ],
   },
   {
     id: 2,
     userId: 4,
     updatedAt: Date.now() - 1000 * 60 * 60 * 12,
-    messages: [{ id: nextId(), fromUserId: 4, text: 'Chess group is meeting on Saturday.', time: 'Yesterday' }],
+    unreadCount: 1,
+    messages: [{ id: nextId(), fromUserId: 4, text: 'Chess group is meeting on Saturday.', time: 'Yesterday', read: false }],
   },
 ];
 
@@ -261,11 +291,17 @@ const initialChatGroups: ChatGroupThread[] = [
     memberIds: [1, 2, 4],
     createdBy: 1,
     updatedAt: Date.now() - 1000 * 60 * 60 * 2,
+    unreadCount: 2,
     messages: [
-      { id: nextId(), fromUserId: 2, text: 'Carpool from Koregaon Park?', time: '09:05' },
-      { id: nextId(), fromUserId: 1, text: 'Yes. I can pick up two people.', time: '09:10' },
+      { id: nextId(), fromUserId: 2, text: 'Carpool from Koregaon Park?', time: '09:05', read: false },
+      { id: nextId(), fromUserId: 1, text: 'Yes. I can pick up two people.', time: '09:10', read: true },
     ],
   },
+];
+
+const initialIncomingRequests: MockIncomingRequest[] = [
+  { id: 1, userId: 3, type: 'note', text: 'Hey Manas, I saw you at the tennis match. Want to rally sometime?', time: '2 hours ago' },
+  { id: 2, userId: 5, type: 'chat', time: 'Yesterday' },
 ];
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -288,6 +324,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       { event: '3-session streak', pts: 30, date: 'Yesterday' },
       { event: 'Vouched by member', pts: 25, date: 'Monday' },
     ],
+    bio: 'Outdoor enthusiast. Let’s explore!',
+    activities: [],
+    email: '',
+    mobile: '',
   },
   groups: GROUPS,
   outings: initialOutings,
@@ -306,8 +346,29 @@ export const useAppStore = create<AppState>((set, get) => ({
   notifications: initialNotifications,
   directConversations: initialDirectConversations,
   chatGroups: initialChatGroups,
+  incomingRequests: initialIncomingRequests,
 
   setOnboardingComplete: (value) => set({ onboardingComplete: value }),
+
+  completeOnboarding: (data) => {
+    set((state) => ({
+      onboardingComplete: true,
+      profile: {
+        ...state.profile,
+        name: data.name,
+        initials: data.name
+          .split(' ')
+          .map((n) => n[0])
+          .join('')
+          .toUpperCase(),
+        email: data.email,
+        mobile: data.mobile,
+        activities: data.activities,
+        discover: data.discover,
+        bio: `I'm interested in ${data.activities.join(', ')}. Let's connect!`,
+      },
+    }));
+  },
 
   getProfile: () => get().profile,
 
@@ -369,11 +430,28 @@ export const useAppStore = create<AppState>((set, get) => ({
       outingParticipants[outingId][userId] = 'invited';
     });
 
+    const newChatGroup: ChatGroupThread = {
+      id: targetGroupId,
+      name: groupName,
+      memberIds: [state.currentUserId, ...payload.invitedUserIds],
+      messages: [
+        {
+          id: nextId(),
+          fromUserId: state.currentUserId,
+          text: `Created the ${payload.title} outing. Let's plan!`,
+          time: timeLabel(),
+        }
+      ],
+      createdBy: state.currentUserId,
+      updatedAt: Date.now(),
+    };
+
     set({
       groups,
       groupMembers,
       outings: [newOuting, ...state.outings],
       outingParticipants,
+      chatGroups: [newChatGroup, ...state.chatGroups],
       notifications: [
         {
           id: nextId(),
@@ -688,8 +766,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (uid !== state.currentUserId) return -1;
     const existing = state.directConversations.find((conversation) => conversation.userId === targetId);
     if (existing) return existing.id;
-    const nextConversationId = Math.max(...state.directConversations.map((conversation) => conversation.id), 0) + 1;
-    const updatedAt = nextUpdatedAt(Math.max(...state.directConversations.map((conversation) => conversation.updatedAt), 0));
+    return -1; // P0-013 Fix: Do not auto-create empty threads
+  },
+
+  createDirectConversation: (targetId, userId) => {
+    const state = get();
+    const uid = userId || state.currentUserId;
+    if (uid !== state.currentUserId) return -1;
+    let existing = state.directConversations.find((c) => c.userId === targetId);
+    if (existing) return existing.id;
+
+    const nextConversationId = Math.max(...state.directConversations.map((c) => c.id), 0) + 1;
+    const updatedAt = nextUpdatedAt(Math.max(...state.directConversations.map((c) => c.updatedAt), 0));
     const newConversation: DirectConversation = {
       id: nextConversationId,
       userId: targetId,
@@ -715,6 +803,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       fromUserId: uid,
       text: content,
       time: timeLabel(),
+      read: false,
     };
     const updatedAt = nextUpdatedAt(Math.max(...state.directConversations.map((conversation) => conversation.updatedAt), 0));
     const updated = state.directConversations
@@ -784,6 +873,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       fromUserId: uid,
       text: content,
       time: timeLabel(),
+      read: false,
     };
     const updatedAt = nextUpdatedAt(Math.max(...state.chatGroups.map((group) => group.updatedAt), 0));
     const updated = state.chatGroups
@@ -791,6 +881,25 @@ export const useAppStore = create<AppState>((set, get) => ({
       .sort((a, b) => (b.updatedAt - a.updatedAt) || (b.id - a.id));
     set({ chatGroups: updated });
     return 'sent';
+  },
+
+  markConversationRead: (id, type) => {
+    const state = get();
+    if (type === 'direct') {
+      const updated = state.directConversations.map((c) => {
+        if (c.id !== id) return c;
+        const readMessages = c.messages.map(m => ({ ...m, read: true }));
+        return { ...c, unreadCount: 0, messages: readMessages };
+      });
+      set({ directConversations: updated });
+    } else {
+      const updated = state.chatGroups.map((g) => {
+        if (g.id !== id) return g;
+        const readMessages = g.messages.map(m => ({ ...m, read: true }));
+        return { ...g, unreadCount: 0, messages: readMessages };
+      });
+      set({ chatGroups: updated });
+    }
   },
 
   joinGroup: (groupId, userId) => {
@@ -907,7 +1016,36 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   isBlocked: (targetId) => get().blockedUsers.includes(targetId),
-  isMuted: (targetId) => get().mutedUsers.includes(targetId),
+  isMuted: (targetId) => {
+    return get().mutedUsers.includes(targetId);
+  },
+
+  acceptChatRequest: (requestId) => {
+    const state = get();
+    const req = state.incomingRequests.find((r) => r.id === requestId);
+    if (!req) return;
+    
+    const nextConversationId = Math.max(...state.directConversations.map((c) => c.id), 0) + 1;
+    const updatedAt = nextUpdatedAt(Math.max(...state.directConversations.map((c) => c.updatedAt), 0));
+    const newConversation: DirectConversation = {
+      id: nextConversationId,
+      userId: req.userId,
+      messages: req.text ? [{ id: nextId(), fromUserId: req.userId, text: req.text, time: timeLabel(), read: true }] : [],
+      updatedAt,
+    };
+    
+    set({
+      incomingRequests: state.incomingRequests.filter((r) => r.id !== requestId),
+      directConversations: sortThreadsByRecent([newConversation, ...state.directConversations]),
+    });
+  },
+
+  declineChatRequest: (requestId) => {
+    const state = get();
+    set({
+      incomingRequests: state.incomingRequests.filter((r) => r.id !== requestId),
+    });
+  },
 
   markNotificationRead: (id) => {
     const state = get();
@@ -921,6 +1059,40 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       notifications: state.notifications.map((item) => ({ ...item, read: true })),
     });
+  },
+
+  getMyUpcomingOutings: () => {
+    const state = get();
+    const now = new Date();
+    return state.outings.filter((o) => {
+      const status = state.outingParticipants[o.id]?.[state.currentUserId];
+      if (status !== 'confirmed') return false;
+      return new Date(o.date) >= now;
+    }).sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+  },
+
+  getMyPendingOutings: () => {
+    const state = get();
+    return state.outings.filter((o) => {
+      const status = state.outingParticipants[o.id]?.[state.currentUserId];
+      return status === 'pending';
+    });
+  },
+
+  getMyHostedOutings: () => {
+    const state = get();
+    return state.outings.filter((o) => o.createdBy === state.currentUserId)
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  },
+
+  getMyPastOutings: () => {
+    const state = get();
+    const now = new Date();
+    return state.outings.filter((o) => {
+      const status = state.outingParticipants[o.id]?.[state.currentUserId];
+      if (!status || status === 'pending' || status === 'invited') return false;
+      return new Date(o.date) < now;
+    }).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   },
 }));
 

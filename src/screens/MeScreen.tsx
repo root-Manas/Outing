@@ -6,7 +6,7 @@ import { skillInfo } from '../data/mock';
 import { NeoCard } from '../components/NeoCard';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
-import { PtsTag, SkillTag } from '../components/Tags';
+import { PtsTag, SkillTag, ActTag } from '../components/Tags';
 import { useAppStore } from '../store/appStore';
 import { CustomPrompt } from '../components/CustomPrompt';
 
@@ -37,12 +37,32 @@ export function MeScreen({ navigation }: any) {
             <View style={{ flex: 1 }}>
               <Syne size={24} style={{ color: t.text, marginBottom: 4 }}>{profile.name}</Syne>
               <Sans size={12} color={t.textDim} style={{ marginBottom: 8 }}>{profile.city} · Member since {profile.memberSince}</Sans>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
                 <SkillTag level={profile.skill} />
                 <PtsTag pts={profile.points} />
+                <Pressable onPress={() => navigation.navigate('EditProfile')} style={{ marginLeft: 'auto', paddingHorizontal: 12, paddingVertical: 6, borderWidth: 2, borderColor: t.text, backgroundColor: t.surfaceHigh }}>
+                  <Sans size={10} weight="700" color={t.text}>EDIT</Sans>
+                </Pressable>
               </View>
             </View>
           </View>
+          
+          {profile.bio ? (
+            <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border }}>
+              <Sans size={13} color={t.textSub} style={{ lineHeight: 18 }}>{profile.bio}</Sans>
+            </View>
+          ) : null}
+
+          {profile.activities.length > 0 ? (
+            <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {profile.activities.map((act) => (
+                  <ActTag key={act} id={act} />
+                ))}
+              </View>
+            </View>
+          ) : null}
+
           <View style={{ paddingHorizontal: sp.md, paddingVertical: 12 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
               <Sans size={11} color={t.textMute}>Level Progress</Sans>
@@ -118,32 +138,18 @@ export function MeScreen({ navigation }: any) {
         </NeoCard>
 
         <NeoCard style={{ padding: 0 }}>
-          {['Edit Profile', 'Notifications', 'Privacy & Safety', 'Help & Support', 'Sign Out'].map((item, i, arr) => (
+          {[
+            { label: 'My Outings', action: () => navigation.navigate('MyOutings') },
+            { label: 'Notifications', action: () => navigation.navigate('Notifications') },
+            { label: 'Sign Out', action: () => setPrompt({ visible: true, title: 'Sign out', message: 'Sign-out flow will be connected to auth in the next backend pass.' }) },
+          ].map((item, i, arr) => (
             <Pressable
-              key={item}
-              onPress={() => {
-                if (item === 'Notifications') {
-                  navigation.navigate('Notifications');
-                  return;
-                }
-                if (item === 'Sign Out') {
-                  setPrompt({
-                    visible: true,
-                    title: 'Sign out',
-                    message: 'Sign-out flow will be connected to auth in the next backend pass.',
-                  });
-                  return;
-                }
-                setPrompt({
-                  visible: true,
-                  title: item,
-                  message: `${item} is now wired and ready for backend/API integration.`,
-                });
-              }}
+              key={item.label}
+              onPress={item.action}
               style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: sp.md, paddingVertical: 14, borderBottomWidth: i < arr.length - 1 ? 1 : 0, borderBottomColor: t.border }}
             >
-              <Sans size={14} weight={item === 'Sign Out' ? '700' : '500'} color={item === 'Sign Out' ? t.danger : t.text}>{item}</Sans>
-              {item !== 'Sign Out' ? <Text style={{ color: t.textDim, fontSize: 17 }}>›</Text> : null}
+              <Sans size={14} weight={item.label === 'Sign Out' ? '700' : '500'} color={item.label === 'Sign Out' ? t.danger : t.text}>{item.label}</Sans>
+              {item.label !== 'Sign Out' ? <Text style={{ color: t.textDim, fontSize: 17 }}>›</Text> : null}
             </Pressable>
           ))}
         </NeoCard>

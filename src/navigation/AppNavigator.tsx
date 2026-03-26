@@ -15,7 +15,8 @@ import { CreateOutingScreen } from '../screens/CreateOutingScreen';
 import { CreateChatGroupScreen } from '../screens/CreateChatGroupScreen';
 import { SearchOverlayScreen } from '../screens/SearchOverlayScreen';
 import { NotificationsScreen } from '../screens/NotificationsScreen';
-import { GlobalActivityScreen } from '../screens/GlobalActivityScreen';
+import { MyOutingsScreen } from '../screens/MyOutingsScreen';
+import { EditProfileScreen } from '../screens/EditProfileScreen';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -41,22 +42,12 @@ function BottomTabBar({ state, navigation }: any) {
     closeCreate();
     navigation.navigate('FeedTab', { openComposer: true });
   };
-  const openCreateChatGroup = () => {
-    closeCreate();
-    navigation.getParent()?.navigate('CreateChatGroup');
-  };
-  const openInviteInSearch = () => {
-    closeCreate();
-    navigation.getParent()?.navigate('CreateChatGroup');
-  };
   const activeTabName = tabs[state.index]?.name;
   const showFloatingCreate = activeTabName === 'OutingsTab' || activeTabName === 'FeedTab';
 
   const actionsByTab: Record<string, { label: string; run: () => void }[]> = {
     OutingsTab: [{ label: 'Create Outing', run: openCreateOuting }],
     FeedTab: [{ label: 'Create Post', run: openCreatePost }],
-    SearchTab: [{ label: 'Create Outing', run: openCreateOuting }, { label: 'Invite People', run: openInviteInSearch }],
-    ChatTab: [{ label: 'Create Chat Group', run: openCreateChatGroup }],
     MeTab: [],
   };
   const activeActions = actionsByTab[activeTabName] || [];
@@ -185,9 +176,9 @@ export function AppNavigator() {
       <Stack.Screen name="UserDetails" component={UserDetailsScreen} />
       <Stack.Screen name="CreateOuting" component={CreateOutingScreen} />
       <Stack.Screen name="CreateChatGroup" component={CreateChatGroupScreen} />
-      <Stack.Screen name="SearchOverlay" component={SearchOverlayScreen} />
       <Stack.Screen name="Notifications" component={NotificationsScreen} />
-      <Stack.Screen name="GlobalActivity" component={GlobalActivityScreen} />
+      <Stack.Screen name="MyOutings" component={MyOutingsScreen} />
+      <Stack.Screen name="EditProfile" component={EditProfileScreen} />
     </Stack.Navigator>
   );
 }

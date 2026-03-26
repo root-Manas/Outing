@@ -54,7 +54,7 @@ function AllSetScreen({ onDone }: { onDone: () => void }) {
 }
 
 // ─── Main Onboarding ───
-export function OnboardingScreen({ onDone }: { onDone: () => void }) {
+export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
   const { t } = useTheme();
   const [step, setStep] = useState(0);
   const [form, setForm] = useState({
@@ -85,7 +85,7 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }) {
   const toggleAct = (id: string) =>
     set('activities', form.activities.includes(id) ? form.activities.filter((x) => x !== id) : [...form.activities, id]);
 
-  if (allSet) return <AllSetScreen onDone={onDone} />;
+  if (allSet) return <AllSetScreen onDone={() => onDone(form)} />;
 
   const discoverOpts = [
     { id: 'everyone', label: 'Everyone on Outing',        sub: 'Maximum visibility in your area' },

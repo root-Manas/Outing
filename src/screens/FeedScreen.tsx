@@ -55,6 +55,7 @@ const inferMediaKind = (mimeType?: string | null, uri?: string | null): Exclude<
 export function FeedScreen({ route, navigation }: any) {
   const { t } = useTheme();
   const [posts, setPosts] = useState<Post[]>(MOCK_POSTS);
+  const [lane, setLane] = useState<'foryou' | 'following' | 'nearby'>('foryou');
   const [liked, setLiked] = useState<Record<number, boolean>>({});
   const [commentsByPost, setCommentsByPost] = useState<Record<number, FeedComment[]>>({});
   const [commentVotes, setCommentVotes] = useState<Record<number, -1 | 0 | 1>>({});
@@ -84,6 +85,7 @@ export function FeedScreen({ route, navigation }: any) {
   const getFollowState = useAppStore((s) => s.getFollowState);
   const followUser = useAppStore((s) => s.followUser);
   const currentUserId = useAppStore((s) => s.currentUserId);
+  const outingParticipants = useAppStore((s) => s.outingParticipants);
   const profileCity = useAppStore((s) => s.profile.city);
   const outings = useAppStore((s) => s.outings);
   const groups = useAppStore((s) => s.groups);
@@ -146,6 +148,30 @@ export function FeedScreen({ route, navigation }: any) {
   }, []);
 
   const currentUser = useMemo(() => PEOPLE.find((person) => person.id === currentUserId), [currentUserId]);
+
+  const visiblePosts = useMemo(() => {
+    let list = [...posts];
+    if (lane === 'following') {
+      const followingNames = PEOPLE.filter(p => getFollowState(p.id) === 'following').map(p => p.name);
+      list = list.filter(p => followingNames.includes(p.user) || p.user === currentUser?.name);
+      // Chronological (using mock ID as proxy for recentness for now)
+      list.sort((a, b) => b.id - a.id);
+    } else if (lane === 'nearby') {
+      // Sort strictly by geo-proximity
+      list = list.filter(p => {
+        const author = peopleByName.get(p.user);
+        return author ? author.distance <= 15 : false;
+      }).sort((a, b) => {
+        const dA = peopleByName.get(a.user)?.distance || 99;
+        const dB = peopleByName.get(b.user)?.distance || 99;
+        return dA - dB;
+      });
+    } else {
+      // For You: Algorithmic relevance blend (approximated by likes density + recency)
+      list.sort((a, b) => (b.likes + (b.comments * 2)) - (a.likes + (a.comments * 2)));
+    }
+    return list;
+  }, [posts, lane, getFollowState, peopleByName, currentUser]);
 
   const resetComposer = () => {
     setComposerMode('post');
@@ -396,6 +422,17 @@ export function FeedScreen({ route, navigation }: any) {
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header wordmark />
+      
+      <View style={{ flexDirection: 'row', paddingHorizontal: sp.lg, paddingTop: sp.md, borderBottomWidth: 1, borderBottomColor: t.border }}>
+        {(['following', 'foryou', 'nearby'] as const).map((l) => (
+          <Pressable key={l} onPress={() => setLane(l)} style={{ flex: 1, alignItems: 'center', paddingVertical: 12, borderBottomWidth: 2, borderBottomColor: lane === l ? t.text : 'transparent' }}>
+            <Syne size={13} style={{ color: lane === l ? t.text : t.textMute }}>
+              {l === 'foryou' ? 'For You' : l === 'following' ? 'Following' : 'Nearby'}
+            </Syne>
+          </Pressable>
+        ))}
+      </View>
+
       <ScrollView contentContainerStyle={{ padding: sp.lg, paddingBottom: 120 }}>
         {/* Inline Compose Strip */}
         <Pressable onPress={() => setComposeVisible(true)} style={{ marginBottom: sp.lg, borderWidth: 2, borderColor: t.border, backgroundColor: t.surface, padding: sp.md, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -406,7 +443,7 @@ export function FeedScreen({ route, navigation }: any) {
         </Pressable>
 
         <View style={{ marginBottom: sp.md }}>
-          {posts.map((post, index) => {
+          {visiblePosts.map((post, index) => {
             const isLiked = liked[post.id];
             const saved = isPostSaved(post.id);
             const author = peopleByName.get(post.user);
@@ -479,14 +516,20 @@ export function FeedScreen({ route, navigation }: any) {
                       </View>
                       <View style={{ paddingHorizontal: sp.md, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: t.border }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                          {(relatedOuting.invitedUserIds || []).slice(0, 3).map((id, i) => {
-                            const p = PEOPLE.find(x => x.id === id);
-                            return p ? (
-                              <View key={p.id} style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.bg, marginLeft: i > 0 ? -8 : 0, alignItems: 'center', justifyContent: 'center', zIndex: 10 - i }}>
-                                <Sans size={9} weight="700" color={t.text}>{p.avatar}</Sans>
-                              </View>
-                            ) : null;
-                          })}
+                          {(() => {
+                            const participantMap = outingParticipants[relatedOuting.id] || {};
+                            const confirmedIds = Object.entries(participantMap)
+                              .filter(([, status]) => status === 'confirmed')
+                              .map(([id]) => Number(id));
+                            return confirmedIds.slice(0, 3).map((id, i) => {
+                              const p = PEOPLE.find(x => x.id === id);
+                              return p ? (
+                                <View key={p.id} style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.bg, marginLeft: i > 0 ? -8 : 0, alignItems: 'center', justifyContent: 'center', zIndex: 10 - i }}>
+                                  <Sans size={9} weight="700" color={t.text}>{p.avatar}</Sans>
+                                </View>
+                              ) : null;
+                            });
+                          })()}
                           <Sans size={12} color={t.textMute} style={{ marginLeft: 8 }}>
                             {relatedOuting.attendees > 0 ? `${relatedOuting.attendees} going` : 'Be the first'}
                           </Sans>

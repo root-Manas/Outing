@@ -9,7 +9,7 @@ import { SkillTag } from '../components/Tags';
 import { NeoBtn } from '../components/NeoBtn';
 import { ChatRequestStatus, DirectMessageSendStatus, GroupMessageSendStatus, SendNoteStatus, useAppStore } from '../store/appStore';
 
-type ActiveThread = { type: 'direct' | 'group'; id: number } | null;
+type ActiveThread = { type: 'direct' | 'group' | 'user'; id: number } | null;
 
 const chatRequestStatusNotice = (status: ChatRequestStatus) => {
   if (status === 'requested') return 'Chat request sent.';
@@ -53,12 +53,18 @@ export function ChatScreen({ route, navigation }: any) {
   const requestChat = useAppStore((s) => s.requestChat);
   const sendNote = useAppStore((s) => s.sendNote);
   const openDirectConversation = useAppStore((s) => s.openDirectConversation);
+  const createDirectConversation = useAppStore((s) => s.createDirectConversation);
   const sendDirectMessage = useAppStore((s) => s.sendDirectMessage);
   const sendGroupMessage = useAppStore((s) => s.sendGroupMessage);
+  const markConversationRead = useAppStore((s) => s.markConversationRead);
   const directConversations = useAppStore((s) => s.directConversations);
   const chatGroups = useAppStore((s) => s.chatGroups);
+  const incomingRequests = useAppStore((s) => s.incomingRequests);
+  const acceptChatRequest = useAppStore((s) => s.acceptChatRequest);
+  const declineChatRequest = useAppStore((s) => s.declineChatRequest);
 
   const [active, setActive] = useState<ActiveThread>(null);
+  const [tab, setTab] = useState<'direct' | 'groups' | 'requests'>('direct');
   const [input, setInput] = useState('');
   const [search, setSearch] = useState('');
   const [noteVisible, setNoteVisible] = useState(false);
@@ -79,9 +85,17 @@ export function ChatScreen({ route, navigation }: any) {
       const directId = openDirectConversation(userId);
       if (directId > 0) {
         setActive({ type: 'direct', id: directId });
+      } else {
+        setActive({ type: 'user', id: userId });
       }
     }
   }, [groupId, openDirectConversation, userId]);
+
+  useEffect(() => {
+    if (active && (active.type === 'direct' || active.type === 'group')) {
+      markConversationRead(active.id, active.type);
+    }
+  }, [active, markConversationRead]);
 
   const directRows = useMemo(
     () =>
@@ -97,6 +111,7 @@ export function ChatScreen({ route, navigation }: any) {
           preview: lastMessage?.text || 'Start a conversation',
           time: lastMessage?.time || '',
           updatedAt: conversation.updatedAt,
+          unreadCount: conversation.unreadCount || 0,
         };
       }),
     [directConversations],
@@ -117,12 +132,21 @@ export function ChatScreen({ route, navigation }: any) {
             preview: lastMessage?.text || 'Group created',
             time: lastMessage?.time || '',
             updatedAt: group.updatedAt,
+            unreadCount: group.unreadCount || 0,
           };
         }),
     [chatGroups, currentUserId],
   );
 
-  const listRows = [...directRows, ...groupRows]
+  const visibleDirectRows = directRows
+    .filter((row) => {
+      if (!search.trim()) return true;
+      const q = search.trim().toLowerCase();
+      return row.name.toLowerCase().includes(q) || row.preview.toLowerCase().includes(q);
+    })
+    .sort((a, b) => (b.updatedAt - a.updatedAt) || (b.id - a.id));
+
+  const visibleGroupRows = groupRows
     .filter((row) => {
       if (!search.trim()) return true;
       const q = search.trim().toLowerCase();
@@ -132,7 +156,7 @@ export function ChatScreen({ route, navigation }: any) {
 
   const activeDirect = active?.type === 'direct' ? directConversations.find((conversation) => conversation.id === active.id) : null;
   const activeGroup = active?.type === 'group' ? chatGroups.find((group) => group.id === active.id) : null;
-  const activeDirectUser = activeDirect ? PEOPLE.find((person) => person.id === activeDirect.userId) : null;
+  const activeDirectUser = active?.type === 'user' ? PEOPLE.find(p => p.id === active.id) : (activeDirect ? PEOPLE.find((person) => person.id === activeDirect.userId) : null);
   const canDirectMessage = activeDirectUser ? canMessageUser(activeDirectUser.id) : true;
 
   const activeMessages = active?.type === 'group' ? activeGroup?.messages || [] : activeDirect?.messages || [];
@@ -148,6 +172,14 @@ export function ChatScreen({ route, navigation }: any) {
         pushNotice(groupSendStatusNotice(status));
         return;
       }
+    } else if (active.type === 'user') {
+      const conversationId = createDirectConversation(active.id);
+      const status = sendDirectMessage(conversationId, input);
+      if (status !== 'sent') {
+        pushNotice(directSendStatusNotice(status));
+        return;
+      }
+      setActive({ type: 'direct', id: conversationId });
     } else {
       const status = sendDirectMessage(active.id, input);
       if (status !== 'sent') {
@@ -170,7 +202,7 @@ export function ChatScreen({ route, navigation }: any) {
               <View style={{ backgroundColor: message.fromUserId === currentUserId ? t.text : t.surface, borderWidth: 2, borderColor: message.fromUserId === currentUserId ? t.text : t.border, shadowColor: t.shadow, shadowOffset: { width: 2, height: 2 }, shadowOpacity: 1, shadowRadius: 0, elevation: 2, paddingHorizontal: 14, paddingVertical: 10, maxWidth: '75%' }}>
                 <Sans size={14} color={message.fromUserId === currentUserId ? t.bg : t.text} style={{ lineHeight: 21 }}>{message.text}</Sans>
                 <Sans size={10} color={message.fromUserId === currentUserId ? `${t.bg}80` : t.textDim} style={{ marginTop: sp.xs, textAlign: message.fromUserId === currentUserId ? 'right' : 'left' }}>
-                  {message.time}
+                  {message.time} {message.fromUserId === currentUserId ? (message.read ? '• Read' : '• Delivered') : ''}
                 </Sans>
               </View>
             </View>
@@ -182,7 +214,7 @@ export function ChatScreen({ route, navigation }: any) {
           ) : null}
         </ScrollView>
 
-        {active.type === 'direct' && !canDirectMessage ? (
+        {(active.type === 'direct' || active.type === 'user') && !canDirectMessage ? (
           <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: t.bg, borderTopWidth: 2, borderTopColor: t.border, padding: sp.lg }}>
             <Sans size={12} color={t.textSub} style={{ marginBottom: 10 }}>
               This account is private. Send a request to chat, or share a short note.
@@ -270,30 +302,128 @@ export function ChatScreen({ route, navigation }: any) {
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header wordmark showNotification={false} />
-      <View style={{ paddingHorizontal: sp.lg, paddingVertical: sp.md, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-        <TextInput value={search} onChangeText={setSearch} placeholder="Search friends and chats..." placeholderTextColor={t.textDim} style={{ flex: 1, backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, paddingHorizontal: sp.md, paddingVertical: 8, borderRadius: 20, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 13 }} />
-        <Pressable onPress={() => navigation.getParent()?.navigate('CreateChatGroup')} style={{ backgroundColor: t.text, borderWidth: 2, borderColor: t.text, paddingHorizontal: 12, paddingVertical: 10 }}>
-          <Sans size={11} weight="700" color={t.bg}>+ Chat Group</Sans>
-        </Pressable>
+      
+      <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: t.border }}>
+        {(['direct', 'groups', 'requests'] as const).map((tId) => {
+          const isActive = tab === tId;
+          const display = tId === 'requests' && incomingRequests.length > 0 ? `Requests (${incomingRequests.length})` : tId.charAt(0).toUpperCase() + tId.slice(1);
+          return (
+            <Pressable key={tId} onPress={() => setTab(tId)} style={{ flex: 1, alignItems: 'center', paddingVertical: 14, borderBottomWidth: 2, borderBottomColor: isActive ? t.text : 'transparent' }}>
+              <Syne size={13} style={{ color: isActive ? t.text : t.textDim }}>{display}</Syne>
+            </Pressable>
+          );
+        })}
       </View>
 
+      {tab !== 'requests' && (
+        <View style={{ paddingHorizontal: sp.lg, paddingVertical: sp.md, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+          <TextInput value={search} onChangeText={setSearch} placeholder={tab === 'direct' ? "Search friends..." : "Search groups..."} placeholderTextColor={t.textDim} style={{ flex: 1, backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, paddingHorizontal: sp.md, paddingVertical: 8, borderRadius: 20, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 13 }} />
+          {tab === 'groups' && (
+            <Pressable onPress={() => navigation.getParent()?.navigate('CreateChatGroup')} style={{ backgroundColor: t.text, borderWidth: 2, borderColor: t.text, paddingHorizontal: 12, paddingVertical: 10 }}>
+              <Sans size={11} weight="700" color={t.bg}>+ Group</Sans>
+            </Pressable>
+          )}
+        </View>
+      )}
+
       <ScrollView contentContainerStyle={{ paddingBottom: 100, paddingTop: 8 }}>
-        {listRows.map((conversation) => (
-          <Pressable key={`${conversation.type}-${conversation.id}`} onPress={() => setActive({ type: conversation.type, id: conversation.id })} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginHorizontal: sp.lg, marginBottom: 10, paddingHorizontal: sp.md, paddingVertical: 13, borderWidth: 2, borderColor: t.border, borderLeftWidth: 5, borderLeftColor: t.text, backgroundColor: t.surface }}>
-            <View style={{ width: 44, height: 44, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center', shadowColor: t.shadow, shadowOffset: { width: 2, height: 2 }, shadowOpacity: 1, shadowRadius: 0, elevation: 2 }}>
-              <Syne size={11} style={{ color: t.text }}>{conversation.avatar}</Syne>
+        {tab === 'direct' && (
+          visibleDirectRows.length > 0 ? visibleDirectRows.map((conversation) => (
+            <Pressable key={`direct-${conversation.id}`} onPress={() => setActive({ type: 'direct', id: conversation.id })} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginHorizontal: sp.lg, marginBottom: 10, paddingHorizontal: sp.md, paddingVertical: 13, borderWidth: 2, borderColor: t.border, borderLeftWidth: 5, borderLeftColor: t.text, backgroundColor: t.surface }}>
+              <View style={{ width: 44, height: 44, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center', shadowColor: t.shadow, shadowOffset: { width: 2, height: 2 }, shadowOpacity: 1, shadowRadius: 0, elevation: 2 }}>
+                <Syne size={11} style={{ color: t.text }}>{conversation.avatar}</Syne>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Syne size={14} style={{ color: t.text, marginBottom: 3 }}>{conversation.name}</Syne>
+                <Sans size={12} weight={conversation.unreadCount > 0 ? "700" : "400"} color={conversation.unreadCount > 0 ? t.text : t.textDim} numberOfLines={1}>{conversation.preview}</Sans>
+              </View>
+              <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                <Sans size={11} color={conversation.unreadCount > 0 ? t.text : t.textDim}>{conversation.time}</Sans>
+                {conversation.unreadCount > 0 ? (
+                  <View style={{ backgroundColor: t.text, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 10 }}>
+                    <Sans size={10} weight="700" color={t.bg}>{conversation.unreadCount}</Sans>
+                  </View>
+                ) : null}
+              </View>
+            </Pressable>
+          )) : (
+            <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 60, paddingHorizontal: sp.xl }}>
+              <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: t.surfaceHigh, alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
+                <Sans size={24}>💬</Sans>
+              </View>
+              <Syne size={18} style={{ color: t.text, marginBottom: 8 }}>No Messages Yet</Syne>
+              <Sans size={14} color={t.textDim} style={{ textAlign: 'center', lineHeight: 22 }}>When you connect with friends or request a chat, threads will appear here.</Sans>
             </View>
-            <View style={{ flex: 1 }}>
-              <Syne size={14} style={{ color: t.text, marginBottom: 3 }}>
-                {conversation.name} {conversation.type === 'group' ? '· Group' : ''}
-              </Syne>
-              <Sans size={12} color={t.textDim} numberOfLines={1}>
-                {conversation.preview}
-              </Sans>
+          )
+        )}
+        
+        {tab === 'groups' && (
+          visibleGroupRows.length > 0 ? visibleGroupRows.map((conversation) => (
+            <Pressable key={`group-${conversation.id}`} onPress={() => setActive({ type: 'group', id: conversation.id })} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginHorizontal: sp.lg, marginBottom: 10, paddingHorizontal: sp.md, paddingVertical: 13, borderWidth: 2, borderColor: t.border, borderLeftWidth: 5, borderLeftColor: t.text, backgroundColor: t.surface }}>
+              <View style={{ width: 44, height: 44, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center', shadowColor: t.shadow, shadowOffset: { width: 2, height: 2 }, shadowOpacity: 1, shadowRadius: 0, elevation: 2 }}>
+                <Syne size={11} style={{ color: t.text }}>GRP</Syne>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Syne size={14} style={{ color: t.text, marginBottom: 3 }}>{conversation.name}</Syne>
+                <Sans size={12} weight={conversation.unreadCount > 0 ? "700" : "400"} color={conversation.unreadCount > 0 ? t.text : t.textDim} numberOfLines={1}>{conversation.preview}</Sans>
+              </View>
+              <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                <Sans size={11} color={conversation.unreadCount > 0 ? t.text : t.textDim}>{conversation.time}</Sans>
+                {conversation.unreadCount > 0 ? (
+                  <View style={{ backgroundColor: t.text, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 10 }}>
+                    <Sans size={10} weight="700" color={t.bg}>{conversation.unreadCount}</Sans>
+                  </View>
+                ) : null}
+              </View>
+            </Pressable>
+          )) : (
+            <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 60, paddingHorizontal: sp.xl }}>
+              <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: t.surfaceHigh, alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
+                <Sans size={24}>⛺</Sans>
+              </View>
+              <Syne size={18} style={{ color: t.text, marginBottom: 8 }}>No Group Chats</Syne>
+              <Sans size={14} color={t.textDim} style={{ textAlign: 'center', lineHeight: 22, ...(tab==='groups' ? {marginBottom: sp.lg} : {}) }}>Create an outing or join a crew to coordinate plans here.</Sans>
+              <NeoBtn onPress={() => navigation.getParent()?.navigate('CreateChatGroup')}>Create a Group</NeoBtn>
             </View>
-            <Sans size={11} color={t.textDim}>{conversation.time}</Sans>
-          </Pressable>
-        ))}
+          )
+        )}
+
+        {tab === 'requests' && (
+          incomingRequests.length > 0 ? incomingRequests.map((req) => {
+            const person = PEOPLE.find(p => p.id === req.userId);
+            if (!person) return null;
+            return (
+              <View key={`req-${req.id}`} style={{ marginHorizontal: sp.lg, marginBottom: 12, padding: sp.md, backgroundColor: t.surface, borderWidth: 2, borderColor: t.border }}>
+                <Pressable onPress={() => navigation.navigate('UserDetails', { userId: person.id })} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: sp.sm }}>
+                  <View style={{ width: 40, height: 40, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
+                    <Syne size={12} style={{ color: t.text }}>{person.avatar}</Syne>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Syne size={14} style={{ color: t.text }}>{person.name}</Syne>
+                    <Sans size={11} color={t.textDim}>Wants to {req.type === 'note' ? 'send a note' : 'connect'} · {req.time}</Sans>
+                  </View>
+                </Pressable>
+                {req.text ? (
+                  <View style={{ padding: sp.sm, backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.border, marginBottom: sp.sm }}>
+                    <Sans size={13} color={t.textSub} style={{ fontStyle: 'italic', lineHeight: 20 }}>"{req.text}"</Sans>
+                  </View>
+                ) : null}
+                <View style={{ flexDirection: 'row', gap: sp.sm, marginTop: 4 }}>
+                  <NeoBtn small invert onPress={() => acceptChatRequest(req.id)} style={{ flex: 1 }}>Accept</NeoBtn>
+                  <NeoBtn small danger onPress={() => declineChatRequest(req.id)} style={{ flex: 1 }}>Decline</NeoBtn>
+                </View>
+              </View>
+            );
+          }) : (
+            <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 60, paddingHorizontal: sp.xl }}>
+              <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: t.surfaceHigh, alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
+                <Sans size={24}>📥</Sans>
+              </View>
+              <Syne size={18} style={{ color: t.text, marginBottom: 8 }}>Inbox Zero</Syne>
+              <Sans size={14} color={t.textDim} style={{ textAlign: 'center', lineHeight: 22 }}>You have no pending message requests.</Sans>
+            </View>
+          )
+        )}
       </ScrollView>
     </View>
   );

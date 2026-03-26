@@ -27,6 +27,7 @@ function AppContent() {
   const { t, theme } = useTheme();
   const [readyOverride, setReadyOverride] = useState(false);
   const onboardingComplete = useAppStore((s) => s.onboardingComplete);
+  const completeOnboarding = useAppStore((s) => s.completeOnboarding);
   const setOnboardingComplete = useAppStore((s) => s.setOnboardingComplete);
   const ready = readyOverride || onboardingComplete;
   const prevRoute = useRef('');
@@ -42,7 +43,7 @@ function AppContent() {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top', 'bottom']}>
         <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={t.bg} />
-        <OnboardingScreen onDone={() => setOnboardingComplete(true)} />
+        <OnboardingScreen onDone={(data) => completeOnboarding(data)} />
       </SafeAreaView>
     );
   }

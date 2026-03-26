@@ -19,6 +19,7 @@ export function SearchOverlayScreen({ navigation }: any) {
   const outings = useAppStore((s) => s.outings);
   const canSeeOuting = useAppStore((s) => s.canSeeOuting);
   const isFriend = useAppStore((s) => s.isFriend);
+  const followUser = useAppStore((s) => s.followUser);
 
   const currentUser = PEOPLE.find(p => p.id === currentUserId);
   const myActivities = useMemo(() => currentUser?.activities || [], [currentUser]);
@@ -93,30 +94,9 @@ export function SearchOverlayScreen({ navigation }: any) {
         {/* Title & Actions */}
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: sp.lg, marginBottom: sp.lg }}>
           <Syne size={28} style={{ color: t.text }}>Discover</Syne>
-          <Pressable onPress={() => navigation.goBack()} style={{ padding: 8, backgroundColor: t.surface, borderRadius: 20 }}>
-            <Syne size={14} style={{ color: t.textMute }}>Close</Syne>
-          </Pressable>
         </View>
 
-        {/* Global Activity Map Entry Button (What User Asked For) */}
-        {!normalized && (
-          <Pressable 
-            onPress={() => navigation.navigate('GlobalActivity')}
-            style={{ 
-              marginHorizontal: sp.lg, marginBottom: sp.lg, backgroundColor: t.accent, borderRadius: 16, padding: sp.md, 
-              flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-              shadowColor: t.accent, shadowOpacity: 0.3, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 5
-            }}
-          >
-            <View style={{ flex: 1 }}>
-              <Syne size={18} style={{ color: t.bg, marginBottom: 4 }}>See Global Activity</Syne>
-              <Sans size={13} weight="600" color={t.bg} style={{ opacity: 0.8 }}>Explore the interactive map of live events.</Sans>
-            </View>
-            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ fontSize: 20 }}>🗺️</Text>
-            </View>
-          </Pressable>
-        )}
+        {/* Global Activity Map Entry Button (Disabled for P0 UX Contract) */}
 
         {/* Search Input Engine */}
         <View style={{ paddingHorizontal: sp.lg }}>
@@ -197,9 +177,9 @@ export function SearchOverlayScreen({ navigation }: any) {
                     </View>
                     <Syne size={15} style={{ color: t.text, marginBottom: 4, textAlign: 'center' }} numberOfLines={1}>{person.name}</Syne>
                     <Sans size={12} color={t.textDim} style={{ textAlign: 'center', marginBottom: sp.md }}>{person.sessions} sessions</Sans>
-                    <View style={{ backgroundColor: t.surfaceHigh, paddingHorizontal: 16, paddingVertical: 6, borderRadius: 12, width: '100%', alignItems: 'center' }}>
+                    <Pressable onPress={() => followUser(person.id)} style={{ backgroundColor: t.surfaceHigh, paddingHorizontal: 16, paddingVertical: 6, borderRadius: 12, width: '100%', alignItems: 'center' }}>
                       <Sans size={12} weight="700" color={t.text}>Connect</Sans>
-                    </View>
+                    </Pressable>
                   </Pressable>
                 ))}
               </ScrollView>
@@ -282,8 +262,8 @@ export function SearchOverlayScreen({ navigation }: any) {
                         <Sans size={13} color={t.textDim}>{g.members} Members</Sans>
                       </View>
                       <View style={{ justifyContent: 'center' }}>
-                         <Pressable style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: t.text }}>
-                          <Sans size={12} weight="700" color={t.bg}>Join</Sans>
+                         <Pressable onPress={() => navigation.navigate('GroupDetails', { groupId: g.id })} style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: t.text }}>
+                          <Sans size={12} weight="700" color={t.bg}>View</Sans>
                         </Pressable>
                       </View>
                     </Pressable>
@@ -305,7 +285,7 @@ export function SearchOverlayScreen({ navigation }: any) {
                       <Syne size={16} style={{ color: t.text }}>{person.name}</Syne>
                       <Sans size={13} color={t.textDim}>{person.sessions} global sessions</Sans>
                     </View>
-                    <Pressable style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: isFriend(person.id) ? t.surface : t.surfaceHigh }}>
+                    <Pressable onPress={() => followUser(person.id)} style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: isFriend(person.id) ? t.surface : t.surfaceHigh }}>
                       <Sans size={12} weight="700" color={t.text}>{isFriend(person.id) ? 'Added' : 'Add'}</Sans>
                     </Pressable>
                   </Pressable>

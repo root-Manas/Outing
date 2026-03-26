@@ -62,7 +62,7 @@ export function CreateChatGroupScreen({ navigation }: any) {
           onChangeText={setName}
           placeholder="Group name (optional)"
           placeholderTextColor={t.textDim}
-          maxLength={80}
+          maxLength={60}
           style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium' }}
         />
         <TextInput

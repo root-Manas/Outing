@@ -87,3 +87,8 @@ dev-logs/
 brain/
 artifacts/
 .system_generated/
+
+# Gradle user home (local caches)
+.gradle-user-home/
+.gradle-user-home-iso/
+.gradle-user-home-iso2/

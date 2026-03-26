@@ -20,6 +20,7 @@ export function OutingsScreen({ navigation }: any) {
 
   const currentUserId = useAppStore((s) => s.currentUserId);
   const outings = useAppStore((s) => s.outings);
+  const outingParticipants = useAppStore((s) => s.outingParticipants);
   const canSeeOuting = useAppStore((s) => s.canSeeOuting);
   const getOutingStatus = useAppStore((s) => s.getOutingStatus);
   const isUserInvited = useAppStore((s) => s.isUserInvited);
@@ -214,9 +215,12 @@ export function OutingsScreen({ navigation }: any) {
               
               const hostPerson = PEOPLE.find(p => p.id === outing.createdBy);
               
-              // Avatar cluster processing
-              const attendeesList = outing.invitedUserIds || [];
-              const showAvatars = attendeesList.slice(0, 3).map(id => PEOPLE.find(p => p.id === id)).filter(Boolean);
+              // Avatar cluster processing — use confirmed participants, not invited
+              const participantMap = outingParticipants[outing.id] || {};
+              const confirmedIds = Object.entries(participantMap)
+                .filter(([, status]) => status === 'confirmed')
+                .map(([id]) => Number(id));
+              const showAvatars = confirmedIds.slice(0, 3).map(id => PEOPLE.find(p => p.id === id)).filter(Boolean);
 
               return (
                 <FadeInUp key={outing.id} delay={index * 100}>

@@ -56,7 +56,6 @@ export function Sans({
   color,
   numberOfLines,
   style = {},
-  ...props
 }: {
   children: React.ReactNode;
   size?: number;

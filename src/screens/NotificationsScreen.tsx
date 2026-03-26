@@ -35,7 +35,18 @@ export function NotificationsScreen({ navigation }: any) {
         {notifications.map((notification) => (
           <Pressable
             key={notification.id}
-            onPress={() => markNotificationRead(notification.id)}
+            onPress={() => {
+              markNotificationRead(notification.id);
+              if (notification.outingId) {
+                navigation.navigate('OutingDetails', { outingId: notification.outingId });
+              } else if (notification.groupId) {
+                navigation.navigate('GroupDetails', { groupId: notification.groupId });
+              } else if (notification.type === 'chat_request' || notification.type === 'note' || notification.chatId) {
+                navigation.navigate('ChatTab', { userId: notification.userId });
+              } else if (notification.userId) {
+                navigation.navigate('UserDetails', { userId: notification.userId });
+              }
+            }}
             style={{
               borderWidth: 2,
               borderColor: notification.read ? t.border : t.text,
