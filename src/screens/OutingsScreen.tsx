@@ -1,0 +1,353 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { View, ScrollView, Pressable, Text, Modal } from 'react-native';
+import { useTheme } from '../theme/ThemeContext';
+import { sp } from '../theme/tokens';
+import { ACTIVITIES, DAY_NAMES, MONTH_NAMES, MONTH_SHORT, PEOPLE, addDays, fmt } from '../data/mock';
+import { NeoCard } from '../components/NeoCard';
+import { NeoBtn } from '../components/NeoBtn';
+import { Header } from '../components/Header';
+import { Syne, Sans } from '../components/Wordmark';
+import { FadeInUp } from '../components/FadeInUp';
+import { useAppStore } from '../store/appStore';
+
+const today = new Date();
+
+export function OutingsScreen({ navigation }: any) {
+  const { t } = useTheme();
+  const days = Array.from({ length: 90 }, (_, i) => addDays(today, i));
+  const [viewMode, setViewMode] = useState<'all' | 'for_you' | 'by_date'>('all');
+  const [selDate, setSelDate] = useState(fmt(today));
+
+  const currentUserId = useAppStore((s) => s.currentUserId);
+  const outings = useAppStore((s) => s.outings);
+  const canSeeOuting = useAppStore((s) => s.canSeeOuting);
+  const getOutingStatus = useAppStore((s) => s.getOutingStatus);
+  const isUserInvited = useAppStore((s) => s.isUserInvited);
+  const rsvpOuting = useAppStore((s) => s.rsvpOuting);
+  const acceptInvitation = useAppStore((s) => s.acceptInvitation);
+  const follows = useAppStore((s) => s.follows);
+  const groups = useAppStore((s) => s.groups);
+  const groupMembers = useAppStore((s) => s.groupMembers);
+
+  const [consentVisible, setConsentVisible] = useState(false);
+  const [pendingOutingId, setPendingOutingId] = useState<number | null>(null);
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 2600);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  // Algo: score each outing for "For You" relevance
+  const scoreOuting = useMemo(() => {
+    // Activities the user engages with (from their groups)
+    const userGroupIds = groups.filter((g) => (groupMembers[g.id] || []).includes(currentUserId)).map((g) => g.id);
+    const preferredActivities = new Set(groups.filter((g) => userGroupIds.includes(g.id)).map((g) => g.activity));
+    // People in the user's social graph
+    const followSet = new Set(follows);
+
+    return (o: typeof outings[0]) => {
+      let score = 0;
+      // +30 if the activity matches user's group interests
+      if (preferredActivities.has(o.activity)) score += 30;
+      // +25 if hosted by someone the user follows
+      if (followSet.has(o.createdBy)) score += 25;
+      // +15 if any invited user is someone the user follows
+      if (o.invitedUserIds?.some((id) => followSet.has(id))) score += 15;
+      // +20 if the outing's group overlaps with user's groups
+      if (userGroupIds.includes(o.groupId)) score += 20;
+      // +10 for high availability (more spots left = more relevant)
+      if (o.max - o.attendees > 5) score += 10;
+      // Time proximity bonus: closer outings score higher (max +20)
+      const daysAway = Math.max(0, (new Date(`${o.date}T${o.time}`).getTime() - Date.now()) / 86400000);
+      if (daysAway <= 7) score += 20;
+      else if (daysAway <= 14) score += 10;
+      return score;
+    };
+  }, [currentUserId, follows, groupMembers, groups]);
+
+  const visibleOutings = useMemo(() => {
+    const scoped = outings.filter((outing) => canSeeOuting(outing.id, currentUserId));
+    if (viewMode === 'all') {
+      return scoped.sort((a, b) => `${a.date}-${a.time}`.localeCompare(`${b.date}-${b.time}`));
+    }
+    if (viewMode === 'for_you') {
+      return scoped
+        .map((o) => ({ ...o, _score: scoreOuting(o) }))
+        .filter((o) => o._score > 0)
+        .sort((a, b) => b._score - a._score);
+    }
+    return scoped
+      .filter((outing) => outing.date === selDate)
+      .sort((a, b) => a.time.localeCompare(b.time));
+  }, [canSeeOuting, currentUserId, outings, scoreOuting, selDate, viewMode]);
+
+  const fmtFullDate = (d: string) => {
+    const dt = new Date(d);
+    return `${DAY_NAMES[dt.getDay()]}, ${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]} ${dt.getFullYear()}`;
+  };
+
+  const openConsent = (outingId: number) => {
+    setPendingOutingId(outingId);
+    setConsentChecked(false);
+    setConsentVisible(true);
+  };
+
+  const confirmAction = () => {
+    if (!pendingOutingId || !consentChecked) return;
+    const invited = isUserInvited(pendingOutingId, currentUserId);
+    const result = invited ? acceptInvitation(pendingOutingId, currentUserId) : rsvpOuting(pendingOutingId, currentUserId);
+    setConsentVisible(false);
+    setPendingOutingId(null);
+
+    if (result === 'confirmed') setNotice('Your place is confirmed. You are in!');
+    if (result === 'pending') setNotice('Request sent. Waiting for host approval.');
+    if (result === 'full') setNotice('This outing is currently full.');
+    if (result === 'blocked') setNotice('This outing is private and available only to invited members.');
+    if (result === 'already') setNotice('You are already registered.');
+  };
+
+  const getCtaLabel = (outingId: number) => {
+    const status = getOutingStatus(outingId, currentUserId);
+    if (status === 'confirmed') return '✓ Joined';
+    if (status === 'pending') return '⌚ Requested';
+    const outing = outings.find((item) => item.id === outingId);
+    if (!outing) return 'Join';
+    return outing.joinMode === 'host_review' ? 'Request to Join' : 'Join';
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
+      <Header wordmark />
+      <View style={{ flex: 1 }}>
+        {viewMode === 'by_date' && (
+          <>
+            {/* Date strip */}
+            <View style={{ paddingHorizontal: sp.lg, paddingTop: 14, paddingBottom: sp.sm, borderBottomWidth: 1, borderBottomColor: t.border }}>
+              <Sans size={11} color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 1.1 }}>
+                {MONTH_NAMES[today.getMonth()]} {today.getFullYear()}
+              </Sans>
+            </View>
+
+            <View style={{ flexDirection: 'row', borderBottomWidth: 2, borderBottomColor: t.border }}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1, maxHeight: 80 }}>
+                {days.map((d) => {
+                  const key = fmt(d);
+                  const active = key === selDate;
+                  const hasOutings = outings.some((outing) => outing.date === key && canSeeOuting(outing.id, currentUserId));
+                  return (
+                    <Pressable
+                      key={key}
+                      onPress={() => { setSelDate(key); setViewMode('by_date'); }}
+                      style={{
+                        width: 62,
+                        paddingTop: 13,
+                        paddingBottom: 11,
+                        backgroundColor: active ? t.text : t.bg,
+                        borderRightWidth: 1,
+                        borderRightColor: t.border,
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <Sans size={9} weight="700" color={active ? t.bg : t.textDim} style={{ textTransform: 'uppercase', letterSpacing: 1.1 }}>
+                        {DAY_NAMES[d.getDay()]}
+                      </Sans>
+                      <Syne size={22} style={{ color: active ? t.bg : t.textSub }}>{d.getDate()}</Syne>
+                      <View style={{ width: 5, height: 5, backgroundColor: hasOutings ? (active ? t.bg : t.text) : 'transparent' }} />
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          </>
+        )}
+
+        <View style={{ paddingHorizontal: sp.lg, paddingTop: 14, paddingBottom: sp.xs }}>
+          <View style={{ flexDirection: 'row', borderWidth: 1, borderColor: t.border, marginBottom: 10 }}>
+            {(['all', 'for_you', 'by_date'] as const).map((mode, i) => {
+              const label = mode === 'all' ? 'All' : mode === 'for_you' ? 'For You' : 'By Date';
+              const active = viewMode === mode;
+              return (
+                <Pressable
+                  key={mode}
+                  onPress={() => setViewMode(mode)}
+                  style={{ flex: 1, alignItems: 'center', paddingVertical: 8, backgroundColor: active ? t.text : t.surface, borderRightWidth: i < 2 ? 1 : 0, borderRightColor: t.border }}
+                >
+                  <Sans size={11} weight="700" color={active ? t.bg : t.textSub}>{label}</Sans>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Syne size={12} style={{ color: t.textMute, letterSpacing: 0.6, textTransform: 'uppercase' }}>
+            {viewMode === 'all' ? 'All Upcoming Outings' : viewMode === 'for_you' ? 'Your Outings' : fmtFullDate(selDate)}
+          </Syne>
+        </View>
+
+        <ScrollView contentContainerStyle={{ padding: sp.lg, paddingBottom: 120 }}>
+          {visibleOutings.length === 0 ? (
+            <NeoCard style={{ padding: 36, alignItems: 'center' }}>
+              <Syne size={15} style={{ color: t.textDim, marginBottom: 6 }}>
+                {viewMode === 'all' ? 'No outings available right now.' : viewMode === 'for_you' ? 'No outings for you yet.' : 'No outings listed for this date.'}
+              </Syne>
+              <Sans size={13} color={t.textDim}>
+                {viewMode === 'by_date' ? 'Try another date or create a new outing.' : 'Check back shortly or create a new outing.'}
+              </Sans>
+            </NeoCard>
+          ) : (
+            visibleOutings.map((outing, index) => {
+              const act = ACTIVITIES.find((activity) => activity.id === outing.activity);
+              const hr = parseInt(outing.time.split(':')[0], 10);
+              const mn = outing.time.split(':')[1];
+              const ampm = hr >= 12 ? 'PM' : 'AM';
+              const hr12 = hr > 12 ? hr - 12 : hr === 0 ? 12 : hr;
+              
+              const d = new Date(outing.date);
+              const mth = MONTH_SHORT[d.getMonth()];
+              const dt = d.getDate();
+
+              const ctaLabel = getCtaLabel(outing.id);
+              const disabled = ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested';
+
+              
+              const hostPerson = PEOPLE.find(p => p.id === outing.createdBy);
+              
+              // Avatar cluster processing
+              const attendeesList = outing.invitedUserIds || [];
+              const showAvatars = attendeesList.slice(0, 3).map(id => PEOPLE.find(p => p.id === id)).filter(Boolean);
+
+              return (
+                <FadeInUp key={outing.id} delay={index * 100}>
+                  <NeoCard style={{ marginBottom: sp.md, padding: 0 }}>
+                    <View style={{ flexDirection: 'row' }}>
+                      {/* Left Sidebar: Calendar Tear-off Badge */}
+                      <View style={{ width: 65, borderRightWidth: 1, borderRightColor: t.border, backgroundColor: t.surface, alignItems: 'center', paddingTop: sp.md, paddingBottom: sp.md }}>
+                        <Sans size={11} weight="700" color={t.accent} style={{ textTransform: 'uppercase', marginBottom: 2 }}>{mth}</Sans>
+                        <Syne size={24} style={{ color: t.text }}>{dt}</Syne>
+                        <View style={{ height: 1, width: 24, backgroundColor: t.border, marginVertical: 8 }} />
+                        <Sans size={13} weight="600" color={t.textMute}>{String(hr12).padStart(2, '0')}</Sans>
+                        <Sans size={10} color={t.textDim}>{mn} {ampm}</Sans>
+                      </View>
+
+                      {/* Main Card Content */}
+                      <View style={{ flex: 1 }}>
+                        <View style={{ padding: sp.md, borderBottomWidth: 1, borderBottomColor: t.border }}>
+                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
+                            <View style={{ flex: 1, paddingRight: 8 }}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                                <Syne size={17} style={{ color: t.text }} numberOfLines={1}>{outing.title}</Syne>
+                                {outing.visibility === 'private' && (
+                                  <View style={{ backgroundColor: t.text, paddingHorizontal: 6, paddingVertical: 1, borderWidth: 1, borderColor: t.text }}>
+                                    <Sans size={8} weight="700" color={t.bg}>PVT</Sans>
+                                  </View>
+                                )}
+                              </View>
+                              <Sans size={12} color={t.textMute} numberOfLines={1}>
+                                Hosted by {hostPerson?.name || 'Unknown'}
+                              </Sans>
+                            </View>
+                            <Text style={{ fontSize: 22 }}>{act?.emoji}</Text>
+                          </View>
+                        </View>
+
+                        <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', alignItems: 'center' }}>
+                          <View style={{ flex: 1 }}>
+                            <Sans size={10} color={t.textDim} style={{ textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 }}>Location</Sans>
+                            <Sans size={13} weight="500" color={t.text} numberOfLines={1}>{outing.location}</Sans>
+                          </View>
+                        </View>
+
+                        <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                          {/* Attendee Avatar Cluster */}
+                          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                            {showAvatars.length > 0 ? (
+                              <>
+                                <View style={{ flexDirection: 'row', marginRight: 8 }}>
+                                  {showAvatars.map((person, i) => (
+                                    <View key={person!.id} style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.bg, marginLeft: i > 0 ? -8 : 0, alignItems: 'center', justifyContent: 'center', zIndex: 10 - i }}>
+                                      <Sans size={9} weight="700" color={t.text}>{person!.avatar}</Sans>
+                                    </View>
+                                  ))}
+                                </View>
+                                <Sans size={12} color={t.textMute}>
+                                  {outing.attendees > 3 ? `+${outing.attendees - 3} going` : `${outing.attendees} going`}
+                                </Sans>
+                              </>
+                            ) : (
+                              <Sans size={12} color={t.textMute}>Be the first to join</Sans>
+                            )}
+                          </View>
+                          <Sans size={12} weight="600" color={outing.attendees >= outing.max ? t.danger : t.textSub}>
+                            {outing.max - outing.attendees} spots left
+                          </Sans>
+                        </View>
+
+                        <View style={{ flexDirection: 'row', gap: sp.sm, padding: sp.md, backgroundColor: t.surfaceHigh }}>
+                          <NeoBtn
+                            full
+                            small
+                            onPress={() => navigation.navigate('OutingDetails', { outingId: outing.id })}
+                            style={{ flex: 1 }}
+                          >
+                            Details
+                          </NeoBtn>
+                          <NeoBtn
+                            full
+                            small
+                            invert={disabled}
+                            disabled={disabled}
+                            onPress={() => openConsent(outing.id)}
+                            style={{ flex: 1.5 }}
+                          >
+                            {ctaLabel}
+                          </NeoBtn>
+                        </View>
+                      </View>
+                    </View>
+                  </NeoCard>
+                </FadeInUp>
+              );
+            })
+          )}
+        </ScrollView>
+      </View>
+
+      {notice ? (
+        <View style={{ position: 'absolute', left: sp.lg, right: sp.lg, bottom: 90, backgroundColor: t.text, borderWidth: 2, borderColor: t.text, padding: 12 }}>
+          <Sans size={12} color={t.bg}>{notice}</Sans>
+        </View>
+      ) : null}
+
+      <Modal visible={consentVisible} transparent animationType="fade" onRequestClose={() => setConsentVisible(false)}>
+        <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: sp.lg }}>
+          <View style={{ backgroundColor: t.bg, borderWidth: 2, borderColor: t.border }}>
+            <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
+              <Syne size={18} style={{ color: t.text, marginBottom: 8 }}>Confirm Participation</Syne>
+              <Sans size={13} color={t.textSub} style={{ lineHeight: 20 }}>
+                Please confirm your participation details to complete this request.
+              </Sans>
+            </View>
+            <View style={{ padding: sp.lg }}>
+              <Pressable onPress={() => setConsentChecked((v) => !v)} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: sp.lg }}>
+                <View style={{ width: 22, height: 22, borderWidth: 2, borderColor: t.border, backgroundColor: consentChecked ? t.text : t.surface, alignItems: 'center', justifyContent: 'center', marginTop: 2 }}>
+                  {consentChecked ? <Text style={{ color: t.bg, fontSize: 14 }}>✓</Text> : null}
+                </View>
+                <Sans size={13} color={t.textSub} style={{ flex: 1, lineHeight: 20 }}>
+                  I understand the group guidelines and consent to the participation terms.
+                </Sans>
+              </Pressable>
+              <View style={{ flexDirection: 'row', gap: sp.sm }}>
+                <NeoBtn full small onPress={() => setConsentVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
+                <NeoBtn full small invert onPress={confirmAction} disabled={!consentChecked} style={{ flex: 1 }}>
+                  Confirm
+                </NeoBtn>
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}

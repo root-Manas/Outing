@@ -1,0 +1,83 @@
+import React, { useState } from 'react';
+import { View, TextInput, Text, TextInputProps, ViewStyle } from 'react-native';
+import { useTheme } from '../theme/ThemeContext';
+
+interface NeoInputProps {
+  value: string;
+  onChangeText: (text: string) => void;
+  placeholder?: string;
+  keyboardType?: TextInputProps['keyboardType'];
+  prefix?: string;
+  style?: ViewStyle;
+  onSubmitEditing?: () => void;
+}
+
+export function NeoInput({
+  value,
+  onChangeText,
+  placeholder,
+  keyboardType = 'default',
+  prefix,
+  style,
+  onSubmitEditing,
+}: NeoInputProps) {
+  const { t } = useTheme();
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <View
+      style={[
+        {
+          backgroundColor: t.surface,
+          borderWidth: 2,
+          borderColor: focused ? t.text : t.border,
+          flexDirection: 'row',
+          alignItems: 'stretch',
+        },
+        style,
+      ]}
+    >
+      {prefix && (
+        <View
+          style={{
+            paddingHorizontal: 14,
+            paddingVertical: 15,
+            backgroundColor: t.surfaceHigh,
+            borderRightWidth: 2,
+            borderRightColor: t.border,
+            justifyContent: 'center',
+          }}
+        >
+          <Text
+            style={{
+              fontFamily: 'DMSans_400Regular',
+              fontSize: 15,
+              color: t.textMute,
+            }}
+          >
+            {prefix}
+          </Text>
+        </View>
+      )}
+      <TextInput
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={t.textDim}
+        keyboardType={keyboardType}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onSubmitEditing={onSubmitEditing}
+        style={{
+          flex: 1,
+          backgroundColor: 'transparent',
+          fontFamily: 'DMSans_400Regular',
+          fontSize: 15,
+          color: t.text,
+          paddingHorizontal: 16,
+          paddingVertical: 15,
+        }}
+      />
+    </View>
+  );
+}
