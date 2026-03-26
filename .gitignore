@@ -76,3 +76,14 @@ yarn-error.log
 
 # Dev logs
 dev-logs/
+
+# Secrets and environment variables
+.env
+.env.*
+!.env.example
+
+# AI / Agent data
+.gemini/
+brain/
+artifacts/
+.system_generated/
