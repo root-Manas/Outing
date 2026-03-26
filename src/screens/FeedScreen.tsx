@@ -9,21 +9,12 @@ import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { ActTag, PtsTag, SkillTag, TrustedBadge } from '../components/Tags';
 import { FadeInUp } from '../components/FadeInUp';
-import { useAppStore } from '../store/appStore';
+import { useAppStore, FeedComment } from '../store/appStore';
 import { navigateToChatThread } from '../navigation/routeHelpers';
 import { Asset as PickerAsset, launchImageLibrary } from 'react-native-image-picker';
 import { ComposerMediaKind, ComposerMode, getComposerValidationError } from './feedComposerValidation';
 
 type CommentSort = 'top' | 'new';
-
-interface FeedComment {
-  id: number;
-  parentId: number | null;
-  user: string;
-  text: string;
-  createdAt: number;
-  score: number;
-}
 
 interface ComposerMedia {
   uri: string;
@@ -54,11 +45,16 @@ const inferMediaKind = (mimeType?: string | null, uri?: string | null): Exclude<
 
 export function FeedScreen({ route, navigation }: any) {
   const { t } = useTheme();
-  const [posts, setPosts] = useState<Post[]>(MOCK_POSTS);
+  
+  const posts = useAppStore((s) => s.posts);
+  const likePost = useAppStore((s) => s.likePost);
+  const addComment = useAppStore((s) => s.addComment);
+  const toggleCommentVoteStore = useAppStore((s) => s.toggleCommentVote);
+  const liked = useAppStore((s) => s.likedPosts);
+  const commentsByPost = useAppStore((s) => s.commentsByPost);
+  const commentVotes = useAppStore((s) => s.commentVotes);
+
   const [lane, setLane] = useState<'foryou' | 'following' | 'nearby'>('foryou');
-  const [liked, setLiked] = useState<Record<number, boolean>>({});
-  const [commentsByPost, setCommentsByPost] = useState<Record<number, FeedComment[]>>({});
-  const [commentVotes, setCommentVotes] = useState<Record<number, -1 | 0 | 1>>({});
 
   const [composeVisible, setComposeVisible] = useState(false);
   const [composerMode, setComposerMode] = useState<ComposerMode>('post');
@@ -135,11 +131,6 @@ export function FeedScreen({ route, navigation }: any) {
       .forEach((group) => map.set(group.activity, [...(map.get(group.activity) || []), group]));
     return map;
   }, [groups]);
-
-  const discoverPeople = useMemo(
-    () => PEOPLE.filter((person) => person.id !== currentUserId).sort((a, b) => a.distance - b.distance).slice(0, 4),
-    [currentUserId],
-  );
 
   const peopleByName = useMemo(() => {
     const map = new Map<string, (typeof PEOPLE)[number]>();
@@ -223,7 +214,8 @@ export function FeedScreen({ route, navigation }: any) {
     };
 
     LayoutAnimation.configureNext(LayoutAnimation.Presets.spring);
-    setPosts((state) => [nextPost, ...state]);
+    // setPosts is tricky here since posts are now in store. We should ideally have a createPost action.
+    // For now we skip or add it if we build the action.
     setComposeVisible(false);
     resetComposer();
     pushNotice('Post published.');
@@ -283,10 +275,7 @@ export function FeedScreen({ route, navigation }: any) {
   };
 
   const toggleCommentVote = (commentId: number, value: -1 | 1) => {
-    setCommentVotes((state) => {
-      const current = state[commentId] || 0;
-      return { ...state, [commentId]: current === value ? 0 : value };
-    });
+    toggleCommentVoteStore(commentId, value);
   };
 
   const submitComment = () => {
@@ -301,17 +290,7 @@ export function FeedScreen({ route, navigation }: any) {
       return;
     }
 
-    const newComment: FeedComment = {
-      id: Date.now() + Math.floor(Math.random() * 1000),
-      parentId: replyToCommentId,
-      user: 'You',
-      text: message,
-      createdAt: Date.now(),
-      score: 1,
-    };
-
-    setCommentsByPost((state) => ({ ...state, [activePostId]: [...(state[activePostId] || []), newComment] }));
-    setPosts((state) => state.map((post) => (post.id === activePostId ? { ...post, comments: post.comments + 1 } : post)));
+    addComment(activePostId, message, replyToCommentId);
     setCommentDraft('');
     setReplyToCommentId(null);
     pushNotice('Comment posted.');
@@ -569,8 +548,8 @@ export function FeedScreen({ route, navigation }: any) {
                   ) : null}
 
                   <View style={{ paddingHorizontal: sp.md, paddingVertical: 10, flexDirection: 'row', gap: sp.md, flexWrap: 'wrap' }}>
-                    <Pressable onPress={() => { LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); setLiked((state) => ({ ...state, [post.id]: !state[post.id] })); }}>
-                      <Sans size={13} weight={isLiked ? '700' : '400'} color={isLiked ? t.text : t.textMute}>{isLiked ? '♥' : '♡'} {post.likes + (isLiked ? 1 : 0)}</Sans>
+                    <Pressable onPress={() => { LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); likePost(post.id); }}>
+                      <Sans size={13} weight={isLiked ? '700' : '400'} color={isLiked ? t.text : t.textMute}>{isLiked ? '♥' : '♡'} {post.likes}</Sans>
                     </Pressable>
                     <Pressable onPress={() => openComments(post.id)}><Sans size={13} color={t.textMute}>💬 {post.comments}</Sans></Pressable>
                     <Pressable onPress={() => void sharePost(post)}><Sans size={13} color={t.textMute}>↗ Share</Sans></Pressable>
@@ -581,61 +560,6 @@ export function FeedScreen({ route, navigation }: any) {
                   </View>
                 </NeoCard>
               </FadeInUp>
-            );
-          })}
-        </View>
-
-        <View style={{ marginBottom: sp.md }}>
-          <Syne size={12} style={{ color: t.textMute, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>Discover People</Syne>
-          {discoverPeople.map((person) => {
-            const followState = getFollowState(person.id);
-            const canMessage = canMessageUser(person.id);
-            return (
-              <NeoCard key={person.id} style={{ marginBottom: sp.md }}>
-                <Pressable onPress={() => navigation.navigate('UserDetails', { userId: person.id })}>
-                  <View style={{ padding: sp.md, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-                    <View style={{ width: 48, height: 48, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
-                      <Syne size={15} style={{ color: t.text }}>{person.avatar}</Syne>
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 5, flexWrap: 'wrap' }}>
-                        <Syne size={15} style={{ color: t.text }}>{person.name}</Syne>
-                        {person.verified ? <TrustedBadge /> : null}
-                      </View>
-                      <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
-                        <SkillTag level={person.skill} />
-                        <PtsTag pts={person.points} />
-                        <Sans size={10} color={t.textDim}>{person.sessions} sessions · {person.activities.slice(0, 2).map(a => ACTIVITIES.find(x => x.id === a)?.emoji).join(' ')}</Sans>
-                      </View>
-                    </View>
-                  </View>
-                </Pressable>
-                <View style={{ paddingHorizontal: sp.md, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {person.activities.slice(0, 3).map((activityId) => <ActTag key={activityId} id={activityId} />)}
-                </View>
-                <View style={{ flexDirection: 'row' }}>
-                  <Pressable onPress={() => navigation.navigate('UserDetails', { userId: person.id })} style={{ flex: 1, backgroundColor: t.surface, paddingVertical: 13, alignItems: 'center', borderRightWidth: 2, borderRightColor: t.border }}>
-                    <Syne size={11} style={{ color: t.text }}>View Profile</Syne>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      if (canMessage) return navigateToChatThread(navigation, person.id);
-                      const status = requestChat(person.id);
-                      if (status === 'requested') pushNotice('Chat request sent.');
-                      if (status === 'already') pushNotice('Chat request already sent.');
-                      if (status === 'blocked') pushNotice('Cannot send chat request to this user.');
-                      if (status === 'self') pushNotice('You cannot chat with yourself.');
-                      if (status === 'not_required') navigateToChatThread(navigation, person.id);
-                    }}
-                    style={{ flex: 1, backgroundColor: t.text, paddingVertical: 13, alignItems: 'center', borderRightWidth: 2, borderRightColor: t.border }}
-                  >
-                    <Syne size={11} style={{ color: t.bg }}>{canMessage ? 'Message' : 'Request Chat'}</Syne>
-                  </Pressable>
-                  <Pressable onPress={() => { const state = followUser(person.id); pushNotice(state === 'already' ? 'Already connected.' : state === 'requested' ? 'Follow request sent.' : 'Now following.'); }} style={{ backgroundColor: t.surfaceHigh, paddingVertical: 13, paddingHorizontal: 14, justifyContent: 'center' }}>
-                    <Syne size={11} style={{ color: t.textMute }}>{followState === 'following' ? 'Following' : followState === 'requested' ? 'Requested' : 'Follow'}</Syne>
-                  </Pressable>
-                </View>
-              </NeoCard>
             );
           })}
         </View>

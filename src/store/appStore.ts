@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { EventItem, EVENTS, Group, GROUPS, PEOPLE } from '../data/mock';
+import { EventItem, EVENTS, Group, GROUPS, PEOPLE, Post, MOCK_POSTS } from '../data/mock';
 
 export type OutingVisibility = 'public' | 'private';
 export type JoinMode = 'instant' | 'host_review';
@@ -62,6 +62,15 @@ export interface ChatGroupThread {
   createdBy: number;
   updatedAt: number;
   unreadCount?: number;
+}
+
+export interface FeedComment {
+  id: number;
+  parentId: number | null;
+  user: string;
+  text: string;
+  createdAt: number;
+  score: number;
 }
 
 export interface MockIncomingRequest {
@@ -140,6 +149,12 @@ interface AppState {
   directConversations: DirectConversation[];
   chatGroups: ChatGroupThread[];
   incomingRequests: MockIncomingRequest[];
+  
+  posts: Post[];
+  likedPosts: Record<number, boolean>;
+  commentsByPost: Record<number, FeedComment[]>;
+  commentVotes: Record<number, -1 | 0 | 1>;
+
   setOnboardingComplete: (value: boolean) => void;
   completeOnboarding: (data: { name: string; email: string; mobile: string; activities: string[]; discover: string }) => void;
   getProfile: () => ProfileSummary;
@@ -169,6 +184,9 @@ interface AppState {
   getGroupMembers: (groupId: number) => number[];
   toggleSavedPost: (postId: number) => boolean;
   isPostSaved: (postId: number) => boolean;
+  likePost: (postId: number) => boolean;
+  addComment: (postId: number, text: string, replyToCommentId: number | null) => void;
+  toggleCommentVote: (commentId: number, direction: 1 | -1) => void;
   reportPost: (postId: number) => void;
   blockUser: (targetId: number) => 'blocked' | 'already';
   muteUser: (targetId: number) => 'muted' | 'already';
@@ -347,6 +365,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   directConversations: initialDirectConversations,
   chatGroups: initialChatGroups,
   incomingRequests: initialIncomingRequests,
+  
+  posts: MOCK_POSTS,
+  likedPosts: {},
+  commentsByPost: {},
+  commentVotes: {},
 
   setOnboardingComplete: (value) => set({ onboardingComplete: value }),
 
@@ -935,6 +958,48 @@ export const useAppStore = create<AppState>((set, get) => ({
   isPostSaved: (postId) => {
     const state = get();
     return state.savedPosts.includes(postId);
+  },
+
+  likePost: (postId) => {
+    const state = get();
+    const isLiked = !!state.likedPosts[postId];
+    const likedPosts = { ...state.likedPosts, [postId]: !isLiked };
+    const posts = state.posts.map((p) => {
+      if (p.id !== postId) return p;
+      return { ...p, likes: !isLiked ? p.likes + 1 : p.likes - 1, likedByUser: !isLiked }
+    });
+    set({ likedPosts, posts });
+    return !isLiked;
+  },
+
+  addComment: (postId, text, replyToCommentId) => {
+    const state = get();
+    const currentUser = PEOPLE.find(p => p.id === state.currentUserId);
+    const comment: FeedComment = {
+      id: nextId(),
+      parentId: replyToCommentId,
+      user: currentUser?.name || 'Member',
+      text: text.trim(),
+      createdAt: Date.now(),
+      score: 1,
+    };
+    
+    set({
+      commentsByPost: {
+        ...state.commentsByPost,
+        [postId]: [...(state.commentsByPost[postId] || []), comment],
+      },
+      posts: state.posts.map(p => p.id === postId ? { ...p, comments: p.comments + 1 } : p)
+    });
+  },
+
+  toggleCommentVote: (commentId, direction) => {
+    const state = get();
+    const currentVote = state.commentVotes[commentId] || 0;
+    const newVote = currentVote === direction ? 0 : direction;
+    set({
+      commentVotes: { ...state.commentVotes, [commentId]: newVote }
+    });
   },
 
   reportPost: (postId) => {
