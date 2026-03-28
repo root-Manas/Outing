@@ -11,18 +11,24 @@ import { Validation } from '../../services/validation';
 import { getResolvedCurrentLocation } from '../../services/locationService';
 import { CountryCode, getCountries, getCountryCallingCode, parsePhoneNumberFromString } from 'libphonenumber-js/min';
 
+interface CountryOption {
+  code: CountryCode;
+  label: string;
+  dialCode: string;
+}
+
 const regionLabel =
   typeof Intl !== 'undefined' && (Intl as any).DisplayNames
     ? new Intl.DisplayNames(['en'], { type: 'region' })
     : null;
 
-const COUNTRY_OPTIONS = getCountries()
-  .map((code) => ({
+const COUNTRY_OPTIONS: CountryOption[] = getCountries()
+  .map((code: CountryCode) => ({
     code,
     label: regionLabel?.of(code) || code,
     dialCode: `+${getCountryCallingCode(code)}`,
   }))
-  .sort((a, b) => a.label.localeCompare(b.label));
+  .sort((a: CountryOption, b: CountryOption) => a.label.localeCompare(b.label));
 
 /* ═══════════════════════════════════════════════════════════════════════ */
 /*  All-Set Animation                                                     */
