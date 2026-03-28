@@ -61,21 +61,15 @@ jobs:
 
       - name: Dry-run database migrations (Staging)
         run: |
-          supabase db push \
-            --project-ref "$SUPABASE_PROJECT_REF_STAGING" \
-            --password "$SUPABASE_DB_PASSWORD_STAGING" \
-            --include-all \
-            --dry-run
+          supabase link --project-ref "$SUPABASE_PROJECT_REF_STAGING" --password "$SUPABASE_DB_PASSWORD_STAGING"
+          supabase db push --include-all --dry-run
 
       - name: Apply database migrations (Staging)
         run: |
-          supabase db push \
-            --project-ref "$SUPABASE_PROJECT_REF_STAGING" \
-            --password "$SUPABASE_DB_PASSWORD_STAGING" \
-            --include-all
+          supabase db push --include-all
 
       - name: Deploy Edge Function (Staging)
-        run: supabase functions deploy generate-upload-url --project-ref "$SUPABASE_PROJECT_REF_STAGING"
+        run: supabase functions deploy generate-upload-url
 
   build-and-deploy-android:
     name: Build & Deploy Android (Staging)
