@@ -1,5 +1,27 @@
 import { create } from 'zustand';
-import { EventItem, EVENTS, Group, GROUPS, PEOPLE, Post, MOCK_POSTS } from '../data/mock';
+import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Activity } from '../data/catalog';
+import { supabase } from '../services/supabaseClient';
+
+// Safe storage — wraps AsyncStorage calls in try/catch so the app
+// doesn't crash if the native module isn't linked or fails.
+const memoryStore = new Map<string, string>();
+
+const safeStorage: StateStorage = {
+  getItem: async (name) => {
+    try { return await AsyncStorage.getItem(name); }
+    catch { return memoryStore.get(name) ?? null; }
+  },
+  setItem: async (name, value) => {
+    try { await AsyncStorage.setItem(name, value); }
+    catch { memoryStore.set(name, value); }
+  },
+  removeItem: async (name) => {
+    try { await AsyncStorage.removeItem(name); }
+    catch { memoryStore.delete(name); }
+  },
+};
 
 export type OutingVisibility = 'public' | 'private';
 export type JoinMode = 'instant' | 'host_review';
@@ -26,9 +48,65 @@ export type DirectMessageSendStatus =
   | 'blocked'
   | 'forbidden_user';
 export type GroupMessageSendStatus = 'sent' | 'empty' | 'group_not_found' | 'not_member' | 'forbidden_user';
+export type ChatMessageUpdateStatus = 'updated' | 'empty' | 'not_found' | 'forbidden_user';
+export type ChatMessageDeleteStatus = 'deleted' | 'not_found' | 'forbidden_user';
+export type ChatReactionStatus = 'updated' | 'not_found' | 'forbidden_user';
 export type CreateChatGroupResult =
   | { status: 'created'; groupId: number }
   | { status: 'member_required' | 'name_too_long' | 'forbidden_user' };
+
+export interface MessageAttachment {
+  id: number;
+  type: 'image' | 'video' | 'file' | 'voice';
+  name: string;
+}
+
+export interface EventItem {
+  id: number;
+  title: string;
+  activity: string;
+  group: string;
+  groupId: number;
+  date: string;
+  time: string;
+  location: string;
+  attendees: number;
+  max: number;
+  lat?: number;
+  lng?: number;
+}
+
+export interface Group {
+  id: number;
+  name: string;
+  activity: string;
+  members: number;
+  nextMeet: string;
+  distance: number;
+  open: boolean;
+  host: string;
+  coHost: string | null;
+  consentRequired: boolean;
+  outingDetails: string;
+  customFields: string[];
+}
+
+export interface Post {
+  id: number;
+  user: string;
+  avatar: string;
+  activity: string;
+  time: string;
+  text: string;
+  likes: number;
+  comments: number;
+  location?: string;
+  mediaUrl?: string;
+  mediaKind?: 'image' | 'video';
+  outingId?: number;
+  geoTagged?: boolean;
+  likedByUser?: boolean;
+}
 
 export interface Outing extends EventItem {
   visibility: OutingVisibility;
@@ -36,6 +114,7 @@ export interface Outing extends EventItem {
   invitedUserIds: number[];
   outingDetails: string;
   createdBy: number;
+  host?: string;
 }
 
 export interface DirectMessage {
@@ -44,6 +123,11 @@ export interface DirectMessage {
   text: string;
   time: string;
   read?: boolean;
+  edited?: boolean;
+  replyToId?: number;
+  attachments?: MessageAttachment[];
+  reactions?: Record<string, number[]>;
+  deleted?: boolean;
 }
 
 export interface DirectConversation {
@@ -110,6 +194,9 @@ interface CreateOutingPayload {
 interface ProfileSummary {
   id: number;
   name: string;
+  firstName?: string;
+  lastName?: string;
+  username?: string;
   initials: string;
   skill: string;
   points: number;
@@ -125,10 +212,12 @@ interface ProfileSummary {
   email?: string;
   mobile?: string;
   discover?: string;
+  radius?: number;
 }
 
 interface AppState {
   currentUserId: number;
+  session: any | null;
   onboardingComplete: boolean;
   profile: ProfileSummary;
   groups: Group[];
@@ -154,9 +243,11 @@ interface AppState {
   likedPosts: Record<number, boolean>;
   commentsByPost: Record<number, FeedComment[]>;
   commentVotes: Record<number, -1 | 0 | 1>;
+  customActivities: Activity[];
 
   setOnboardingComplete: (value: boolean) => void;
-  completeOnboarding: (data: { name: string; email: string; mobile: string; activities: string[]; discover: string }) => void;
+  addCustomActivity: (activity: Activity) => void;
+  completeOnboarding: (data: { firstName: string; lastName: string; username: string; email: string; mobile: string; activities: string[]; discover: string; radius?: number }) => void;
   getProfile: () => ProfileSummary;
   updateProfile: (patch: Partial<ProfileSummary>) => void;
   createOuting: (payload: CreateOutingPayload) => { outingId: number; groupId: number };
@@ -169,6 +260,7 @@ interface AppState {
   approveOutingRequest: (outingId: number, requestUserId: number, hostId?: number) => 'confirmed' | 'full' | 'blocked' | 'not_pending';
   declineOutingRequest: (outingId: number, requestUserId: number, hostId?: number) => 'declined' | 'blocked' | 'not_pending';
   followUser: (targetId: number) => 'followed' | 'requested' | 'already';
+  unfollowUser: (targetId: number) => 'unfollowed' | 'not_following';
   requestChat: (targetId: number) => ChatRequestStatus;
   sendNote: (targetId: number, noteText: string) => SendNoteStatus;
   canMessageUser: (targetId: number) => boolean;
@@ -176,14 +268,43 @@ interface AppState {
   isFriend: (targetId: number) => boolean;
   openDirectConversation: (targetId: number, userId?: number) => number;
   createDirectConversation: (targetId: number, userId?: number) => number;
-  sendDirectMessage: (conversationId: number, text: string, userId?: number) => DirectMessageSendStatus;
+  sendDirectMessage: (
+    conversationId: number,
+    text: string,
+    userId?: number,
+    options?: { replyToId?: number; attachments?: MessageAttachment[] },
+  ) => DirectMessageSendStatus;
   createChatGroup: (name: string, memberIds: number[], userId?: number) => CreateChatGroupResult;
-  sendGroupMessage: (groupId: number, text: string, userId?: number) => GroupMessageSendStatus;
+  sendGroupMessage: (
+    groupId: number,
+    text: string,
+    userId?: number,
+    options?: { replyToId?: number; attachments?: MessageAttachment[] },
+  ) => GroupMessageSendStatus;
+  editMessage: (threadId: number, type: 'direct' | 'group', messageId: number, text: string, userId?: number) => ChatMessageUpdateStatus;
+  deleteMessage: (threadId: number, type: 'direct' | 'group', messageId: number, userId?: number) => ChatMessageDeleteStatus;
+  toggleMessageReaction: (
+    threadId: number,
+    type: 'direct' | 'group',
+    messageId: number,
+    emoji: string,
+    userId?: number,
+  ) => ChatReactionStatus;
+  addIncomingMessage: (
+    threadId: number,
+    type: 'direct' | 'group',
+    fromUserId: number,
+    text: string,
+    options?: { replyToId?: number; attachments?: MessageAttachment[] },
+  ) => GroupMessageSendStatus | DirectMessageSendStatus;
   joinGroup: (groupId: number, userId?: number) => 'joined' | 'already' | 'blocked';
+  leaveOuting: (outingId: number) => 'left' | 'not_joined';
+  cancelChatRequest: (targetId: number) => 'cancelled' | 'not_found';
   getGroupById: (groupId: number) => Group | null;
   getGroupMembers: (groupId: number) => number[];
   toggleSavedPost: (postId: number) => boolean;
   isPostSaved: (postId: number) => boolean;
+  createPost: (post: Post) => void;
   likePost: (postId: number) => boolean;
   addComment: (postId: number, text: string, replyToCommentId: number | null) => void;
   toggleCommentVote: (commentId: number, direction: 1 | -1) => void;
@@ -202,53 +323,20 @@ interface AppState {
   getMyPendingOutings: () => Outing[];
   getMyHostedOutings: () => Outing[];
   getMyPastOutings: () => Outing[];
+  fetchFeed: (lat?: number, lng?: number) => Promise<void>;
+  fetchNearbyOutings: (lat: number, lng: number, radius_m?: number) => Promise<void>;
+  signUpWithEmailPassword: (payload: { firstName: string; lastName: string; email: string; password: string }) => Promise<{ error: string | null }>;
+  signInWithEmailPassword: (email: string, password: string) => Promise<{ error: string | null }>;
+  signInWithOAuth: (provider: 'google') => Promise<{ error: string | null; url: string | null }>;
+
+  refreshSession: () => Promise<{ error: string | null }>;
+  isUsernameAvailable: (username: string) => Promise<{ available: boolean; error: string | null }>;
+  setUsername: (username: string) => Promise<{ error: string | null }>;
+
+  resetStore: () => void;
 }
 
-const initialOutings: Outing[] = EVENTS.map((event, idx) => ({
-  ...event,
-  visibility: idx % 3 === 0 ? 'private' : 'public',
-  joinMode: idx % 2 === 0 ? 'instant' : 'host_review',
-  invitedUserIds: idx % 3 === 0 ? [1, 2, 4] : [2, 3],
-  outingDetails:
-    idx % 2 === 0
-      ? 'Please arrive ten minutes early with suitable gear and hydration.'
-      : 'This session starts on time. Bring essentials and check updates in the outing thread.',
-  createdBy: 1,
-}));
 
-const seededParticipants: Record<number, Record<number, ParticipantStatus>> = {};
-initialOutings.forEach((outing) => {
-  const record: Record<number, ParticipantStatus> = {};
-  outing.invitedUserIds.forEach((userId) => {
-    record[userId] = 'invited';
-  });
-  seededParticipants[outing.id] = record;
-});
-
-const seededGroupMembers: Record<number, number[]> = {
-  1:  [1, 2, 3, 5, 7, 12],       // Pune Sunday Joggers
-  2:  [1, 4, 6, 10, 15],         // Koregaon Chess Club
-  3:  [1, 3, 13, 17],            // Aundh FC
-  4:  [1, 5, 9, 15, 18],         // Viman Nagar Cyclists
-  5:  [1, 2, 5, 14, 6],          // Trail Trekkers Pune
-  6:  [1, 7, 13],                // Kalyani Nagar Hoops
-  7:  [1, 2, 8, 14],             // Morning Flow Yoga
-  8:  [1, 6, 10, 16],            // Deccan Smashers
-  9:  [1, 11, 4],                // Kothrud Tennis Vets
-  10: [1, 12, 2, 6],             // Baner Frisbee Turf
-  11: [1, 3, 7, 17],             // group 11
-  12: [1, 8, 18, 11],            // group 12
-  13: [1, 9, 5, 14],             // group 13
-};
-
-const visibilityMap: Record<number, ProfileVisibility> = {
-  1: 'public',
-  2: 'public',
-  3: 'private',
-  4: 'public',
-  5: 'private',
-  6: 'public',
-};
 
 const unique = (list: number[]) => Array.from(new Set(list));
 const timeLabel = () => new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
@@ -259,6 +347,9 @@ const nextUpdatedAt = (maxCurrent: number) => {
 };
 const sortThreadsByRecent = <T extends { id: number; updatedAt: number }>(list: T[]) =>
   [...list].sort((a, b) => (b.updatedAt - a.updatedAt) || (b.id - a.id));
+
+const toggleReactionUsers = (users: number[] = [], userId: number) =>
+  users.includes(userId) ? users.filter((id) => id !== userId) : [...users, userId];
 
 let idCounter = 10000;
 const nextId = () => {
@@ -278,117 +369,117 @@ const addUserToGroup = (groups: Group[], groupMembers: Record<number, number[]>,
   };
 };
 
-const initialNotifications: NotificationItem[] = [
-  { id: nextId(), type: 'system', message: 'Welcome to Outing. Build your circle and join your next outing.', createdAt: dateLabel(), read: false },
-];
 
-const initialDirectConversations: DirectConversation[] = [
-  {
-    id: 1,
-    userId: 2,
-    updatedAt: Date.now() - 1000 * 60 * 25,
-    unreadCount: 0,
-    messages: [
-      { id: nextId(), fromUserId: 2, text: 'Morning run tomorrow?', time: '10:30', read: true },
-      { id: nextId(), fromUserId: 1, text: 'Yes, see you at 6.', time: '10:32', read: true },
-    ],
-  },
-  {
-    id: 2,
-    userId: 4,
-    updatedAt: Date.now() - 1000 * 60 * 60 * 12,
-    unreadCount: 1,
-    messages: [{ id: nextId(), fromUserId: 4, text: 'Chess group is meeting on Saturday.', time: 'Yesterday', read: false }],
-  },
-];
 
-const initialChatGroups: ChatGroupThread[] = [
-  {
-    id: 101,
-    name: 'Sunday Trail Crew',
-    memberIds: [1, 2, 4],
-    createdBy: 1,
-    updatedAt: Date.now() - 1000 * 60 * 60 * 2,
-    unreadCount: 2,
-    messages: [
-      { id: nextId(), fromUserId: 2, text: 'Carpool from Koregaon Park?', time: '09:05', read: false },
-      { id: nextId(), fromUserId: 1, text: 'Yes. I can pick up two people.', time: '09:10', read: true },
-    ],
-  },
-];
-
-const initialIncomingRequests: MockIncomingRequest[] = [
-  { id: 1, userId: 3, type: 'note', text: 'Hey Manas, I saw you at the tennis match. Want to rally sometime?', time: '2 hours ago' },
-  { id: 2, userId: 5, type: 'chat', time: 'Yesterday' },
-];
-
-export const useAppStore = create<AppState>((set, get) => ({
+export const useAppStore = create<AppState>()(persist((set, get) => ({
   currentUserId: 1,
+  session: null,
   onboardingComplete: false,
   profile: {
     id: 1,
-    name: 'Manas',
-    initials: 'ME',
-    skill: 'advanced',
-    points: 420,
-    sessions: 38,
-    streak: 5,
-    rank: 142,
-    cityTotal: 4820,
-    city: 'Pune',
-    memberSince: '2025',
-    recent: [
-      { event: 'Session attended', pts: 10, date: 'Today' },
-      { event: '3-session streak', pts: 30, date: 'Yesterday' },
-      { event: 'Vouched by member', pts: 25, date: 'Monday' },
-    ],
-    bio: 'Outdoor enthusiast. Let’s explore!',
+    name: '',
+    firstName: '',
+    lastName: '',
+    username: '',
+    initials: '',
+    skill: 'beginner',
+    points: 0,
+    sessions: 0,
+    streak: 0,
+    rank: 0,
+    cityTotal: 0,
+    city: '',
+    memberSince: new Date().getFullYear().toString(),
+    recent: [],
+    bio: '',
     activities: [],
     email: '',
     mobile: '',
   },
-  groups: GROUPS,
-  outings: initialOutings,
-  profileVisibility: visibilityMap,
-  groupMembers: seededGroupMembers,
-  outingParticipants: seededParticipants,
-  follows: [2],
+  groups: [],
+  outings: [],
+  profileVisibility: {},
+  groupMembers: {},
+  outingParticipants: {},
+  follows: [],
   followRequests: [],
-  incomingFollows: [2, 4, 6],
+  incomingFollows: [],
   chatRequests: [],
   noteRequests: [],
   blockedUsers: [],
   mutedUsers: [],
   reportedUsers: [],
   savedPosts: [],
-  notifications: initialNotifications,
-  directConversations: initialDirectConversations,
-  chatGroups: initialChatGroups,
-  incomingRequests: initialIncomingRequests,
+  notifications: [],
+  directConversations: [],
+  chatGroups: [],
+  incomingRequests: [],
   
-  posts: MOCK_POSTS,
+  posts: [],
   likedPosts: {},
   commentsByPost: {},
   commentVotes: {},
+  customActivities: [],
 
   setOnboardingComplete: (value) => set({ onboardingComplete: value }),
 
-  completeOnboarding: (data) => {
+  addCustomActivity: (activity) => {
+    const state = get();
+    if (state.customActivities.some((a) => a.id === activity.id)) return;
+    set({ customActivities: [...state.customActivities, activity] });
+  },
+
+  completeOnboarding: async (data) => {
+    const sessionUserId = get().session?.user?.id;
+
+    // Try to sync to Supabase if we have a session
+    if (sessionUserId) {
+      const fullName = `${data.firstName} ${data.lastName}`.trim();
+      try {
+        const { error } = await supabase
+          .from('profiles')
+          .update({
+            name: fullName,
+            first_name: data.firstName,
+            last_name: data.lastName,
+            username: data.username.toLowerCase(),
+            phone: data.mobile,
+            bio: `Interested in ${data.activities.join(', ')}.`,
+          })
+          .eq('id', sessionUserId);
+        if (error) throw error;
+      } catch (e) {
+        console.warn('Profile sync failed (non-blocking):', e);
+      }
+
+      if (data.activities.length > 0) {
+        try {
+          const { error } = await supabase
+            .from('user_activities')
+            .insert(data.activities.map(actId => ({ user_id: sessionUserId, activity_id: actId })));
+          if (error) throw error;
+        } catch (e) {
+          console.warn('Activity sync failed (non-blocking):', e);
+        }
+      }
+    }
+
+    // Always update local state — this is what actually matters
+    const fullName = `${data.firstName} ${data.lastName}`.trim();
     set((state) => ({
       onboardingComplete: true,
       profile: {
         ...state.profile,
-        name: data.name,
-        initials: data.name
-          .split(' ')
-          .map((n) => n[0])
-          .join('')
-          .toUpperCase(),
+        name: fullName,
+        firstName: data.firstName,
+        lastName: data.lastName,
+        username: data.username.toLowerCase(),
+        initials: `${data.firstName[0] || ''}${data.lastName[0] || ''}`.toUpperCase() || 'ME',
         email: data.email,
         mobile: data.mobile,
         activities: data.activities,
         discover: data.discover,
-        bio: `I'm interested in ${data.activities.join(', ')}. Let's connect!`,
+        radius: data.radius || 10,
       },
     }));
   },
@@ -418,7 +509,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       nextMeet: `${payload.date} · ${payload.time}`,
       distance: 1.5,
       open: payload.visibility === 'public',
-      host: PEOPLE.find((p) => p.id === state.currentUserId)?.name || 'Host',
+      host: state.profile.name || state.profile.username || 'Host',
       coHost: null,
       consentRequired: payload.joinMode === 'host_review',
       outingDetails: payload.outingDetails,
@@ -545,7 +636,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       notifications.unshift({
         id: nextId(),
         type: 'outing_request',
-        message: `${PEOPLE.find((p) => p.id === uid)?.name || 'A member'} requested a place in ${outing.title}.`,
+        message: `${'A member'} requested a place in ${outing.title}.`,
         createdAt: dateLabel(),
         read: false,
         outingId: outing.id,
@@ -637,7 +728,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     notifications.unshift({
       id: nextId(),
       type: 'outing_approved',
-      message: `Request approved for ${PEOPLE.find((p) => p.id === requestUserId)?.name || 'member'} in ${outing.title}.`,
+      message: `Request approved for a member in ${outing.title}.`,
       createdAt: dateLabel(),
       read: false,
       outingId: outingId,
@@ -663,7 +754,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       {
         id: nextId(),
         type: 'outing_declined',
-        message: `Request declined for ${PEOPLE.find((p) => p.id === requestUserId)?.name || 'member'} in ${outing.title}.`,
+        message: `Request declined for a member in ${outing.title}.`,
         createdAt: dateLabel(),
         read: false,
         outingId: outingId,
@@ -689,7 +780,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           {
             id: nextId(),
             type: 'follow_request',
-            message: `Follow request sent to ${PEOPLE.find((p) => p.id === targetId)?.name || 'member'}.`,
+            message: 'Follow request sent.',
             createdAt: dateLabel(),
             read: false,
             userId: targetId,
@@ -705,7 +796,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         {
           id: nextId(),
           type: 'follow',
-          message: `You followed ${PEOPLE.find((p) => p.id === targetId)?.name || 'a member'}.`,
+          message: 'You followed a member.',
           createdAt: dateLabel(),
           read: false,
           userId: targetId,
@@ -728,7 +819,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         {
           id: nextId(),
           type: 'chat_request',
-          message: `Chat request sent to ${PEOPLE.find((p) => p.id === targetId)?.name || 'member'}.`,
+          message: 'Chat request sent.',
           createdAt: dateLabel(),
           read: false,
           userId: targetId,
@@ -754,7 +845,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         {
           id: nextId(),
           type: 'note',
-          message: `Note sent to ${PEOPLE.find((p) => p.id === targetId)?.name || 'member'}: "${preview}"`,
+          message: `Note sent: "${preview}"`,
           createdAt: dateLabel(),
           read: false,
           userId: targetId,
@@ -811,7 +902,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     return nextConversationId;
   },
 
-  sendDirectMessage: (conversationId, text, userId) => {
+  sendDirectMessage: (conversationId, text, userId, options) => {
     const state = get();
     const uid = userId || state.currentUserId;
     if (uid !== state.currentUserId) return 'forbidden_user';
@@ -827,6 +918,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       text: content,
       time: timeLabel(),
       read: false,
+      replyToId: options?.replyToId,
+      attachments: options?.attachments,
+      reactions: {},
     };
     const updatedAt = nextUpdatedAt(Math.max(...state.directConversations.map((conversation) => conversation.updatedAt), 0));
     const updated = state.directConversations
@@ -882,7 +976,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     return { status: 'created', groupId };
   },
 
-  sendGroupMessage: (groupId, text, userId) => {
+  sendGroupMessage: (groupId, text, userId, options) => {
     const state = get();
     const uid = userId || state.currentUserId;
     if (uid !== state.currentUserId) return 'forbidden_user';
@@ -897,10 +991,193 @@ export const useAppStore = create<AppState>((set, get) => ({
       text: content,
       time: timeLabel(),
       read: false,
+      replyToId: options?.replyToId,
+      attachments: options?.attachments,
+      reactions: {},
     };
     const updatedAt = nextUpdatedAt(Math.max(...state.chatGroups.map((group) => group.updatedAt), 0));
     const updated = state.chatGroups
       .map((group) => (group.id === groupId ? { ...group, messages: [...group.messages, message], updatedAt } : group))
+      .sort((a, b) => (b.updatedAt - a.updatedAt) || (b.id - a.id));
+    set({ chatGroups: updated });
+    return 'sent';
+  },
+
+  editMessage: (threadId, type, messageId, text, userId) => {
+    const state = get();
+    const uid = userId || state.currentUserId;
+    if (uid !== state.currentUserId) return 'forbidden_user';
+    const content = text.trim();
+    if (!content) return 'empty';
+
+    if (type === 'direct') {
+      const target = state.directConversations.find((item) => item.id === threadId);
+      if (!target) return 'not_found';
+      const message = target.messages.find((item) => item.id === messageId);
+      if (!message || message.deleted || message.fromUserId !== uid) return 'not_found';
+      const updated = state.directConversations.map((conversation) => {
+        if (conversation.id !== threadId) return conversation;
+        return {
+          ...conversation,
+          messages: conversation.messages.map((item) =>
+            item.id === messageId ? { ...item, text: content, edited: true } : item,
+          ),
+        };
+      });
+      set({ directConversations: updated });
+      return 'updated';
+    }
+
+    const target = state.chatGroups.find((item) => item.id === threadId);
+    if (!target) return 'not_found';
+    const message = target.messages.find((item) => item.id === messageId);
+    if (!message || message.deleted || message.fromUserId !== uid) return 'not_found';
+    const updated = state.chatGroups.map((group) => {
+      if (group.id !== threadId) return group;
+      return {
+        ...group,
+        messages: group.messages.map((item) =>
+          item.id === messageId ? { ...item, text: content, edited: true } : item,
+        ),
+      };
+    });
+    set({ chatGroups: updated });
+    return 'updated';
+  },
+
+  deleteMessage: (threadId, type, messageId, userId) => {
+    const state = get();
+    const uid = userId || state.currentUserId;
+    if (uid !== state.currentUserId) return 'forbidden_user';
+
+    if (type === 'direct') {
+      const target = state.directConversations.find((item) => item.id === threadId);
+      if (!target) return 'not_found';
+      const message = target.messages.find((item) => item.id === messageId);
+      if (!message || message.deleted || message.fromUserId !== uid) return 'not_found';
+      const updated = state.directConversations.map((conversation) => {
+        if (conversation.id !== threadId) return conversation;
+        return {
+          ...conversation,
+          messages: conversation.messages.map((item) =>
+            item.id === messageId
+              ? { ...item, text: 'Message deleted', deleted: true, attachments: [], replyToId: undefined, reactions: {} }
+              : item,
+          ),
+        };
+      });
+      set({ directConversations: updated });
+      return 'deleted';
+    }
+
+    const target = state.chatGroups.find((item) => item.id === threadId);
+    if (!target) return 'not_found';
+    const message = target.messages.find((item) => item.id === messageId);
+    if (!message || message.deleted || message.fromUserId !== uid) return 'not_found';
+    const updated = state.chatGroups.map((group) => {
+      if (group.id !== threadId) return group;
+      return {
+        ...group,
+        messages: group.messages.map((item) =>
+          item.id === messageId
+            ? { ...item, text: 'Message deleted', deleted: true, attachments: [], replyToId: undefined, reactions: {} }
+            : item,
+        ),
+      };
+    });
+    set({ chatGroups: updated });
+    return 'deleted';
+  },
+
+  toggleMessageReaction: (threadId, type, messageId, emoji, userId) => {
+    const state = get();
+    const uid = userId || state.currentUserId;
+    if (uid !== state.currentUserId) return 'forbidden_user';
+
+    if (type === 'direct') {
+      const target = state.directConversations.find((item) => item.id === threadId);
+      if (!target) return 'not_found';
+      if (!target.messages.find((item) => item.id === messageId)) return 'not_found';
+      const updated = state.directConversations.map((conversation) => {
+        if (conversation.id !== threadId) return conversation;
+        return {
+          ...conversation,
+          messages: conversation.messages.map((item) => {
+            if (item.id !== messageId) return item;
+            const current = item.reactions || {};
+            const users = toggleReactionUsers(current[emoji], uid);
+            return { ...item, reactions: { ...current, [emoji]: users } };
+          }),
+        };
+      });
+      set({ directConversations: updated });
+      return 'updated';
+    }
+
+    const target = state.chatGroups.find((item) => item.id === threadId);
+    if (!target) return 'not_found';
+    if (!target.messages.find((item) => item.id === messageId)) return 'not_found';
+    const updated = state.chatGroups.map((group) => {
+      if (group.id !== threadId) return group;
+      return {
+        ...group,
+        messages: group.messages.map((item) => {
+          if (item.id !== messageId) return item;
+          const current = item.reactions || {};
+          const users = toggleReactionUsers(current[emoji], uid);
+          return { ...item, reactions: { ...current, [emoji]: users } };
+        }),
+      };
+    });
+    set({ chatGroups: updated });
+    return 'updated';
+  },
+
+  addIncomingMessage: (threadId, type, fromUserId, text, options) => {
+    const state = get();
+    const content = text.trim();
+    if (!content) return 'empty';
+
+    const message: DirectMessage = {
+      id: nextId(),
+      fromUserId,
+      text: content,
+      time: timeLabel(),
+      read: false,
+      replyToId: options?.replyToId,
+      attachments: options?.attachments,
+      reactions: {},
+    };
+
+    if (type === 'direct') {
+      const target = state.directConversations.find((conversation) => conversation.id === threadId);
+      if (!target) return 'conversation_not_found';
+      const updatedAt = nextUpdatedAt(Math.max(...state.directConversations.map((conversation) => conversation.updatedAt), 0));
+      const updated = state.directConversations
+        .map((conversation) =>
+          conversation.id === threadId
+            ? {
+                ...conversation,
+                messages: [...conversation.messages, message],
+                unreadCount: (conversation.unreadCount || 0) + 1,
+                updatedAt,
+              }
+            : conversation,
+        )
+        .sort((a, b) => (b.updatedAt - a.updatedAt) || (b.id - a.id));
+      set({ directConversations: updated });
+      return 'sent';
+    }
+
+    const target = state.chatGroups.find((group) => group.id === threadId);
+    if (!target) return 'group_not_found';
+    const updatedAt = nextUpdatedAt(Math.max(...state.chatGroups.map((group) => group.updatedAt), 0));
+    const updated = state.chatGroups
+      .map((group) =>
+        group.id === threadId
+          ? { ...group, messages: [...group.messages, message], unreadCount: (group.unreadCount || 0) + 1, updatedAt }
+          : group,
+      )
       .sort((a, b) => (b.updatedAt - a.updatedAt) || (b.id - a.id));
     set({ chatGroups: updated });
     return 'sent';
@@ -960,6 +1237,30 @@ export const useAppStore = create<AppState>((set, get) => ({
     return state.savedPosts.includes(postId);
   },
 
+  createPost: async (post) => {
+    const sessionUserId = get().session?.user?.id;
+    
+    // Try to sync to Supabase
+    if (sessionUserId) {
+      try {
+        await supabase.from('posts').insert({
+          user_id: sessionUserId,
+          text: post.text,
+          activity_id: post.activity,
+          outing_id: post.outingId,
+          media_url: post.mediaUrl,
+          media_kind: post.mediaKind,
+          location_name: post.location,
+        });
+      } catch (e) {
+        console.warn('Post sync failed (non-blocking):', e);
+      }
+    }
+
+    // Always update local state for immediate feedback
+    set((state) => ({ posts: [post, ...state.posts] }));
+  },
+
   likePost: (postId) => {
     const state = get();
     const isLiked = !!state.likedPosts[postId];
@@ -974,11 +1275,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   addComment: (postId, text, replyToCommentId) => {
     const state = get();
-    const currentUser = PEOPLE.find(p => p.id === state.currentUserId);
     const comment: FeedComment = {
       id: nextId(),
       parentId: replyToCommentId,
-      user: currentUser?.name || 'Member',
+      user: state.profile.name || state.profile.username || 'You',
       text: text.trim(),
       createdAt: Date.now(),
       score: 1,
@@ -1029,7 +1329,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         {
           id: nextId(),
           type: 'safety',
-          message: `${PEOPLE.find((p) => p.id === targetId)?.name || 'User'} has been blocked.`,
+          message: 'User has been blocked.',
           createdAt: dateLabel(),
           read: false,
           userId: targetId,
@@ -1049,7 +1349,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         {
           id: nextId(),
           type: 'safety',
-          message: `${PEOPLE.find((p) => p.id === targetId)?.name || 'User'} has been muted.`,
+          message: 'User has been muted.',
           createdAt: dateLabel(),
           read: false,
           userId: targetId,
@@ -1069,7 +1369,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         {
           id: nextId(),
           type: 'safety',
-          message: `${PEOPLE.find((p) => p.id === targetId)?.name || 'User'} has been reported.`,
+          message: 'User has been reported.',
           createdAt: dateLabel(),
           read: false,
           userId: targetId,
@@ -1092,6 +1392,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     
     const nextConversationId = Math.max(...state.directConversations.map((c) => c.id), 0) + 1;
     const updatedAt = nextUpdatedAt(Math.max(...state.directConversations.map((c) => c.updatedAt), 0));
+    const userName = state.profile.name || 'Someone';
     const newConversation: DirectConversation = {
       id: nextConversationId,
       userId: req.userId,
@@ -1102,6 +1403,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       incomingRequests: state.incomingRequests.filter((r) => r.id !== requestId),
       directConversations: sortThreadsByRecent([newConversation, ...state.directConversations]),
+      notifications: [
+        {
+          id: nextId(),
+          type: 'chat_request',
+          message: `${userName} accepted your chat request. Say hello!`,
+          createdAt: dateLabel(),
+          read: false,
+          userId: req.userId,
+        },
+        ...state.notifications,
+      ],
     });
   },
 
@@ -1159,6 +1471,257 @@ export const useAppStore = create<AppState>((set, get) => ({
       return new Date(o.date) < now;
     }).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   },
+
+  fetchFeed: async (lat, lng) => {
+    const sessionUserId = get().session?.user?.id;
+    if (!sessionUserId) return;
+
+    const { data, error } = await supabase.rpc('get_feed', {
+      p_user_id: sessionUserId,
+      p_lat: lat || null,
+      p_lng: lng || null,
+      p_radius_m: 20000,
+    });
+
+    if (error) {
+      console.error('Error fetching feed:', error);
+      return;
+    }
+
+    if (data) {
+      const mappedPosts: Post[] = data.map((p: any) => ({
+        id: p.id,
+        user: p.author_name,
+        avatar: p.author_avatar_url || p.author_name?.substring(0, 2).toUpperCase(),
+        activity: p.activity_id,
+        time: new Date(p.created_at).toLocaleDateString(),
+        text: p.text,
+        likes: 0, // Would fetch from a join or separate query
+        comments: 0,
+        location: p.location_name,
+        mediaUrl: p.media_url,
+        mediaKind: p.media_kind,
+        outingId: p.outing_id,
+      }));
+      set({ posts: mappedPosts });
+    }
+  },
+
+  fetchNearbyOutings: async (lat, lng, radius_m = 10000) => {
+    const { data, error } = await supabase.rpc('get_nearby_outings', {
+      lat,
+      lng,
+      radius_m,
+    });
+
+    if (error) {
+      console.error('Error fetching nearby outings:', error);
+      return;
+    }
+
+    if (data) {
+      const mappedOutings: Outing[] = data.map((o: any) => ({
+        id: o.id,
+        title: o.title,
+        activity: o.activity_id,
+        group: 'Group', // Would fetch from join
+        groupId: o.group_id,
+        date: o.start_time.split('T')[0],
+        time: o.start_time.split('T')[1].substring(0, 5),
+        location: o.description, // Placeholder
+        attendees: 0,
+        max: o.max_attendees,
+        visibility: 'public',
+        joinMode: 'instant',
+        invitedUserIds: [],
+        outingDetails: o.description,
+        createdBy: 1,
+      }));
+      set({ outings: [...mappedOutings, ...get().outings] }); // Merge with local for now
+    }
+  },
+
+  leaveOuting: (outingId) => {
+    const state = get();
+    const uid = state.currentUserId;
+    const participants = state.outingParticipants[outingId];
+    if (!participants || !participants[uid]) return 'not_joined';
+    const rest = { ...participants };
+    delete rest[uid];
+    set({
+      outingParticipants: { ...state.outingParticipants, [outingId]: rest },
+    });
+    return 'left';
+  },
+
+  unfollowUser: (targetId) => {
+    const state = get();
+    if (!state.follows.includes(targetId)) return 'not_following';
+    set({
+      follows: state.follows.filter((id) => id !== targetId),
+    });
+    return 'unfollowed';
+  },
+
+  cancelChatRequest: (targetId) => {
+    const state = get();
+    if (!state.chatRequests.includes(targetId)) return 'not_found';
+    set({
+      chatRequests: state.chatRequests.filter((id) => id !== targetId),
+    });
+    return 'cancelled';
+  },
+
+  signUpWithEmailPassword: async ({ firstName, lastName, email, password }) => {
+    const auth = supabase.auth as any;
+    const fullName = `${firstName} ${lastName}`.trim();
+    const { error } = await auth.signUp({
+      email,
+      password,
+      options: {
+        data: {
+          first_name: firstName,
+          last_name: lastName,
+          full_name: fullName,
+        },
+      },
+    });
+    return { error: error?.message || null };
+  },
+
+  signInWithEmailPassword: async (email: string, password: string) => {
+    const auth = supabase.auth as any;
+    const { data, error } = await auth.signInWithPassword({
+      email,
+      password,
+    });
+    if (error) return { error: error.message };
+    if (data?.session) set({ session: data.session });
+    return { error: null };
+  },
+
+  signInWithOAuth: async (provider) => {
+    const auth = supabase.auth as any;
+    const { data, error } = await auth.signInWithOAuth({
+      provider,
+      options: {
+        skipBrowserRedirect: true,
+      },
+    });
+    if (error) return { error: error.message, url: null };
+    return { error: null, url: data?.url || null };
+  },
+
+  refreshSession: async () => {
+    const auth = supabase.auth as any;
+    const { data, error } = await auth.getSession();
+    if (error) return { error: error.message };
+    set({ session: data?.session || null });
+    return { error: null };
+  },
+
+  isUsernameAvailable: async (username) => {
+    const normalized = username.trim().toLowerCase();
+    if (!normalized || !/^[a-z0-9_]{3,20}$/.test(normalized)) {
+      return { available: false, error: 'Username must be 3-20 chars (letters, numbers, underscore).' };
+    }
+    const sessionUserId = get().session?.user?.id;
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('username', normalized)
+      .limit(1);
+    if (error) return { available: false, error: error.message };
+    if (!data || data.length === 0) return { available: true, error: null };
+    const existingId = data[0]?.id;
+    const available = !!sessionUserId && existingId === sessionUserId;
+    return { available, error: available ? null : 'Username is already taken.' };
+  },
+
+  setUsername: async (username) => {
+    const normalized = username.trim().toLowerCase();
+    const sessionUserId = get().session?.user?.id;
+    if (!sessionUserId) return { error: 'No active session.' };
+    const { available, error } = await get().isUsernameAvailable(normalized);
+    if (error) return { error };
+    if (!available) return { error: 'Username is already taken.' };
+
+    const { error: updateError } = await supabase
+      .from('profiles')
+      .update({ username: normalized })
+      .eq('id', sessionUserId);
+    if (updateError) return { error: updateError.message };
+
+    set((state) => ({
+      profile: {
+        ...state.profile,
+        username: normalized,
+      },
+    }));
+    return { error: null };
+  },
+
+
+
+  resetStore: () => {
+    set({
+      currentUserId: 1,
+      session: null,
+      onboardingComplete: false,
+      profile: {
+        id: 1,
+        name: '',
+        firstName: '',
+        lastName: '',
+        username: '',
+        initials: '',
+        skill: 'beginner',
+        points: 0,
+        sessions: 0,
+        streak: 0,
+        rank: 0,
+        cityTotal: 0,
+        city: '',
+        memberSince: new Date().getFullYear().toString(),
+        bio: '',
+        activities: [],
+        recent: [],
+      },
+      follows: [],
+      followRequests: [],
+      incomingFollows: [],
+      chatRequests: [],
+      noteRequests: [],
+      blockedUsers: [],
+      mutedUsers: [],
+      reportedUsers: [],
+      savedPosts: [],
+      likedPosts: {},
+      commentsByPost: {},
+      commentVotes: {},
+    });
+  },
+}), {
+  name: 'outing-app-storage',
+  storage: createJSONStorage(() => safeStorage),
+  partialize: (state) => ({
+    currentUserId: state.currentUserId,
+    onboardingComplete: state.onboardingComplete,
+    profile: state.profile,
+    follows: state.follows,
+    followRequests: state.followRequests,
+    blockedUsers: state.blockedUsers,
+    mutedUsers: state.mutedUsers,
+    savedPosts: state.savedPosts,
+    likedPosts: state.likedPosts,
+    commentsByPost: state.commentsByPost,
+    commentVotes: state.commentVotes,
+    customActivities: state.customActivities,
+  }),
 }));
+
+
+
+
 
 

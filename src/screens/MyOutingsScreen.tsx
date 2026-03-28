@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, ScrollView, Pressable, Text } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
-import { sp } from '../theme/tokens';
-import { ACTIVITIES, MONTH_SHORT } from '../data/mock';
+import { ACTIVITIES, MONTH_SHORT } from '../data/catalog';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { useAppStore, Outing } from '../store/appStore';
@@ -10,12 +9,17 @@ import { useAppStore, Outing } from '../store/appStore';
 type Tab = 'Upcoming' | 'Pending' | 'Hosted' | 'Past';
 const TABS: Tab[] = ['Upcoming', 'Pending', 'Hosted', 'Past'];
 
-function OutingRow({ outing, onPress }: { outing: Outing; onPress: () => void }) {
-  const { t } = useTheme();
+function OutingRow({ outing, onPress, t }: { outing: Outing; onPress: () => void; t: any }) {
   const activityObj = ACTIVITIES.find((a) => a.id === outing.activity);
-  const d = new Date(outing.date);
-  const mth = MONTH_SHORT[d.getMonth()];
-  const dt = d.getDate();
+  let mth = '';
+  let dt = 0;
+  try {
+    const d = new Date(outing.date);
+    if (!isNaN(d.getTime())) {
+      mth = MONTH_SHORT[d.getMonth()] || '';
+      dt = d.getDate();
+    }
+  } catch {}
 
   return (
     <Pressable
@@ -23,7 +27,7 @@ function OutingRow({ outing, onPress }: { outing: Outing; onPress: () => void })
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: sp.lg,
+        paddingHorizontal: 16,
         paddingVertical: 14,
         borderBottomWidth: 1,
         borderBottomColor: t.border,
@@ -33,31 +37,31 @@ function OutingRow({ outing, onPress }: { outing: Outing; onPress: () => void })
         style={{
           width: 48,
           height: 48,
-          borderWidth: 2,
+          borderRadius: 12,
+          backgroundColor: t.surface,
+          borderWidth: 1,
           borderColor: t.border,
           alignItems: 'center',
           justifyContent: 'center',
-          marginRight: sp.md,
-          backgroundColor: t.surfaceHigh,
+          marginRight: 12,
         }}
       >
         <Text style={{ fontSize: 22 }}>{activityObj?.emoji || '📍'}</Text>
       </View>
       <View style={{ flex: 1 }}>
-        <Syne size={15} style={{ color: t.text, marginBottom: 2 }} numberOfLines={1}>
+        <Syne size={14} style={{ color: t.text, marginBottom: 2 }} numberOfLines={1}>
           {outing.title}
         </Syne>
         <Sans size={12} color={t.textDim}>
-          {outing.location} · {mth} {dt} · {outing.time}
+          {outing.location} · {mth} {dt || ''} · {outing.time}
         </Sans>
       </View>
-      <Text style={{ color: t.textMute, fontSize: 17 }}>›</Text>
+      <View style={{ width: 8, height: 8, borderRightWidth: 2, borderBottomWidth: 2, borderColor: t.textDim, transform: [{ rotate: '-45deg' }] }} />
     </Pressable>
   );
 }
 
-function EmptyState({ tab }: { tab: Tab }) {
-  const { t } = useTheme();
+function EmptyState({ tab, t }: { tab: Tab; t: any }) {
   const messages: Record<Tab, { emoji: string; title: string; sub: string }> = {
     Upcoming: { emoji: '📅', title: 'No upcoming outings', sub: 'Browse outings and RSVP to get started.' },
     Pending: { emoji: '⏳', title: 'No pending requests', sub: 'When you request to join a host-approved outing, it will appear here.' },
@@ -66,7 +70,7 @@ function EmptyState({ tab }: { tab: Tab }) {
   };
   const m = messages[tab];
   return (
-    <View style={{ alignItems: 'center', paddingVertical: 60, paddingHorizontal: sp.xl }}>
+    <View style={{ alignItems: 'center', paddingVertical: 60, paddingHorizontal: 40 }}>
       <Text style={{ fontSize: 40, marginBottom: 12 }}>{m.emoji}</Text>
       <Syne size={18} style={{ color: t.text, marginBottom: 6 }}>{m.title}</Syne>
       <Sans size={13} color={t.textDim} style={{ textAlign: 'center' }}>{m.sub}</Sans>
@@ -78,12 +82,51 @@ export function MyOutingsScreen({ navigation }: any) {
   const { t } = useTheme();
   const [activeTab, setActiveTab] = useState<Tab>('Upcoming');
 
-  const upcoming = useAppStore((s) => s.getMyUpcomingOutings());
-  const pending = useAppStore((s) => s.getMyPendingOutings());
-  const hosted = useAppStore((s) => s.getMyHostedOutings());
-  const past = useAppStore((s) => s.getMyPastOutings());
+  // Pull raw data and compute in-component to avoid selector crash
+  const outingsRaw = useAppStore((s) => s.outings);
+  const participants = useAppStore((s) => s.outingParticipants);
+  const currentUserId = useAppStore((s) => s.currentUserId);
 
-  const data: Record<Tab, Outing[]> = { Upcoming: upcoming, Pending: pending, Hosted: hosted, Past: past };
+  const now = useMemo(() => new Date(), []);
+
+  const data = useMemo(() => {
+    const upcoming: Outing[] = [];
+    const pending: Outing[] = [];
+    const hosted: Outing[] = [];
+    const past: Outing[] = [];
+
+    for (const o of outingsRaw) {
+      const status = participants[o.id]?.[currentUserId];
+
+      // Hosted
+      if (o.createdBy === currentUserId) {
+        hosted.push(o);
+      }
+
+      // Upcoming
+      if (status === 'confirmed') {
+        try {
+          if (new Date(o.date) >= now) upcoming.push(o);
+          else past.push(o);
+        } catch {
+          upcoming.push(o);
+        }
+      }
+
+      // Pending
+      if (status === 'pending') {
+        pending.push(o);
+      }
+
+      // Past (attended/missed)
+      if (status === 'attended' || status === 'missed' || status === 'cancelled') {
+        if (!past.includes(o)) past.push(o);
+      }
+    }
+
+    return { Upcoming: upcoming, Pending: pending, Hosted: hosted, Past: past };
+  }, [outingsRaw, participants, currentUserId, now]);
+
   const list = data[activeTab];
 
   return (
@@ -91,14 +134,7 @@ export function MyOutingsScreen({ navigation }: any) {
       <Header back onBack={() => navigation.goBack()} title="My Outings" showNotification={false} />
 
       {/* Tab Switcher */}
-      <View
-        style={{
-          flexDirection: 'row',
-          borderBottomWidth: 2,
-          borderBottomColor: t.border,
-          backgroundColor: t.surfaceHigh,
-        }}
-      >
+      <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: t.border }}>
         {TABS.map((tab) => {
           const isActive = tab === activeTab;
           const count = data[tab].length;
@@ -106,13 +142,7 @@ export function MyOutingsScreen({ navigation }: any) {
             <Pressable
               key={tab}
               onPress={() => setActiveTab(tab)}
-              style={{
-                flex: 1,
-                alignItems: 'center',
-                paddingVertical: 12,
-                borderBottomWidth: isActive ? 3 : 0,
-                borderBottomColor: t.text,
-              }}
+              style={{ flex: 1, alignItems: 'center', paddingVertical: 14, borderBottomWidth: 2, borderBottomColor: isActive ? t.text : 'transparent' }}
             >
               <Sans size={12} weight={isActive ? '700' : '500'} color={isActive ? t.text : t.textDim}>
                 {tab}{count > 0 ? ` (${count})` : ''}
@@ -125,12 +155,13 @@ export function MyOutingsScreen({ navigation }: any) {
       {/* Content */}
       <ScrollView contentContainerStyle={{ paddingBottom: 100 }}>
         {list.length === 0 ? (
-          <EmptyState tab={activeTab} />
+          <EmptyState tab={activeTab} t={t} />
         ) : (
           list.map((outing) => (
             <OutingRow
               key={outing.id}
               outing={outing}
+              t={t}
               onPress={() => navigation.navigate('OutingDetails', { outingId: outing.id })}
             />
           ))
@@ -139,3 +170,5 @@ export function MyOutingsScreen({ navigation }: any) {
     </View>
   );
 }
+
+

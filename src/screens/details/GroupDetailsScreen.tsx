@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { View, ScrollView, Text, Pressable, Modal } from 'react-native';
+import { View, ScrollView, Text, Pressable, Modal, Linking } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { Syne, Sans } from '../../components/Wordmark';
 import { NeoBtn } from '../../components/NeoBtn';
 import { sp } from '../../theme/tokens';
-import { ACTIVITIES, PEOPLE } from '../../data/mock';
+import { ACTIVITIES } from '../../data/catalog';
 import { useAppStore } from '../../store/appStore';
 
 export function GroupDetailsScreen({ navigation, route }: any) {
@@ -22,7 +22,13 @@ export function GroupDetailsScreen({ navigation, route }: any) {
 
   const act = useMemo(() => ACTIVITIES.find((a) => a.id === group?.activity), [group?.activity]);
   const memberIds = group ? getGroupMembers(group.id) : [];
-  const members = memberIds.map((id) => PEOPLE.find((person) => person.id === id)).filter(Boolean);
+  // In a real app, this would fetch profiles from supabase
+  const members = memberIds.map((id) => ({
+    id,
+    name: id === currentUserId ? 'You' : `Member ${id}`,
+    avatar: id === currentUserId ? 'YOU' : 'U',
+    sessions: 0,
+  }));
   const joined = memberIds.includes(currentUserId);
 
   if (!group) {
@@ -100,11 +106,37 @@ export function GroupDetailsScreen({ navigation, route }: any) {
 
         <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
           <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>Location</Syne>
-          <Sans size={14} color={t.textSub} style={{ marginBottom: sp.md }}>{group.nextMeet}</Sans>
-          <View style={{ height: 160, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ fontSize: 40, marginBottom: 8 }}>🗺️</Text>
-            <Sans size={12} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 1.1 }}>Map Preview</Sans>
-          </View>
+          {(() => {
+            // Extract venue from nextMeet format: "Day · Time · Venue"
+            const parts = group.nextMeet.split('·').map((s: string) => s.trim());
+            const venue = parts.length >= 3 ? parts.slice(2).join(' · ') : group.nextMeet;
+            const mapsQuery = encodeURIComponent(`${venue}, Pune`);
+            return (
+              <>
+                <Sans size={14} color={t.textSub} style={{ marginBottom: 4 }}>{venue}</Sans>
+                <Sans size={12} color={t.textDim} style={{ marginBottom: sp.md }}>{group.nextMeet}</Sans>
+                <Pressable
+                  onPress={() => {
+                    const url = `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`;
+                    Linking.openURL(url).catch(() => {});
+                  }}
+                  style={{
+                    backgroundColor: t.surfaceHigh,
+                    borderWidth: 2,
+                    borderColor: t.border,
+                    paddingVertical: 14,
+                    alignItems: 'center',
+                    flexDirection: 'row',
+                    justifyContent: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <Text style={{ fontSize: 18 }}>📍</Text>
+                  <Syne size={13} style={{ color: t.text }}>Open in Maps</Syne>
+                </Pressable>
+              </>
+            );
+          })()}
         </View>
 
         <View style={{ padding: sp.lg }}>
@@ -155,3 +187,4 @@ export function GroupDetailsScreen({ navigation, route }: any) {
     </View>
   );
 }
+

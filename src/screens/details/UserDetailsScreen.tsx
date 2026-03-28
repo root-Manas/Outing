@@ -4,9 +4,9 @@ import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { Syne, Sans } from '../../components/Wordmark';
 import { NeoBtn } from '../../components/NeoBtn';
-import { ActTag, TrustedBadge } from '../../components/Tags';
+import { ActTag } from '../../components/Tags';
 import { sp } from '../../theme/tokens';
-import { PEOPLE } from '../../data/mock';
+
 import { CustomPrompt } from '../../components/CustomPrompt';
 import { useAppStore } from '../../store/appStore';
 import { navigateToChatThread } from '../../navigation/routeHelpers';
@@ -14,7 +14,13 @@ import { navigateToChatThread } from '../../navigation/routeHelpers';
 export function UserDetailsScreen({ navigation, route }: any) {
   const { t } = useTheme();
   const { userId } = route.params || {};
-  const user = PEOPLE.find((person) => person.id === userId) || PEOPLE[0];
+  const profile = useAppStore((s) => s.profile);
+  const currentUserId = useAppStore((s) => s.currentUserId);
+
+  // In a real app we'd fetch this from Supabase. Provide fallback for now:
+  const user = userId === currentUserId
+    ? { id: currentUserId, name: profile.name || 'You', avatar: profile.initials || 'ME', activities: profile.activities || [], bio: profile.bio || 'This is you.', sessions: 0, skill: 'Intermediate', points: 0 }
+    : { id: userId, name: `Member ${String(userId).slice(0, 4)}`, avatar: '👥', activities: ['running'], bio: 'Discovering the world of sports.', sessions: 0, skill: 'Beginner', points: 100 };
 
   const profileVisibility = useAppStore((s) => s.profileVisibility[user.id] || 'public');
   const canMessageUser = useAppStore((s) => s.canMessageUser);
@@ -160,7 +166,7 @@ export function UserDetailsScreen({ navigation, route }: any) {
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
             <Syne size={24} style={{ color: t.text }}>{user.name}</Syne>
-            {user.verified ? <TrustedBadge /> : null}
+
           </View>
           <Sans size={14} color={t.textMute}>{user.sessions} sessions · {user.skill}</Sans>
           <View style={{ marginTop: 8, backgroundColor: profileVisibility === 'public' ? t.surface : t.text, paddingHorizontal: 8, paddingVertical: 4, borderWidth: 1, borderColor: profileVisibility === 'public' ? t.border : t.text }}>

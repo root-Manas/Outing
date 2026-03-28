@@ -14,7 +14,7 @@ export function SLabel({ children, action, onAction }: SLabelProps) {
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
       <Text
         style={{
-          fontFamily: 'Syne_800ExtraBold',
+          fontFamily: 'Syne_0',
           fontWeight: '800',
           fontSize: 10,
           color: t.textMute,
@@ -28,7 +28,7 @@ export function SLabel({ children, action, onAction }: SLabelProps) {
         <Pressable onPress={onAction}>
           <Text
             style={{
-              fontFamily: 'DMSans_600SemiBold',
+              fontFamily: 'DMSans_2',
               fontSize: 12,
               color: t.text,
               fontWeight: '600',

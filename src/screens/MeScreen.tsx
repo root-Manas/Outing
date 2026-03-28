@@ -1,172 +1,372 @@
 import React, { useMemo, useState } from 'react';
-import { View, ScrollView, Pressable, Text } from 'react-native';
+import { View, ScrollView, Pressable, Text, Share } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
-import { sp } from '../theme/tokens';
-import { skillInfo } from '../data/mock';
-import { NeoCard } from '../components/NeoCard';
+import { skillInfo, ACTIVITIES } from '../data/catalog';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
-import { PtsTag, SkillTag, ActTag } from '../components/Tags';
+import { SkillTag } from '../components/Tags';
 import { useAppStore } from '../store/appStore';
 import { CustomPrompt } from '../components/CustomPrompt';
+import { useNavigation } from '@react-navigation/native';
 
-export function MeScreen({ navigation }: any) {
+/* ─── Section Title ───────────────────────────────────────────────────────── */
+function SectionTitle({ label, right, t }: { label: string; right?: React.ReactNode; t: any }) {
+  return (
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+      <Sans size={10} weight="700" color={t.textDim} style={{ textTransform: 'uppercase', letterSpacing: 1.5 }}>{label}</Sans>
+      {right}
+    </View>
+  );
+}
+
+/* ─── Settings Row ────────────────────────────────────────────────────────── */
+function SettingsRow({ icon, label, onPress, right, danger, t }: { icon: string; label: string; onPress: () => void; right?: React.ReactNode; danger?: boolean; t: any }) {
+  return (
+    <Pressable onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
+      <Text style={{ fontSize: 16, marginRight: 12 }}>{icon}</Text>
+      <Sans size={14} weight="500" color={danger ? '#ef4444' : t.text} style={{ flex: 1 }}>{label}</Sans>
+      {right || (!danger ? <View style={{ width: 8, height: 8, borderRightWidth: 2, borderBottomWidth: 2, borderColor: t.textDim, transform: [{ rotate: '-45deg' }] }} /> : null)}
+    </Pressable>
+  );
+}
+
+export function MeScreen() {
   const { t, theme, toggle } = useTheme();
+  const nav = useNavigation<any>();
   const profile = useAppStore((s) => s.getProfile());
+  const follows = useAppStore((s) => s.follows);
+  const posts = useAppStore((s) => s.posts);
+  const savedPosts = useAppStore((s) => s.savedPosts);
+  const outings = useAppStore((s) => s.outings);
+  const outingParticipants = useAppStore((s) => s.outingParticipants);
+  const currentUserId = useAppStore((s) => s.currentUserId);
+  const resetStore = useAppStore((s) => s.resetStore);
+  const incomingFollows = useAppStore((s) => s.incomingFollows);
 
-  const [prompt, setPrompt] = useState<{ visible: boolean; title: string; message: string }>({
-    visible: false,
-    title: '',
-    message: '',
-  });
+  const [prompt, setPrompt] = useState<{ visible: boolean; title: string; message: string }>({ visible: false, title: '', message: '' });
 
+  // Gamification
   const cur = useMemo(() => skillInfo(profile.skill), [profile.skill]);
   const nextLevel = 700;
   const progressPct = Math.min(100, Math.round(((profile.points - cur.min) / (nextLevel - cur.min)) * 100));
 
+  // Counts
+  const followingCount = follows.length;
+  const followerCount = incomingFollows.length;
+  const myPosts = useMemo(() => posts.filter((p) => p.user === profile.name), [posts, profile.name]);
+
+  // My outings = created + participating
+  const myOutings = useMemo(() => outings.filter((o) => {
+    if (o.createdBy === currentUserId) return true;
+    const participants = outingParticipants[o.id] || {};
+    return currentUserId in participants;
+  }), [outings, outingParticipants, currentUserId]);
+
+  const mySavedPosts = useMemo(() => posts.filter((p) => savedPosts.includes(p.id)), [posts, savedPosts]);
+
+  // Activities
+  const profileActivities = useMemo(() => {
+    return profile.activities.slice(0, 6).map((id) => {
+      const act = ACTIVITIES.find((a) => a.id === id);
+      return act ? { emoji: act.emoji, label: act.label } : { emoji: '✨', label: id };
+    });
+  }, [profile.activities]);
+
+  // Navigation helpers (MeScreen is inside tab, stack screens need parent navigator)
+  const go = (screen: string, params?: any) => {
+    nav.getParent()?.navigate(screen, params);
+  };
+
+  const shareProfile = async () => {
+    try {
+      await Share.share({ message: `Check out ${profile.name}'s profile on Outing! 🎯`, title: 'Share Profile' });
+    } catch {}
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <Header title="Me" showNotification={false} />
-      <ScrollView contentContainerStyle={{ padding: sp.lg, paddingBottom: 100 }}>
-        <NeoCard style={{ marginBottom: sp.md, padding: 0 }}>
-          <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-            <View style={{ width: 64, height: 64, borderWidth: 2, borderColor: t.text, alignItems: 'center', justifyContent: 'center', backgroundColor: t.surfaceHigh, shadowColor: t.shadow, shadowOffset: { width: 3, height: 3 }, shadowOpacity: 1, shadowRadius: 0, elevation: 3 }}>
-              <Syne size={19} style={{ color: t.text }}>{profile.initials}</Syne>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Syne size={24} style={{ color: t.text, marginBottom: 4 }}>{profile.name}</Syne>
-              <Sans size={12} color={t.textDim} style={{ marginBottom: 8 }}>{profile.city} · Member since {profile.memberSince}</Sans>
-              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                <SkillTag level={profile.skill} />
-                <PtsTag pts={profile.points} />
-                <Pressable onPress={() => navigation.navigate('EditProfile')} style={{ marginLeft: 'auto', paddingHorizontal: 12, paddingVertical: 6, borderWidth: 2, borderColor: t.text, backgroundColor: t.surfaceHigh }}>
-                  <Sans size={10} weight="700" color={t.text}>EDIT</Sans>
-                </Pressable>
+      <Header title="Profile" showNotification={false} right={
+        <Pressable onPress={() => go('Notifications')} style={{ padding: 4 }}>
+          <Text style={{ fontSize: 18 }}>🔔</Text>
+        </Pressable>
+      } />
+
+      <ScrollView contentContainerStyle={{ paddingBottom: 100, paddingHorizontal: 16 }}>
+
+        {/* ── Identity Card ──────────────────────────────── */}
+        <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, overflow: 'hidden', marginTop: 12 }}>
+          <View style={{ padding: 20 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 16 }}>
+              {/* Avatar */}
+              <View style={{ width: 72, height: 72, backgroundColor: t.bg, borderWidth: 3, borderColor: t.text, alignItems: 'center', justifyContent: 'center' }}>
+                <Syne size={24} style={{ color: t.text }}>{profile.initials}</Syne>
               </View>
+              <View style={{ flex: 1 }}>
+                <Syne size={20} style={{ color: t.text, marginBottom: 2 }}>{profile.name}</Syne>
+                <Sans size={12} color={t.textDim}>{profile.city} · Since {profile.memberSince}</Sans>
+
+                {/* Skill badge */}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 }}>
+                  <SkillTag level={profile.skill} />
+                </View>
+              </View>
+            </View>
+
+            {/* Bio */}
+            {profile.bio ? (
+              <Sans size={13} color={t.textSub} style={{ marginTop: 12, lineHeight: 19 }}>{profile.bio}</Sans>
+            ) : null}
+          </View>
+
+          {/* Followers / Following / Outings */}
+          <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.border }}>
+            <Pressable style={{ flex: 1, alignItems: 'center', paddingVertical: 12, borderRightWidth: 1, borderRightColor: t.border }}>
+              <Syne size={17} style={{ color: t.text }}>{followerCount}</Syne>
+              <Sans size={10} color={t.textDim}>Followers</Sans>
+            </Pressable>
+            <Pressable style={{ flex: 1, alignItems: 'center', paddingVertical: 12, borderRightWidth: 1, borderRightColor: t.border }}>
+              <Syne size={17} style={{ color: t.text }}>{followingCount}</Syne>
+              <Sans size={10} color={t.textDim}>Following</Sans>
+            </Pressable>
+            <Pressable onPress={() => go('MyOutings')} style={{ flex: 1, alignItems: 'center', paddingVertical: 12 }}>
+              <Syne size={17} style={{ color: t.text }}>{myOutings.length}</Syne>
+              <Sans size={10} color={t.textDim}>Outings</Sans>
+            </Pressable>
+          </View>
+
+          {/* CTA row */}
+          <View style={{ flexDirection: 'row', padding: 12, gap: 8, borderTopWidth: 1, borderTopColor: t.border }}>
+            <Pressable onPress={() => go('EditProfile')} style={{ flex: 1, backgroundColor: t.text, paddingVertical: 10, alignItems: 'center' }}>
+              <Sans size={13} weight="700" color={t.bg}>Edit Profile</Sans>
+            </Pressable>
+            <Pressable onPress={shareProfile} style={{ flex: 1, backgroundColor: t.bg, borderWidth: 1, borderColor: t.border, paddingVertical: 10, alignItems: 'center' }}>
+              <Sans size={13} weight="700" color={t.text}>Share</Sans>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* ── What I'm Into ──────────────────────────────── */}
+        {profileActivities.length > 0 ? (
+          <View style={{ marginTop: 20 }}>
+            <SectionTitle label="What I'm Into" right={
+              <Pressable onPress={() => go('EditProfile')}>
+                <Sans size={11} weight="700" color={t.textDim}>Edit ›</Sans>
+              </Pressable>
+            } t={t} />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {profileActivities.map((a) => (
+                <View key={a.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, paddingHorizontal: 12, paddingVertical: 8 }}>
+                  <Text style={{ fontSize: 16 }}>{a.emoji}</Text>
+                  <Sans size={12} weight="500" color={t.text}>{a.label}</Sans>
+                </View>
+              ))}
+              {profile.activities.length > 6 ? (
+                <Pressable onPress={() => go('EditProfile')} style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, paddingHorizontal: 14, paddingVertical: 8, justifyContent: 'center' }}>
+                  <Sans size={12} weight="600" color={t.textDim}>+{profile.activities.length - 6} more</Sans>
+                </Pressable>
+              ) : null}
             </View>
           </View>
-          
-          {profile.bio ? (
-            <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border }}>
-              <Sans size={13} color={t.textSub} style={{ lineHeight: 18 }}>{profile.bio}</Sans>
-            </View>
-          ) : null}
+        ) : null}
 
-          {profile.activities.length > 0 ? (
-            <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border }}>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                {profile.activities.map((act) => (
-                  <ActTag key={act} id={act} />
-                ))}
-              </View>
+        {/* ── Gamification Card ───────────────────────────── */}
+        <View style={{ marginTop: 20, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, overflow: 'hidden' }}>
+          {/* XP Header */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <SkillTag level={profile.skill} />
+              <Sans size={12} weight="600" color={t.text}>{profile.points} XP</Sans>
             </View>
-          ) : null}
-
-          <View style={{ paddingHorizontal: sp.md, paddingVertical: 12 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
-              <Sans size={11} color={t.textMute}>Level Progress</Sans>
-              <Sans size={11} color={t.textDim}>{nextLevel - profile.points} pts to next level</Sans>
-            </View>
-            <View style={{ height: 4, backgroundColor: t.border }}>
+            <Sans size={11} color={t.textDim}>{nextLevel - profile.points} XP to {cur.label === 'Explorer' ? 'Connector' : 'next'}</Sans>
+          </View>
+          {/* Progress bar */}
+          <View style={{ paddingHorizontal: 14, paddingVertical: 10 }}>
+            <View style={{ height: 6, backgroundColor: t.bg, overflow: 'hidden' }}>
               <View style={{ width: `${progressPct}%`, height: '100%', backgroundColor: t.text }} />
             </View>
           </View>
-        </NeoCard>
-
-        <NeoCard style={{ marginBottom: sp.md, padding: 0, flexDirection: 'row' }}>
-          <View style={{ flex: 1, alignItems: 'center', paddingVertical: 14, borderRightWidth: 1, borderRightColor: t.border }}>
-            <Syne size={26} style={{ color: t.text, marginBottom: 2 }}>{profile.sessions}</Syne>
-            <Sans size={10} color={t.textDim} style={{ textTransform: 'uppercase' }}>Sessions</Sans>
-          </View>
-          <View style={{ flex: 1, alignItems: 'center', paddingVertical: 14, borderRightWidth: 1, borderRightColor: t.border }}>
-            <Syne size={26} style={{ color: t.text, marginBottom: 2 }}>{profile.streak}🔥</Syne>
-            <Sans size={10} color={t.textDim} style={{ textTransform: 'uppercase' }}>Streak</Sans>
-          </View>
-          <View style={{ flex: 1, alignItems: 'center', paddingVertical: 14 }}>
-            <Syne size={26} style={{ color: t.text, marginBottom: 2 }}>#{profile.rank}</Syne>
-            <Sans size={10} color={t.textDim} style={{ textTransform: 'uppercase' }}>City Rank</Sans>
-          </View>
-        </NeoCard>
-
-        <NeoCard style={{ marginBottom: sp.md, padding: 0 }}>
-          <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border }}>
-            <Syne size={14} style={{ color: t.text }}>Recent Activity</Syne>
-          </View>
-          {profile.recent.map((entry, i) => (
-            <View key={entry.event} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: i < profile.recent.length - 1 ? 1 : 0, borderBottomColor: t.border }}>
-              <View>
-                <Sans size={13} weight="600" color={t.text}>{entry.event}</Sans>
-                <Sans size={11} color={t.textDim}>{entry.date}</Sans>
-              </View>
-              <Syne size={16} style={{ color: t.text }}>+{entry.pts}</Syne>
+          {/* Stats row */}
+          <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.border }}>
+            <View style={{ flex: 1, alignItems: 'center', paddingVertical: 12, borderRightWidth: 1, borderRightColor: t.border }}>
+              <Syne size={18} style={{ color: t.text }}>{profile.sessions}</Syne>
+              <Sans size={9} color={t.textDim}>Sessions</Sans>
             </View>
-          ))}
-        </NeoCard>
-
-        <NeoCard style={{ marginBottom: sp.md, padding: 0 }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: sp.md, paddingVertical: 14 }}>
-            <Sans size={14} weight="500" color={t.text}>Dark Mode</Sans>
-            <Pressable
-              onPress={toggle}
-              style={{
-                width: 44,
-                height: 24,
-                backgroundColor: t.surfaceHigh,
-                borderWidth: 2,
-                borderColor: t.border,
-                position: 'relative',
-                flexDirection: 'row',
-                alignItems: 'center',
-                paddingHorizontal: 2,
-              }}
-            >
-              <View
-                style={{
-                  width: 16,
-                  height: 16,
-                  backgroundColor: t.text,
-                  position: 'absolute',
-                  left: theme === 'dark' ? 22 : 2,
-                }}
-              />
-              <Text style={{ fontFamily: 'Syne_800ExtraBold', fontSize: 7, color: t.textMute, marginLeft: theme === 'dark' ? 2 : 22 }}>
-                {theme === 'dark' ? '☀' : '☽'}
-              </Text>
-            </Pressable>
+            <View style={{ flex: 1, alignItems: 'center', paddingVertical: 12, borderRightWidth: 1, borderRightColor: t.border }}>
+              <Syne size={18} style={{ color: t.text }}>{profile.streak}🔥</Syne>
+              <Sans size={9} color={t.textDim}>Streak</Sans>
+            </View>
+            <View style={{ flex: 1, alignItems: 'center', paddingVertical: 12 }}>
+              <Syne size={18} style={{ color: t.text }}>#{profile.rank}</Syne>
+              <Sans size={9} color={t.textDim}>{profile.city}</Sans>
+            </View>
           </View>
-        </NeoCard>
+        </View>
 
-        <NeoCard style={{ padding: 0 }}>
-          {[
-            { label: 'My Outings', action: () => navigation.navigate('MyOutings') },
-            { label: 'Notifications', action: () => navigation.navigate('Notifications') },
-            { label: 'Sign Out', action: () => setPrompt({ visible: true, title: 'Sign out', message: 'Sign-out flow will be connected to auth in the next backend pass.' }) },
-          ].map((item, i, arr) => (
-            <Pressable
-              key={item.label}
-              onPress={item.action}
-              style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: sp.md, paddingVertical: 14, borderBottomWidth: i < arr.length - 1 ? 1 : 0, borderBottomColor: t.border }}
-            >
-              <Sans size={14} weight={item.label === 'Sign Out' ? '700' : '500'} color={item.label === 'Sign Out' ? t.danger : t.text}>{item.label}</Sans>
-              {item.label !== 'Sign Out' ? <Text style={{ color: t.textDim, fontSize: 17 }}>›</Text> : null}
+        {/* ── My Outings ─────────────────────────────────── */}
+        <View style={{ marginTop: 20 }}>
+          <SectionTitle label="My Outings" right={
+            <Pressable onPress={() => go('MyOutings')}>
+              <Sans size={11} weight="700" color={t.textDim}>See All ›</Sans>
             </Pressable>
-          ))}
-        </NeoCard>
+          } t={t} />
 
-        <Sans size={11} color={t.textDim} style={{ textAlign: 'center', marginTop: sp.md }}>
-          Top {Math.round((profile.rank / profile.cityTotal) * 100)}% in your city
-        </Sans>
+          {myOutings.length > 0 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+              {myOutings.slice(0, 6).map((outing) => {
+                const act = ACTIVITIES.find((a) => a.id === outing.activity);
+                const pCount = Object.keys(outingParticipants[outing.id] || {}).length;
+                return (
+                  <Pressable
+                    key={outing.id}
+                    onPress={() => go('OutingDetails', { outingId: outing.id })}
+                    style={{ width: 200, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, overflow: 'hidden' }}
+                  >
+                    <View style={{ height: 4, backgroundColor: t.text }} />
+                    <View style={{ padding: 12 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                        {act ? <Text style={{ fontSize: 18 }}>{act.emoji}</Text> : null}
+                        <Syne size={13} style={{ color: t.text, flex: 1 }} numberOfLines={1}>{outing.title}</Syne>
+                      </View>
+                      <Sans size={11} color={t.textDim} numberOfLines={1}>📅 {outing.date}</Sans>
+                      <Sans size={11} color={t.textDim} numberOfLines={1} style={{ marginTop: 2 }}>📍 {outing.location}</Sans>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
+                        <Sans size={10} weight="600" color={t.textDim}>👥 {pCount}/{outing.max || '∞'}</Sans>
+                        <View style={{ backgroundColor: t.bg, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: t.border }}>
+                          <Sans size={9} weight="700" color={t.text}>
+                            {outing.createdBy === currentUserId ? 'HOSTED' : 'JOINED'}
+                          </Sans>
+                        </View>
+                      </View>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : (
+            <Pressable
+              onPress={() => go('CreateOuting')}
+              style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, borderStyle: 'dashed', padding: 24, alignItems: 'center' }}
+            >
+              <Text style={{ fontSize: 32, marginBottom: 8 }}>🎯</Text>
+              <Syne size={14} style={{ color: t.text, marginBottom: 4 }}>No Outings Yet</Syne>
+              <Sans size={12} color={t.textDim}>Tap to create your first outing</Sans>
+            </Pressable>
+          )}
+        </View>
+
+        {/* ── My Posts ────────────────────────────────────── */}
+        <View style={{ marginTop: 20 }}>
+          <SectionTitle label={`Posts (${myPosts.length})`} t={t} />
+          {myPosts.length > 0 ? myPosts.slice(0, 3).map((post) => (
+            <View key={post.id} style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 14, marginBottom: 8 }}>
+              <Sans size={13} color={t.text} style={{ lineHeight: 19, marginBottom: 8 }} numberOfLines={3}>{post.text}</Sans>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                <Sans size={10} color={t.textDim}>{post.time}</Sans>
+                <Sans size={10} color={t.textDim}>❤️ {post.likes}</Sans>
+                <Sans size={10} color={t.textDim}>💬 {post.comments}</Sans>
+              </View>
+            </View>
+          )) : (
+            <Pressable
+              onPress={() => nav.navigate('FeedTab' as never, { openComposer: true } as never)}
+              style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, borderStyle: 'dashed', padding: 20, alignItems: 'center' }}
+            >
+              <Text style={{ fontSize: 24, marginBottom: 6 }}>📝</Text>
+              <Sans size={12} color={t.textDim}>Tap to create your first post</Sans>
+            </Pressable>
+          )}
+        </View>
+
+        {/* ── Saved ──────────────────────────────────────── */}
+        <View style={{ marginTop: 20 }}>
+          <SectionTitle label={`Saved (${mySavedPosts.length})`} t={t} />
+          {mySavedPosts.length > 0 ? mySavedPosts.slice(0, 2).map((post) => (
+            <View key={post.id} style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 14, marginBottom: 8 }}>
+              <Sans size={13} color={t.text} style={{ lineHeight: 19 }} numberOfLines={2}>{post.text}</Sans>
+              <Sans size={10} color={t.textDim} style={{ marginTop: 6 }}>🔖 Saved · {post.time}</Sans>
+            </View>
+          )) : (
+            <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 20, alignItems: 'center' }}>
+              <Text style={{ fontSize: 24, marginBottom: 6 }}>🔖</Text>
+              <Sans size={12} color={t.textDim}>Save posts from the feed to find them here</Sans>
+            </View>
+          )}
+        </View>
+
+        {/* ── Activity Log ───────────────────────────────── */}
+        {profile.recent.length > 0 ? (
+          <View style={{ marginTop: 20 }}>
+            <SectionTitle label="Activity Log" t={t} />
+            <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, overflow: 'hidden' }}>
+              {profile.recent.map((entry, i) => (
+                <View key={entry.event} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12, paddingHorizontal: 14, borderBottomWidth: i < profile.recent.length - 1 ? 1 : 0, borderBottomColor: t.border }}>
+                  <View style={{ flex: 1 }}>
+                    <Sans size={13} weight="500" color={t.text}>{entry.event}</Sans>
+                    <Sans size={10} color={t.textDim}>{entry.date}</Sans>
+                  </View>
+                  <View style={{ backgroundColor: t.bg, paddingHorizontal: 8, paddingVertical: 3 }}>
+                    <Sans size={11} weight="700" color={t.text}>+{entry.pts} XP</Sans>
+                  </View>
+                </View>
+              ))}
+            </View>
+          </View>
+        ) : null}
+
+        {/* ── Settings ───────────────────────────────────── */}
+        <View style={{ marginTop: 24 }}>
+          <SectionTitle label="Settings" t={t} />
+          <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, overflow: 'hidden' }}>
+            {/* Appearance */}
+            <SettingsRow icon={theme === 'dark' ? '☀️' : '🌙'} label={theme === 'dark' ? 'Light Mode' : 'Dark Mode'} onPress={toggle} right={
+              <View style={{ width: 42, height: 24, borderRadius: 12, backgroundColor: theme === 'dark' ? t.text : t.bg, borderWidth: 1, borderColor: t.border, justifyContent: 'center', paddingHorizontal: 2 }}>
+                <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: theme === 'dark' ? t.bg : t.textDim, alignSelf: theme === 'dark' ? 'flex-end' : 'flex-start' }} />
+              </View>
+            } t={t} />
+
+            {/* Account */}
+            <SettingsRow icon="👤" label="Edit Profile" onPress={() => go('EditProfile')} t={t} />
+            <SettingsRow icon="📋" label="My Outings" onPress={() => go('MyOutings')} t={t} />
+            <SettingsRow icon="🔔" label="Notifications" onPress={() => go('Notifications')} t={t} />
+
+            <SettingsRow icon="🔒" label="Privacy" onPress={() => setPrompt({ visible: true, title: 'Privacy', message: 'Control who can see your profile, message you, and find you in search. Full privacy controls coming in the next update.' })} t={t} />
+            <SettingsRow icon="🛡️" label="Blocked Users" onPress={() => setPrompt({ visible: true, title: 'Blocked Users', message: 'You haven\'t blocked anyone yet. Long-press on a user\'s profile to block them.' })} t={t} />
+
+            {/* Social */}
+            <SettingsRow icon="📨" label="Invite Friends" onPress={async () => {
+              try { await Share.share({ message: 'Join me on Outing - the app for finding your crew! 🎯 https://outing.app/invite' }); } catch {}
+            }} t={t} />
+
+            {/* Support */}
+            <SettingsRow icon="❓" label="Help & Support" onPress={() => setPrompt({ visible: true, title: 'Help & Support', message: 'Need help? Reach us at support@outing.app\n\nFAQ, community guidelines, and tutorials available soon.' })} t={t} />
+            <SettingsRow icon="📜" label="Terms & Privacy Policy" onPress={() => setPrompt({ visible: true, title: 'Terms of Service', message: 'By using Outing, you agree to our Terms of Service and Privacy Policy.\n\nFull policies at outing.app/legal' })} t={t} />
+            <SettingsRow icon="⭐" label="Rate the App" onPress={() => setPrompt({ visible: true, title: 'Rate Us ⭐', message: 'Thanks for using Outing! Your rating helps us grow.\n\nApp Store and Play Store links coming soon.' })} t={t} />
+
+            {/* Danger zone */}
+            <SettingsRow icon="🚪" label="Sign Out" danger onPress={() => setPrompt({ visible: true, title: 'Sign out?', message: 'This will clear your session and return you to the welcome screen.' })} t={t} />
+          </View>
+
+          {/* App version */}
+          <Sans size={10} color={t.textDim} style={{ textAlign: 'center', marginTop: 16 }}>
+            Outing v1.0.0 · Made with ❤️
+          </Sans>
+        </View>
+
       </ScrollView>
 
       <CustomPrompt
         visible={prompt.visible}
         title={prompt.title}
         message={prompt.message}
-        primaryAction="Close"
-        onPrimary={() => setPrompt((p) => ({ ...p, visible: false }))}
+        primaryAction={prompt.title === 'Sign out?' ? 'Sign Out' : 'Close'}
+        secondaryAction={prompt.title === 'Sign out?' ? 'Cancel' : undefined}
+        onPrimary={() => { if (prompt.title === 'Sign out?') resetStore(); setPrompt((p) => ({ ...p, visible: false })); }}
+        onSecondary={prompt.title === 'Sign out?' ? () => setPrompt((p) => ({ ...p, visible: false })) : undefined}
         onClose={() => setPrompt((p) => ({ ...p, visible: false }))}
       />
     </View>
   );
 }
+
+
+

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Pressable, Text } from 'react-native';
+import { View, Pressable } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { Wordmark, Syne, Sans } from './Wordmark';
 import { sp } from '../theme/tokens';
@@ -15,6 +15,8 @@ interface HeaderProps {
   showNotification?: boolean;
 }
 
+const HEADER_HEIGHT = 54;
+
 export function Header({ title, back, onBack, right, wordmark, showNotification = true }: HeaderProps) {
   const { t } = useTheme();
   const navigation = useNavigation<any>();
@@ -24,51 +26,65 @@ export function Header({ title, back, onBack, right, wordmark, showNotification 
   return (
     <View
       style={{
+        height: HEADER_HEIGHT,
         paddingHorizontal: sp.lg,
-        paddingVertical: 14,
         backgroundColor: t.bg,
         borderBottomWidth: 2,
         borderBottomColor: t.border,
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: sp.md,
       }}
     >
-      {back ? (
-        <Pressable
-          onPress={onBack}
+      {/* Title — absolutely centered, ignoring left/right widths */}
+      {title ? (
+        <View
+          pointerEvents="none"
           style={{
-            backgroundColor: 'transparent',
-            borderWidth: 2,
-            borderColor: t.border,
-            width: 36,
-            height: 36,
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
             alignItems: 'center',
             justifyContent: 'center',
-            shadowColor: t.shadow,
-            shadowOffset: { width: 2, height: 2 },
-            shadowOpacity: 1,
-            shadowRadius: 0,
-            elevation: 2,
           }}
         >
-          <Text style={{ color: t.text, fontSize: 16 }}>←</Text>
-        </Pressable>
-      ) : (
-        <View style={{ flexShrink: 0 }}>
-          {wordmark ? <Wordmark size={20} /> : null}
-        </View>
-      )}
-
-      {/* Center content (Title) */}
-      <View style={{ flex: 1, alignItems: 'center' }}>
-        {title ? (
           <Syne size={16} style={{ color: t.text }}>{title}</Syne>
+        </View>
+      ) : null}
+
+      {/* Left side */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', zIndex: 1 }}>
+        {back ? (
+          <Pressable
+            onPress={onBack ?? (() => navigation.goBack())}
+            style={{
+              backgroundColor: 'transparent',
+              borderWidth: 2,
+              borderColor: t.border,
+              width: 36,
+              height: 36,
+              alignItems: 'center',
+              justifyContent: 'center',
+              shadowColor: t.shadow,
+              shadowOffset: { width: 2, height: 2 },
+              shadowOpacity: 1,
+              shadowRadius: 0,
+              elevation: 2,
+            }}
+          >
+            <View style={{ width: 10, height: 10, borderLeftWidth: 2.5, borderBottomWidth: 2.5, borderColor: t.text, transform: [{ rotate: '45deg' }] }} />
+          </Pressable>
+        ) : wordmark ? (
+          <Wordmark size={20} />
         ) : null}
       </View>
 
-      <View style={{ flexDirection: 'row', gap: sp.sm, alignItems: 'center', flexShrink: 0 }}>
+      {/* Spacer */}
+      <View style={{ flex: 1 }} />
+
+      {/* Right side */}
+      <View style={{ flexDirection: 'row', gap: sp.sm, alignItems: 'center', zIndex: 1 }}>
         {right}
         {showNotification && (
           <Pressable
@@ -95,3 +111,4 @@ export function Header({ title, back, onBack, right, wordmark, showNotification 
     </View>
   );
 }
+

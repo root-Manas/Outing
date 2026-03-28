@@ -5,7 +5,7 @@ import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { NeoBtn } from '../components/NeoBtn';
 import { sp } from '../theme/tokens';
-import { PEOPLE } from '../data/mock';
+
 import { CustomPrompt } from '../components/CustomPrompt';
 import { CreateChatGroupResult, useAppStore } from '../store/appStore';
 
@@ -17,7 +17,6 @@ const createGroupNotice = (result: CreateChatGroupResult) => {
 
 export function CreateChatGroupScreen({ navigation }: any) {
   const { t } = useTheme();
-  const currentUserId = useAppStore((s) => s.currentUserId);
   const [name, setName] = useState('');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<number[]>([]);
@@ -31,12 +30,21 @@ export function CreateChatGroupScreen({ navigation }: any) {
     setTimeout(() => setNotice(null), 2200);
   };
 
+  const follows = useAppStore((s) => s.follows);
+
   const visiblePeople = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const pool = PEOPLE.filter((person) => person.id !== currentUserId);
+    // Simulate a contact list based on follows
+    const pool = follows.map((id) => ({
+      id,
+      name: `User ${id}`,
+      avatar: '👤',
+      activities: ['running', 'coffee'],
+    }));
+    
     if (!q) return pool;
     return pool.filter((p) => p.name.toLowerCase().includes(q));
-  }, [currentUserId, query]);
+  }, [follows, query]);
 
   const toggle = (id: number) => {
     setSelected((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
@@ -137,3 +145,4 @@ export function CreateChatGroupScreen({ navigation }: any) {
     </View>
   );
 }
+
