@@ -8,6 +8,21 @@ import { Syne, Sans } from '../../components/Wordmark';
 import { SLabel } from '../../components/SLabel';
 import { useAppStore } from '../../store/appStore';
 import { Validation } from '../../services/validation';
+import { getResolvedCurrentLocation } from '../../services/locationService';
+import { CountryCode, getCountries, getCountryCallingCode, parsePhoneNumberFromString } from 'libphonenumber-js/min';
+
+const regionLabel =
+  typeof Intl !== 'undefined' && (Intl as any).DisplayNames
+    ? new Intl.DisplayNames(['en'], { type: 'region' })
+    : null;
+
+const COUNTRY_OPTIONS = getCountries()
+  .map((code) => ({
+    code,
+    label: regionLabel?.of(code) || code,
+    dialCode: `+${getCountryCallingCode(code)}`,
+  }))
+  .sort((a, b) => a.label.localeCompare(b.label));
 
 /* ═══════════════════════════════════════════════════════════════════════ */
 /*  All-Set Animation                                                     */
@@ -68,7 +83,10 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
   const [, setMode] = useState<'signup' | 'login'>('signup');
   const [form, setForm] = useState({
     firstName: '', lastName: '', username: '', email: '', password: '', mobile: '',
+    countryCode: 'IN',
     age: '', gender: 'other', city: '',
+    latitude: undefined as number | undefined,
+    longitude: undefined as number | undefined,
     discover: 'everyone',
     activities: [] as string[], radius: 10,
   });
@@ -76,11 +94,15 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
   const [allSet, setAllSet] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [isCheckingUsername, setIsCheckingUsername] = useState(false);
+  const [isResolvingLocation, setIsResolvingLocation] = useState(false);
+  const [countryDropdownOpen, setCountryDropdownOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [locationError, setLocationError] = useState<string | null>(null);
 
   const signUpWithEmailPassword = useAppStore((s) => s.signUpWithEmailPassword);
   const signInWithEmailPassword = useAppStore((s) => s.signInWithEmailPassword);
   const setUsername = useAppStore((s) => s.setUsername);
+  const getProfile = useAppStore((s) => s.getProfile);
   const setOnboardingComplete = useAppStore((s) => s.setOnboardingComplete);
 
   const set = (k: string, v: any) => setForm((f) => ({ ...f, [k]: v }));
@@ -90,10 +112,60 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
   const toggleAct = (id: string) =>
     set('activities', form.activities.includes(id) ? form.activities.filter((x) => x !== id) : [...form.activities, id]);
 
+  const selectedCountry = COUNTRY_OPTIONS.find((country) => country.code === form.countryCode) || COUNTRY_OPTIONS.find((country) => country.code === 'IN') || COUNTRY_OPTIONS[0];
+  const parsedSignupPhone = form.mobile
+    ? parsePhoneNumberFromString(form.mobile, selectedCountry.code as CountryCode)
+    : null;
+  const isSignupPhoneValid = !!parsedSignupPhone?.isValid();
+
+  const getResumeStepFromProfile = () => {
+    const profile = getProfile();
+    const hasIdentity = !!profile.username && typeof profile.age === 'number' && !!profile.gender;
+    const hasLocation = !!profile.city && profile.city.trim().length >= 2;
+    const hasInterests = (profile.activities || []).length > 0;
+    if (!hasIdentity) return 3;
+    if (!hasLocation) return 4;
+    if (!hasInterests) return 5;
+    return null;
+  };
+
+  const fetchGpsLocation = async () => {
+    setIsResolvingLocation(true);
+    setLocationError(null);
+    try {
+      const resolved = await getResolvedCurrentLocation();
+      setForm((prev) => ({
+        ...prev,
+        city: resolved.city,
+        latitude: resolved.latitude,
+        longitude: resolved.longitude,
+      }));
+    } catch (e: any) {
+      setLocationError(e?.message || 'Unable to fetch GPS location.');
+    } finally {
+      setIsResolvingLocation(false);
+    }
+  };
+
+  useEffect(() => {
+    if (step === 4 && (!form.latitude || !form.longitude)) {
+      void fetchGpsLocation();
+    }
+  }, [step, form.latitude, form.longitude]);
+
   /* ── Auth handlers ─────────────────────────────── */
   const handleSignUp = async () => {
     const vEmail = Validation.email(form.email);
     const vPass = Validation.password(form.password);
+    const mobileDigits = form.mobile.replace(/\D/g, '');
+    if (!mobileDigits) {
+      setError('Please enter your phone number.');
+      return;
+    }
+    if (!isSignupPhoneValid) {
+      setError(`Enter a valid phone number for ${selectedCountry.label}.`);
+      return;
+    }
     if (!vEmail.isValid || !vPass.isValid) {
       setError(vEmail.error || vPass.error);
       return;
@@ -101,11 +173,20 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
 
     setIsSending(true);
     setError(null);
-    const { error: signUpErr } = await signUpWithEmailPassword({
+    const { error: signUpErr, errorCode: signUpCode } = await signUpWithEmailPassword({
       firstName: form.firstName, lastName: form.lastName,
       email: form.email, password: form.password,
     });
-    if (signUpErr) { setIsSending(false); setError(signUpErr); return; }
+    if (signUpErr) {
+      setIsSending(false);
+      if (signUpCode === 'EMAIL_ALREADY_REGISTERED') {
+        setError('This account already exists. Please log in to continue onboarding.');
+        setStep(99);
+        return;
+      }
+      setError(signUpErr);
+      return;
+    }
 
     const { error: signInErr } = await signInWithEmailPassword(form.email, form.password);
     setIsSending(false);
@@ -124,8 +205,28 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     setIsSending(false);
     if (signInErr) { setError(signInErr); return; }
 
-    // Returning user — skip onboarding, go straight to app
-    setOnboardingComplete(true);
+    const resumeStep = getResumeStepFromProfile();
+    if (resumeStep === null) {
+      setOnboardingComplete(true);
+      return;
+    }
+
+    setOnboardingComplete(false);
+    const profile = getProfile();
+    const parsedProfilePhone = profile.mobile ? parsePhoneNumberFromString(profile.mobile) : null;
+    setForm((prev) => ({
+      ...prev,
+      firstName: profile.firstName || prev.firstName,
+      lastName: profile.lastName || prev.lastName,
+      username: profile.username || prev.username,
+      countryCode: parsedProfilePhone?.country || prev.countryCode,
+      mobile: parsedProfilePhone?.nationalNumber || profile.mobile?.replace(/\D/g, '') || prev.mobile,
+      age: typeof profile.age === 'number' ? String(profile.age) : prev.age,
+      gender: profile.gender || prev.gender,
+      city: profile.city || prev.city,
+      activities: profile.activities?.length ? profile.activities : prev.activities,
+    }));
+    setStep(resumeStep);
   };
 
   const handleIdentityContinue = async () => {
@@ -252,7 +353,7 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     return (
       <View style={{ padding: 24, paddingTop: 40 }}>
         <Syne size={32} style={{ color: t.text, marginBottom: 8 }}>Secure your{'\n'}account.</Syne>
-        <Sans size={14} color={t.textMute} style={{ marginBottom: 28, lineHeight: 23 }}>Email and password for your Outing account.</Sans>
+        <Sans size={14} color={t.textMute} style={{ marginBottom: 28, lineHeight: 23 }}>Email, password, and contact details for your Outing account.</Sans>
 
         {errorBanner}
 
@@ -263,8 +364,46 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
         <NeoInput value={form.password} onChangeText={(v) => set('password', v)} placeholder="Create password" secureTextEntry />
         {form.password.length > 0 && !vPass.isValid && <Sans size={11} color={t.danger} style={{ marginTop: 6 }}>{vPass.error}</Sans>}
 
+        <View style={{ height: 16 }} />
+        <SLabel>Phone Number</SLabel>
+        <Pressable
+          onPress={() => setCountryDropdownOpen((prev) => !prev)}
+          style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, paddingHorizontal: 12, paddingVertical: 12, marginBottom: 10 }}
+        >
+          <Sans size={14} weight="700" color={t.text}>{selectedCountry.label} ({selectedCountry.dialCode})</Sans>
+          <Sans size={11} color={t.textDim}>Tap to change country</Sans>
+        </Pressable>
+        {countryDropdownOpen ? (
+          <ScrollView style={{ borderWidth: 2, borderColor: t.border, marginBottom: 10, maxHeight: 220 }}>
+            {COUNTRY_OPTIONS.map((country) => (
+              <Pressable
+                key={country.code}
+                onPress={() => {
+                  set('countryCode', country.code);
+                  setCountryDropdownOpen(false);
+                }}
+                style={{ backgroundColor: form.countryCode === country.code ? t.surfaceHigh : t.surface, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: 1, borderTopColor: t.border }}
+              >
+                <Sans size={13} weight="600" color={t.text}>{country.label} ({country.dialCode})</Sans>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : null}
+        <NeoInput
+          value={form.mobile}
+          onChangeText={(v) => set('mobile', v.replace(/\D/g, '').slice(0, 15))}
+          placeholder="Phone number"
+          keyboardType="phone-pad"
+          prefix={selectedCountry.dialCode}
+        />
+        {form.mobile.length > 0 && !isSignupPhoneValid ? (
+          <Sans size={11} color={t.danger} style={{ marginTop: 6 }}>
+            Enter a valid number for {selectedCountry.label}.
+          </Sans>
+        ) : null}
+
         <View style={{ height: 24 }} />
-        <NeoBtn full onPress={handleSignUp} disabled={!vEmail.isValid || !vPass.isValid || isSending}>
+        <NeoBtn full onPress={handleSignUp} disabled={!vEmail.isValid || !vPass.isValid || !isSignupPhoneValid || isSending}>
           {isSending ? 'Creating...' : 'Create Account →'}
         </NeoBtn>
 
@@ -328,23 +467,36 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
   /*  STEP 4: Contact & Location                                    */
   /* ═══════════════════════════════════════════════════════════════ */
   const renderContactLoc = () => {
-    const vPhone = Validation.phone(form.mobile);
-    const vCity = Validation.city(form.city);
+    const hasCurrentLocation = typeof form.latitude === 'number' && typeof form.longitude === 'number';
+    const hasTypedLocation = form.city.trim().length >= 2;
     return (
       <View style={{ padding: 24, paddingTop: 40 }}>
-        <Syne size={32} style={{ color: t.text, marginBottom: 8 }}>Stay connected.</Syne>
-        <Sans size={14} color={t.textMute} style={{ marginBottom: 28, lineHeight: 23 }}>Help people find you nearby.</Sans>
+        <Syne size={32} style={{ color: t.text, marginBottom: 8 }}>Where are{'\n'}you based?</Syne>
+        <Sans size={14} color={t.textMute} style={{ marginBottom: 28, lineHeight: 23 }}>You can use your live location or enter it manually.</Sans>
 
-        <SLabel>Phone (Optional)</SLabel>
-        <NeoInput value={form.mobile} onChangeText={(v) => set('mobile', v.replace(/\D/g, ''))} placeholder="98765 43210" keyboardType="phone-pad" prefix="🇮🇳 +91" />
-        {form.mobile.length > 0 && !vPhone.isValid && <Sans size={11} color={t.danger} style={{ marginTop: 6 }}>{vPhone.error}</Sans>}
+        <SLabel>Location</SLabel>
+        <NeoInput value={form.city} onChangeText={(v) => set('city', v)} placeholder="City or neighborhood" />
+        {hasCurrentLocation ? (
+          <Sans size={11} color={t.textDim} style={{ marginTop: 6 }}>
+            Live coordinates captured for precision.
+          </Sans>
+        ) : null}
+        {locationError ? <Sans size={11} color={t.danger} style={{ marginTop: 6 }}>{locationError}</Sans> : null}
 
-        <View style={{ height: 16 }} />
-        <SLabel>Your City</SLabel>
-        <NeoInput value={form.city} onChangeText={(v) => set('city', v)} placeholder="City name (e.g. Pune)" />
+        <View style={{ height: 12 }} />
+        <NeoBtn full onPress={() => { void fetchGpsLocation(); }} disabled={isResolvingLocation}>
+          {isResolvingLocation ? 'Finding your location...' : 'Use Current Location'}
+        </NeoBtn>
+
+        <View style={{ height: 14 }} />
+        <View style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, paddingHorizontal: 16, paddingVertical: 15 }}>
+          <Sans size={12} color={t.textDim}>
+            We store both your written location and precise coordinates (when available) for better discovery.
+          </Sans>
+        </View>
 
         <View style={{ height: 32 }} />
-        <NeoBtn full onPress={next} disabled={!vPhone.isValid || !vCity.isValid}>Continue →</NeoBtn>
+        <NeoBtn full onPress={next} disabled={!hasTypedLocation && !hasCurrentLocation}>Continue →</NeoBtn>
       </View>
     );
   };

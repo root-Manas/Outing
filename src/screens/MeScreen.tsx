@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { View, ScrollView, Pressable, Text, Share } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { View, ScrollView, Pressable, Text, Share, Image, RefreshControl } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { skillInfo, ACTIVITIES } from '../data/catalog';
 import { Header } from '../components/Header';
@@ -40,8 +40,19 @@ export function MeScreen() {
   const outings = useAppStore((s) => s.outings);
   const outingParticipants = useAppStore((s) => s.outingParticipants);
   const currentUserId = useAppStore((s) => s.currentUserId);
-  const resetStore = useAppStore((s) => s.resetStore);
+  const signOut = useAppStore((s) => s.signOut);
   const incomingFollows = useAppStore((s) => s.incomingFollows);
+  const syncBackendData = useAppStore((s) => s.syncBackendData);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await syncBackendData({ force: true });
+    } finally {
+      setRefreshing(false);
+    }
+  }, [syncBackendData]);
 
   const [prompt, setPrompt] = useState<{ visible: boolean; title: string; message: string }>({ visible: false, title: '', message: '' });
 
@@ -91,7 +102,10 @@ export function MeScreen() {
         </Pressable>
       } />
 
-      <ScrollView contentContainerStyle={{ paddingBottom: 100, paddingHorizontal: 16 }}>
+      <ScrollView
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
+        contentContainerStyle={{ paddingBottom: 100, paddingHorizontal: 16 }}
+      >
 
         {/* ── Identity Card ──────────────────────────────── */}
         <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, overflow: 'hidden', marginTop: 12 }}>
@@ -99,7 +113,11 @@ export function MeScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 16 }}>
               {/* Avatar */}
               <View style={{ width: 72, height: 72, backgroundColor: t.bg, borderWidth: 3, borderColor: t.text, alignItems: 'center', justifyContent: 'center' }}>
-                <Syne size={24} style={{ color: t.text }}>{profile.initials}</Syne>
+                {profile.avatarUrl ? (
+                  <Image source={{ uri: profile.avatarUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                ) : (
+                  <Syne size={24} style={{ color: t.text }}>{profile.initials}</Syne>
+                )}
               </View>
               <View style={{ flex: 1 }}>
                 <Syne size={20} style={{ color: t.text, marginBottom: 2 }}>{profile.name}</Syne>
@@ -360,7 +378,12 @@ export function MeScreen() {
         message={prompt.message}
         primaryAction={prompt.title === 'Sign out?' ? 'Sign Out' : 'Close'}
         secondaryAction={prompt.title === 'Sign out?' ? 'Cancel' : undefined}
-        onPrimary={() => { if (prompt.title === 'Sign out?') resetStore(); setPrompt((p) => ({ ...p, visible: false })); }}
+        onPrimary={async () => {
+          if (prompt.title === 'Sign out?') {
+            await signOut();
+          }
+          setPrompt((p) => ({ ...p, visible: false }));
+        }}
         onSecondary={prompt.title === 'Sign out?' ? () => setPrompt((p) => ({ ...p, visible: false })) : undefined}
         onClose={() => setPrompt((p) => ({ ...p, visible: false }))}
       />

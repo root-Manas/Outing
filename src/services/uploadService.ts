@@ -6,17 +6,84 @@
  */
 
 import { supabase } from './supabaseClient';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from '@env';
 
 export interface UploadResult {
   success: boolean;
   url: string;
   error?: string;
+  debugError?: string;
 }
 
 export interface UploadProgress {
   loaded: number;
   total: number;
   percent: number;
+}
+
+const SESSION_EXPIRY_BUFFER_MS = 2 * 60 * 1000;
+
+async function getFreshAccessToken(): Promise<string | null> {
+  const auth = supabase.auth as any;
+  const { data: sessionData } = await auth.getSession();
+  let session = sessionData?.session ?? null;
+  if (!session) return null;
+
+  const expiresAtMs = typeof session.expires_at === 'number' ? session.expires_at * 1000 : 0;
+  if (!expiresAtMs || (expiresAtMs - Date.now()) <= SESSION_EXPIRY_BUFFER_MS) {
+    const { data: refreshData, error: refreshError } = await auth.refreshSession();
+    if (!refreshError && refreshData?.session?.access_token) {
+      session = refreshData.session;
+    }
+  }
+
+  return session?.access_token ?? null;
+}
+
+async function createSignedUploadUrl(payload: { fileName: string; fileType: string; folder: string }) {
+  let token = await getFreshAccessToken();
+  if (!token) return { data: null as any, error: 'missing_auth_session' };
+
+  const callOnce = async (accessToken: string) => {
+    const response = await fetch(`${SUPABASE_URL}/functions/v1/generate-upload-url`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    let body: any = null;
+    try { body = await response.json(); } catch { body = null; }
+    return { ok: response.ok, status: response.status, body };
+  };
+
+  let result = await callOnce(token);
+  const firstErrorText = String(result.body?.message || result.body?.error || `http_${result.status}`);
+  const needsRetry =
+    !result.ok && (
+      firstErrorText.toLowerCase().includes('invalid jwt')
+      || firstErrorText.toLowerCase().includes('401')
+      || firstErrorText.toLowerCase().includes('unauthorized')
+    );
+
+  if (needsRetry) {
+    const auth = supabase.auth as any;
+    const { data: refreshData, error: refreshError } = await auth.refreshSession();
+    if (!refreshError && refreshData?.session?.access_token) {
+      token = refreshData.session.access_token as string;
+      result = await callOnce(token);
+    }
+  }
+
+  if (!result.ok) {
+    const errorText = String(result.body?.message || result.body?.error || `http_${result.status}`);
+    return { data: null, error: errorText };
+  }
+
+  return { data: result.body, error: null };
 }
 
 /**
@@ -26,51 +93,88 @@ export interface UploadProgress {
 export async function uploadMedia(
   uri: string,
   onProgress?: (progress: UploadProgress) => void,
-  folder: string = 'posts'
+  folder: string = 'posts',
+  fileMeta?: { fileName?: string; mimeType?: string }
 ): Promise<UploadResult> {
   try {
-    const fileName = uri.split('/').pop() || `media-${Date.now()}`;
-    const fileType = fileName.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg';
+    const fileName = fileMeta?.fileName || uri.split('/').pop() || `media-${Date.now()}.jpg`;
+    const inferredFileType = fileName.toLowerCase().endsWith('.mp4') || fileName.toLowerCase().endsWith('.mov')
+      ? 'video/mp4'
+      : 'image/jpeg';
+    const fileType = fileMeta?.mimeType || inferredFileType;
 
     // 1. Get pre-signed URL from Edge Function
-    const { data, error } = await supabase.functions.invoke('generate-upload-url', {
-      body: { fileName, fileType, folder },
-    });
+    const { data, error } = await createSignedUploadUrl({ fileName, fileType, folder });
 
-    if (error || !data) throw new Error(error?.message || 'Failed to generate upload URL');
+    if (error || !data) {
+      const raw = error || 'Failed to generate upload URL';
+      const lower = String(raw).toLowerCase();
+      if (lower.includes('401') || lower.includes('unauthorized') || lower.includes('auth')) {
+        return { success: false, url: '', error: 'Your session expired. Please sign in again.', debugError: raw };
+      }
+      return { success: false, url: '', error: 'We could not prepare your upload right now. Please try again.', debugError: raw };
+    }
 
     const { signedUrl, publicUrl } = data;
 
-    // 2. Upload directly to R2
-    const response = await fetch(uri);
-    const blob = await response.blob();
+    const uploadViaXhr = (payload: any, attempt: string) =>
+      new Promise<UploadResult>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('PUT', signedUrl);
+        xhr.setRequestHeader('Content-Type', fileType);
 
-    const xhr = new XMLHttpRequest();
-    return new Promise((resolve, reject) => {
-      xhr.open('PUT', signedUrl);
-      xhr.setRequestHeader('Content-Type', fileType);
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable) {
+            const loaded = event.loaded;
+            const total = event.total;
+            onProgress?.({ loaded, total, percent: Math.round((loaded / total) * 100) });
+          }
+        };
 
-      xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable) {
-          const loaded = event.loaded;
-          const total = event.total;
-          onProgress?.({ loaded, total, percent: Math.round((loaded / total) * 100) });
-        }
-      };
+        xhr.onload = () => {
+          if (xhr.status === 200 || xhr.status === 201 || xhr.status === 204) {
+            resolve({ success: true, url: publicUrl });
+          } else {
+            reject(new Error(`r2_upload_status_${xhr.status}_${attempt}`));
+          }
+        };
+        xhr.onerror = () => reject(new Error(`r2_upload_network_error_${attempt}`));
+        xhr.send(payload);
+      });
 
-      xhr.onload = () => {
-        if (xhr.status === 200) {
-          resolve({ success: true, url: publicUrl });
-        } else {
-          reject(new Error(`Upload failed with status ${xhr.status}`));
-        }
-      };
+    let blob: Blob | null = null;
+    try {
+      const response = await fetch(uri);
+      blob = await response.blob();
+    } catch {
+      blob = null;
+    }
 
-      xhr.onerror = () => reject(new Error('Network error during upload'));
-      xhr.send(blob);
-    });
+    if (blob) {
+      try {
+        return await uploadViaXhr(blob, 'blob');
+      } catch {
+        // Fallback to file URI payload below for Android/content URI compatibility.
+      }
+    }
+
+    return await uploadViaXhr(
+      {
+        uri,
+        type: fileType,
+        name: fileName,
+      } as any,
+      'file',
+    );
   } catch (error: any) {
-    return { success: false, url: '', error: error.message };
+    const raw = String(error?.message || 'unknown_upload_error');
+    if (raw.includes('Network request failed') || raw.includes('r2_upload_network_error')) {
+      return { success: false, url: '', error: 'Upload failed due to a network issue. Please try again.', debugError: raw };
+    }
+    if (raw.includes('r2_upload_status_')) {
+      return { success: false, url: '', error: 'Upload could not be completed. Please retry in a moment.', debugError: raw };
+    }
+    return { success: false, url: '', error: 'We could not upload your media right now. Please try again.', debugError: raw };
   }
 }
 

@@ -1,12 +1,6 @@
 import 'react-native-url-polyfill/auto';
 import React, { useEffect, useRef, useState } from 'react';
-import { StatusBar, UIManager, Platform, View, ActivityIndicator } from 'react-native';
-
-if (Platform.OS === 'android') {
-  if (UIManager.setLayoutAnimationEnabledExperimental) {
-    UIManager.setLayoutAnimationEnabledExperimental(true);
-  }
-}
+import { StatusBar, View, ActivityIndicator } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
@@ -30,6 +24,7 @@ function AppContent() {
   const onboardingComplete = useAppStore((s) => s.onboardingComplete);
   const completeOnboarding = useAppStore((s) => s.completeOnboarding);
   const setOnboardingComplete = useAppStore((s) => s.setOnboardingComplete);
+  const refreshSession = useAppStore((s) => s.refreshSession);
   const ready = readyOverride || onboardingComplete;
   const prevRoute = useRef('');
 
@@ -56,6 +51,11 @@ function AppContent() {
       setHydrated(true);
     }
   }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    void refreshSession();
+  }, [hydrated, refreshSession]);
   
   if (__DEV__) {
     devControls.setReady = (value: boolean) => {

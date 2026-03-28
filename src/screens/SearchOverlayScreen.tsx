@@ -1,13 +1,24 @@
-import React, { useMemo, useState } from 'react';
-import { View, TextInput, Pressable, ScrollView, Text } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { View, TextInput, Pressable, ScrollView, Text, RefreshControl } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeContext';
 import { Syne, Sans } from '../components/Wordmark';
 import { sp } from '../theme/tokens';
 import { ACTIVITIES, MONTH_SHORT } from '../data/catalog';
 import { useAppStore } from '../store/appStore';
+import { supabase } from '../services/supabaseClient';
 
 type FilterType = 'All' | 'Outings' | 'Groups' | 'People';
+
+interface SearchPerson {
+  id: string;
+  name: string | null;
+  username: string | null;
+  city: string | null;
+  bio: string | null;
+  avatar_url: string | null;
+  activities: string[];
+}
 
 export function SearchOverlayScreen({ navigation }: any) {
   const { t } = useTheme();
@@ -20,9 +31,62 @@ export function SearchOverlayScreen({ navigation }: any) {
   const groups = useAppStore((s) => s.groups);
   const canSeeOuting = useAppStore((s) => s.canSeeOuting);
   const profile = useAppStore((s) => s.profile);
+  const syncBackendData = useAppStore((s) => s.syncBackendData);
+  const [refreshing, setRefreshing] = useState(false);
+  const [peopleResults, setPeopleResults] = useState<SearchPerson[]>([]);
+  const [peopleLoading, setPeopleLoading] = useState(false);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await syncBackendData({ force: true });
+    } finally {
+      setRefreshing(false);
+    }
+  }, [syncBackendData]);
 
   const myActivities = useMemo(() => profile.activities ?? [], [profile.activities]);
   const normalized = query.trim().toLowerCase();
+
+  useEffect(() => {
+    let cancelled = false;
+    if (normalized.length < 2) {
+      setPeopleResults([]);
+      setPeopleLoading(false);
+      return;
+    }
+    setPeopleLoading(true);
+    const timer = setTimeout(async () => {
+      const { data, error } = await supabase.rpc('search_users_v1', {
+        p_query: normalized,
+        p_limit: 25,
+      });
+      if (cancelled) return;
+      if (error) {
+        setPeopleResults([]);
+        setPeopleLoading(false);
+        return;
+      }
+      const mapped = Array.isArray(data) ? data : [];
+      setPeopleResults(
+        mapped.map((item: any) => ({
+          id: String(item.id),
+          name: item.name || null,
+          username: item.username || null,
+          city: item.city || null,
+          bio: item.bio || null,
+          avatar_url: item.avatar_url || null,
+          activities: Array.isArray(item.activities) ? item.activities : [],
+        })),
+      );
+      setPeopleLoading(false);
+    }, 260);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [normalized]);
 
   const results = useMemo(() => {
     // Filter Groups from store
@@ -43,16 +107,20 @@ export function SearchOverlayScreen({ navigation }: any) {
       return { ...o, score };
     }).sort((a, b) => b.score - a.score);
 
-    return { people: [] as any[], groups: filteredGroups, outings: outingItems };
-  }, [canSeeOuting, currentUserId, groups, myActivities, normalized, outings]);
+    return { people: peopleResults, groups: filteredGroups, outings: outingItems };
+  }, [canSeeOuting, currentUserId, groups, myActivities, normalized, outings, peopleResults]);
 
   // Top Match
   let topMatch: any = null;
-  let topMatchType: 'group' | 'outing' | null = null;
+  let topMatchType: 'group' | 'outing' | 'person' | null = null;
   if (normalized) {
+    const topPerson = results.people[0];
     const topGroup = results.groups[0];
     const topOuting = results.outings[0];
-    if (topOuting && (!topGroup || topOuting.score > 50)) {
+    if (topPerson) {
+      topMatch = topPerson;
+      topMatchType = 'person';
+    } else if (topOuting && (!topGroup || topOuting.score > 50)) {
       topMatch = topOuting;
       topMatchType = 'outing';
     } else if (topGroup) {
@@ -77,7 +145,7 @@ export function SearchOverlayScreen({ navigation }: any) {
             <Text style={{ fontSize: 18, marginRight: 12 }}>🔍</Text>
             <TextInput
               autoFocus
-              placeholder="Search groups or outings..."
+              placeholder="Search people, groups, or outings..."
               placeholderTextColor={t.textDim}
               value={query}
               onChangeText={setQuery}
@@ -93,7 +161,7 @@ export function SearchOverlayScreen({ navigation }: any) {
 
         {/* Filters */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: sp.lg, gap: 10, marginTop: sp.md }}>
-          {(['All', 'Outings', 'Groups'] as FilterType[]).map(f => (
+          {(['All', 'Outings', 'Groups', 'People'] as FilterType[]).map(f => (
             <Pressable 
               key={f} 
               onPress={() => setActiveFilter(f)}
@@ -109,7 +177,10 @@ export function SearchOverlayScreen({ navigation }: any) {
         </ScrollView>
       </View>
 
-      <ScrollView contentContainerStyle={{ paddingBottom: 120 }}>
+      <ScrollView
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
+        contentContainerStyle={{ paddingBottom: 120 }}
+      >
         {!normalized ? (
           <>
             {/* Suggested Outings */}
@@ -155,6 +226,7 @@ export function SearchOverlayScreen({ navigation }: any) {
                   onPress={() => {
                     if (topMatchType === 'outing') navigation.navigate('OutingDetails', { outingId: topMatch.id });
                     if (topMatchType === 'group') navigation.navigate('GroupDetails', { groupId: topMatch.id });
+                    if (topMatchType === 'person') navigation.navigate('UserDetails', { userUid: topMatch.id });
                   }}
                   style={{ backgroundColor: t.surface, borderRadius: 20, padding: sp.md, borderWidth: 1, borderColor: t.accent, flexDirection: 'row', alignItems: 'center' }}
                 >
@@ -166,13 +238,46 @@ export function SearchOverlayScreen({ navigation }: any) {
                   <View style={{ flex: 1 }}>
                     <Syne size={18} style={{ color: t.text, marginBottom: 4 }}>{topMatch.title || topMatch.name}</Syne>
                     <Sans size={13} color={t.textDim}>
-                      {topMatchType === 'group' ? `${topMatch.members} Members` : `${topMatch.location}`}
+                      {topMatchType === 'group'
+                        ? `${topMatch.members} Members`
+                        : topMatchType === 'person'
+                          ? `@${topMatch.username || 'member'}`
+                          : `${topMatch.location}`}
                     </Sans>
                   </View>
                   <View style={{ backgroundColor: t.accent, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16 }}>
                     <Sans size={12} weight="700" color={t.bg}>View</Sans>
                   </View>
                 </Pressable>
+              </View>
+            )}
+
+            {(activeFilter === 'All' || activeFilter === 'People') && (
+              <View style={{ paddingBottom: sp.xl }}>
+                <Syne size={14} style={{ color: t.textMute, textTransform: 'uppercase', paddingHorizontal: sp.lg, marginBottom: sp.sm, letterSpacing: 1 }}>People</Syne>
+                {peopleLoading ? (
+                  <View style={{ paddingHorizontal: sp.lg, paddingVertical: 8 }}>
+                    <Sans size={13} color={t.textDim}>Searching people...</Sans>
+                  </View>
+                ) : results.people.length === 0 ? (
+                  <View style={{ paddingHorizontal: sp.lg, paddingVertical: 8 }}>
+                    <Sans size={13} color={t.textDim}>No people found.</Sans>
+                  </View>
+                ) : (
+                  results.people.map((p) => (
+                    <Pressable key={p.id} onPress={() => navigation.navigate('UserDetails', { userUid: p.id })} style={{ flexDirection: 'row', paddingHorizontal: sp.lg, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.surface }}>
+                      <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: t.surfaceHigh, alignItems: 'center', justifyContent: 'center', marginRight: sp.md }}>
+                        <Text style={{ fontSize: 16 }}>{(p.name || p.username || 'U').slice(0, 1).toUpperCase()}</Text>
+                      </View>
+                      <View style={{ flex: 1, justifyContent: 'center' }}>
+                        <Syne size={15} style={{ color: t.text, marginBottom: 2 }} numberOfLines={1}>{p.name || 'Member'}</Syne>
+                        <Sans size={13} color={t.textDim}>
+                          @{p.username || 'member'}{p.city ? ` · ${p.city}` : ''}
+                        </Sans>
+                      </View>
+                    </Pressable>
+                  ))
+                )}
               </View>
             )}
 
@@ -230,7 +335,7 @@ export function SearchOverlayScreen({ navigation }: any) {
             )}
 
             {/* Empty State */}
-            {results.outings.length === 0 && results.groups.length === 0 && (
+            {results.outings.length === 0 && results.groups.length === 0 && results.people.length === 0 && !peopleLoading && (
               <View style={{ padding: sp.xl, alignItems: 'center', marginTop: 40 }}>
                 <Text style={{ fontSize: 40, marginBottom: 12 }}>👻</Text>
                 <Syne size={18} style={{ color: t.text, marginBottom: 4 }}>No Results</Syne>

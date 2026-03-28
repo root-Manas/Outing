@@ -1,0 +1,228 @@
+import React, { useMemo, useState } from 'react';
+import { Image, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useTheme } from '../../theme/ThemeContext';
+import { Header } from '../../components/Header';
+import { Syne, Sans } from '../../components/Wordmark';
+import { ActTag } from '../../components/Tags';
+import { useAppStore } from '../../store/appStore';
+
+export function PostDetailsScreen({ route, navigation }: any) {
+  const { t } = useTheme();
+  const postId = route?.params?.postId as number;
+  const posts = useAppStore((s) => s.posts);
+  const outings = useAppStore((s) => s.outings);
+  const commentsByPost = useAppStore((s) => s.commentsByPost);
+  const likedPosts = useAppStore((s) => s.likedPosts);
+  const session = useAppStore((s) => s.session);
+  const profile = useAppStore((s) => s.profile);
+  const likePost = useAppStore((s) => s.likePost);
+  const addComment = useAppStore((s) => s.addComment);
+  const updatePost = useAppStore((s) => s.updatePost);
+  const toggleCommentVote = useAppStore((s) => s.toggleCommentVote);
+  const commentVotes = useAppStore((s) => s.commentVotes);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [replyToCommentId, setReplyToCommentId] = useState<number | null>(null);
+  const [editVisible, setEditVisible] = useState(false);
+  const [editDraft, setEditDraft] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
+
+  const post = useMemo(() => posts.find((p) => p.id === postId) || null, [posts, postId]);
+
+  if (!post) {
+    return (
+      <View style={{ flex: 1, backgroundColor: t.bg }}>
+        <Header back onBack={() => navigation.goBack()} title="Post" showNotification={false} />
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          <Syne size={18} style={{ color: t.text, marginBottom: 8 }}>Post not found</Syne>
+          <Sans size={13} color={t.textDim}>This post may have been removed.</Sans>
+        </View>
+      </View>
+    );
+  }
+
+  const taggedOuting = post.outingId ? outings.find((o) => o.id === post.outingId) : null;
+  const comments = commentsByPost[post.id] || [];
+  const liked = !!likedPosts[post.id];
+  const sortedComments = [...comments].sort((a, b) => a.createdAt - b.createdAt);
+  const isOwnPost =
+    (session?.user?.id && post.authorUserId === session.user.id) ||
+    post.user === 'You' ||
+    post.user === profile.name;
+
+  const openEdit = () => {
+    setEditDraft(post.text || '');
+    setEditVisible(true);
+  };
+
+  const saveEdit = async () => {
+    if (editBusy) return;
+    const nextText = editDraft.trim();
+    if (!nextText) return;
+    setEditBusy(true);
+    const result = await updatePost(post.id, nextText);
+    setEditBusy(false);
+    if (!result.error) {
+      setEditVisible(false);
+    }
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
+      <Header back onBack={() => navigation.goBack()} title="Post" showNotification={false} />
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 120 }}>
+        <View style={{ borderWidth: 1, borderColor: t.border, backgroundColor: t.surface }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16, gap: 10 }}>
+            <View style={{ width: 40, height: 40, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
+              {post.avatarUrl ? (
+                <Image source={{ uri: post.avatarUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+              ) : (
+                <Syne size={12} style={{ color: t.text }}>{post.avatar}</Syne>
+              )}
+            </View>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Syne size={14} style={{ color: t.text }}>{post.user}</Syne>
+                <ActTag id={post.activity} />
+              </View>
+              <Sans size={11} color={t.textDim}>{post.time}{post.location ? ` · ${post.location}` : ''}</Sans>
+            </View>
+          </View>
+
+          <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>
+            <Sans size={15} color={t.text} style={{ lineHeight: 23 }}>{post.text}</Sans>
+          </View>
+
+          {isOwnPost ? (
+            <View style={{ paddingHorizontal: 16, paddingBottom: 14 }}>
+              <Pressable onPress={openEdit} style={{ alignSelf: 'flex-start', borderWidth: 1, borderColor: t.border, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: t.surfaceHigh }}>
+                <Sans size={11} weight="700" color={t.text}>Edit Post</Sans>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {post.mediaUrl ? (
+            post.mediaKind === 'image' ? (
+              <Image source={{ uri: post.mediaUrl }} style={{ width: '100%', height: 280, backgroundColor: t.surfaceHigh }} resizeMode="cover" />
+            ) : (
+              <View style={{ backgroundColor: t.surfaceHigh, paddingVertical: 46, alignItems: 'center', borderTopWidth: 1, borderTopColor: t.border }}>
+                <Text style={{ fontSize: 34, marginBottom: 8 }}>▶</Text>
+                <Sans size={12} color={t.textDim}>Video attached</Sans>
+              </View>
+            )
+          ) : null}
+
+          {taggedOuting ? (
+            <Pressable onPress={() => navigation.navigate('OutingDetails', { outingId: taggedOuting.id })} style={{ borderTopWidth: 1, borderTopColor: t.border, padding: 14 }}>
+              <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1, marginBottom: 3 }}>TAGGED OUTING</Sans>
+              <Syne size={13} style={{ color: t.text }}>{taggedOuting.title}</Syne>
+              <Sans size={11} color={t.textDim}>{taggedOuting.date} · {taggedOuting.time}</Sans>
+            </Pressable>
+          ) : null}
+
+          <View style={{ borderTopWidth: 1, borderTopColor: t.border, flexDirection: 'row' }}>
+            <Pressable onPress={() => likePost(post.id)} style={{ flex: 1, alignItems: 'center', paddingVertical: 12 }}>
+              <Sans size={12} weight={liked ? '700' : '500'} color={liked ? t.accent : t.textDim}>{liked ? '♥' : '♡'} {post.likes}</Sans>
+            </Pressable>
+            <View style={{ width: 1, backgroundColor: t.border }} />
+            <Pressable onPress={() => {}} style={{ flex: 1, alignItems: 'center', paddingVertical: 12 }}>
+              <Sans size={12} color={t.textDim}>💬 {comments.length}</Sans>
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={{ marginTop: 14, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface }}>
+          <View style={{ padding: 12, borderBottomWidth: 1, borderBottomColor: t.border }}>
+            <Syne size={13} style={{ color: t.text }}>Comments</Syne>
+          </View>
+          {sortedComments.length === 0 ? (
+            <View style={{ padding: 16 }}>
+              <Sans size={12} color={t.textDim}>No comments yet.</Sans>
+            </View>
+          ) : (
+            sortedComments.map((c) => {
+              const vote = commentVotes[c.id] || 0;
+              const score = c.score + vote;
+              return (
+                <View key={c.id} style={{ paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: t.border }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                    <Syne size={12} style={{ color: t.text }}>{c.user}</Syne>
+                    <Pressable onPress={() => setReplyToCommentId(c.id)}>
+                      <Sans size={11} weight="700" color={t.textDim}>Reply</Sans>
+                    </Pressable>
+                  </View>
+                  <Sans size={13} color={t.textSub}>{c.text}</Sans>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 }}>
+                    <Pressable onPress={() => toggleCommentVote(c.id, 1)}><Sans size={12} color={vote === 1 ? t.accent : t.textDim}>▲</Sans></Pressable>
+                    <Sans size={12} weight="700" color={t.textDim}>{score}</Sans>
+                    <Pressable onPress={() => toggleCommentVote(c.id, -1)}><Sans size={12} color={vote === -1 ? t.danger : t.textDim}>▼</Sans></Pressable>
+                  </View>
+                </View>
+              );
+            })
+          )}
+          <View style={{ padding: 12, borderTopWidth: 1, borderTopColor: t.border }}>
+            {replyToCommentId ? (
+              <View style={{ marginBottom: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Sans size={11} color={t.textDim}>Replying to comment #{replyToCommentId}</Sans>
+                <Pressable onPress={() => setReplyToCommentId(null)}>
+                  <Sans size={11} weight="700" color={t.textDim}>Clear</Sans>
+                </Pressable>
+              </View>
+            ) : null}
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TextInput
+                value={commentDraft}
+                onChangeText={setCommentDraft}
+                placeholder="Write a comment..."
+                placeholderTextColor={t.textDim}
+                multiline
+                style={{ flex: 1, borderWidth: 1, borderColor: t.border, backgroundColor: t.bg, color: t.text, fontFamily: 'DMSans_1', paddingHorizontal: 10, paddingVertical: 8, minHeight: 42 }}
+              />
+              <Pressable
+                onPress={() => {
+                  const trimmed = commentDraft.trim();
+                  if (!trimmed) return;
+                  addComment(post.id, trimmed, replyToCommentId);
+                  setCommentDraft('');
+                  setReplyToCommentId(null);
+                }}
+                style={{ alignSelf: 'flex-end', borderWidth: 1, borderColor: t.border, backgroundColor: t.text, paddingHorizontal: 12, paddingVertical: 10 }}
+              >
+                <Sans size={12} weight="700" color={t.bg}>Send</Sans>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </ScrollView>
+
+      <Modal visible={editVisible} transparent animationType="fade" onRequestClose={() => setEditVisible(false)}>
+        <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: 16 }}>
+          <View style={{ backgroundColor: t.bg, borderWidth: 1, borderColor: t.border }}>
+            <View style={{ padding: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
+              <Syne size={16} style={{ color: t.text }}>Edit Post</Syne>
+            </View>
+            <View style={{ padding: 14 }}>
+              <TextInput
+                value={editDraft}
+                onChangeText={setEditDraft}
+                multiline
+                maxLength={500}
+                placeholder="Update your post..."
+                placeholderTextColor={t.textDim}
+                style={{ minHeight: 120, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface, color: t.text, fontFamily: 'DMSans_1', paddingHorizontal: 10, paddingVertical: 8, textAlignVertical: 'top' }}
+              />
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+                <Pressable onPress={() => setEditVisible(false)} style={{ flex: 1, alignItems: 'center', borderWidth: 1, borderColor: t.border, paddingVertical: 10 }}>
+                  <Sans size={12} weight="700" color={t.textDim}>Cancel</Sans>
+                </Pressable>
+                <Pressable onPress={() => void saveEdit()} style={{ flex: 1, alignItems: 'center', borderWidth: 1, borderColor: t.text, backgroundColor: t.text, paddingVertical: 10 }}>
+                  <Sans size={12} weight="700" color={t.bg}>{editBusy ? 'Saving...' : 'Save'}</Sans>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}

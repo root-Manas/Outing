@@ -1,27 +1,6 @@
 # Docs Index
 
-Start here:
-
-- `DEVELOPER_GUIDE.md` - Full developer handbook (setup, architecture, runbooks, CI/CD, troubleshooting)
-- `RUNTIMES.md` - Runtime/package-manager boundaries (Node/pnpm vs Deno)
-- `codebase_audit.md` - Latest technical audit snapshot
-- `implementation_plan.md` - Current implementation plan
-- `BACKEND_PLAN.md` - Backend strategy and architecture direction
-- `BRANCHING.md` - Branch and release flow
-
-## How To Use These Docs
-
-1. New developer onboarding:
-- Read `DEVELOPER_GUIDE.md` first
-- Follow setup and run commands exactly
-
-2. Working on app features:
-- Use navigation/store/backend sections in `DEVELOPER_GUIDE.md`
-
-3. Working on backend/edge functions:
-- Use `DEVELOPER_GUIDE.md` backend + edge function sections
-- Follow runtime boundary rules from `RUNTIMES.md`
-
-4. Release and CI process:
-- Read CI/CD section in `DEVELOPER_GUIDE.md`
-- Use `BRANCHING.md` for branch policy
+- `API_REFERENCE.md` - authoritative API contracts (Auth, RPC, Edge Function, DB write contracts), payloads, and error semantics.
+- `FLOW_AUDIT.md` - CTA-by-CTA backend parity status and request reduction findings.
+- `DEVELOPER_GUIDE.md` - architecture, security posture, scale and query optimization strategy, and operational runbook.
+- `HANDOFF_2026-03-28.md` - full implementation handoff for this session: migrations, seeded data, fixes, known risks, and exact resume plan.

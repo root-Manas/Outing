@@ -1,0 +1,107 @@
+-- Include phone in bootstrap payload for the authenticated user's own profile.
+
+CREATE OR REPLACE FUNCTION public.get_bootstrap_state_v1()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID;
+  v_result JSONB;
+BEGIN
+  v_uid := auth.uid();
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Unauthorized';
+  END IF;
+
+  WITH
+  profile_cte AS (
+    SELECT
+      p.id,
+      p.name,
+      p.first_name,
+      p.last_name,
+      p.username,
+      p.city,
+      p.bio,
+      p.phone,
+      p.avatar_url,
+      p.age,
+      p.gender
+    FROM public.profiles p
+    WHERE p.id = v_uid
+  ),
+  activities_cte AS (
+    SELECT ua.activity_id
+    FROM public.user_activities ua
+    WHERE ua.user_id = v_uid
+    ORDER BY ua.activity_id
+  ),
+  groups_cte AS (
+    SELECT
+      g.id,
+      g.name,
+      g.activity_id,
+      g.host_id,
+      g.is_private,
+      g.description,
+      g.created_at
+    FROM public.groups g
+    WHERE g.host_id = v_uid
+       OR EXISTS (
+         SELECT 1
+         FROM public.group_members gm
+         WHERE gm.group_id = g.id
+           AND gm.user_id = v_uid
+       )
+    ORDER BY g.created_at DESC
+  ),
+  memberships_cte AS (
+    SELECT gm.group_id, gm.user_id
+    FROM public.group_members gm
+    WHERE gm.user_id = v_uid
+  ),
+  outings_cte AS (
+    SELECT
+      o.id,
+      o.title,
+      o.activity_id,
+      o.group_id,
+      o.start_time,
+      o.max_attendees,
+      o.description,
+      o.host_id,
+      o.created_at
+    FROM public.outings o
+    WHERE o.host_id = v_uid
+       OR EXISTS (
+         SELECT 1
+         FROM public.outing_attendees oa
+         WHERE oa.outing_id = o.id
+           AND oa.user_id = v_uid
+       )
+    ORDER BY o.created_at DESC
+  ),
+  attendance_cte AS (
+    SELECT oa.outing_id, oa.status, oa.user_id
+    FROM public.outing_attendees oa
+    WHERE oa.user_id = v_uid
+  )
+  SELECT jsonb_build_object(
+    'profile', COALESCE((SELECT to_jsonb(profile_cte) FROM profile_cte), '{}'::jsonb),
+    'activities', COALESCE((SELECT jsonb_agg(to_jsonb(activities_cte)) FROM activities_cte), '[]'::jsonb),
+    'groups', COALESCE((SELECT jsonb_agg(to_jsonb(groups_cte)) FROM groups_cte), '[]'::jsonb),
+    'memberships', COALESCE((SELECT jsonb_agg(to_jsonb(memberships_cte)) FROM memberships_cte), '[]'::jsonb),
+    'outings', COALESCE((SELECT jsonb_agg(to_jsonb(outings_cte)) FROM outings_cte), '[]'::jsonb),
+    'attendance', COALESCE((SELECT jsonb_agg(to_jsonb(attendance_cte)) FROM attendance_cte), '[]'::jsonb)
+  )
+  INTO v_result;
+
+  RETURN v_result;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_bootstrap_state_v1() TO authenticated;
+
+NOTIFY pgrst, 'reload schema';

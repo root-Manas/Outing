@@ -11,6 +11,7 @@ import { MeScreen } from '../screens/MeScreen';
 import { GroupDetailsScreen } from '../screens/details/GroupDetailsScreen';
 import { UserDetailsScreen } from '../screens/details/UserDetailsScreen';
 import { OutingDetailsScreen } from '../screens/details/OutingDetailsScreen';
+import { PostDetailsScreen } from '../screens/details/PostDetailsScreen';
 import { CreateOutingScreen } from '../screens/CreateOutingScreen';
 import { CreateChatGroupScreen } from '../screens/CreateChatGroupScreen';
 import { SearchOverlayScreen } from '../screens/SearchOverlayScreen';
@@ -147,7 +148,7 @@ function BottomTabBar({ state, navigation }: any) {
   );
 }
 
-function TabNavigator() {
+function MainTabsScreen() {
   return (
     <Tab.Navigator
       initialRouteName="OutingsTab"
@@ -162,6 +163,7 @@ function TabNavigator() {
     </Tab.Navigator>
   );
 }
+MainTabsScreen.displayName = 'MainTabsScreen';
 
 export function AppNavigator() {
   return (
@@ -171,9 +173,10 @@ export function AppNavigator() {
       gestureEnabled: true,
       gestureDirection: 'horizontal'
     }}>
-      <Stack.Screen name="Main" component={TabNavigator} />
+      <Stack.Screen name="Main" component={MainTabsScreen} />
       <Stack.Screen name="GroupDetails" component={GroupDetailsScreen} />
       <Stack.Screen name="OutingDetails" component={OutingDetailsScreen} />
+      <Stack.Screen name="PostDetails" component={PostDetailsScreen} />
       <Stack.Screen name="UserDetails" component={UserDetailsScreen} />
       <Stack.Screen name="CreateOuting" component={CreateOutingScreen} />
       <Stack.Screen name="CreateChatGroup" component={CreateChatGroupScreen} />

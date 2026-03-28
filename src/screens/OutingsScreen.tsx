@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { View, ScrollView, Pressable, Text, Modal } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { View, ScrollView, Pressable, Text, Modal, RefreshControl } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { sp } from '../theme/tokens';
 import { ACTIVITIES, DAY_NAMES, MONTH_NAMES, MONTH_SHORT, addDays, fmt } from '../data/catalog';
@@ -29,11 +29,22 @@ export function OutingsScreen({ navigation }: any) {
   const follows = useAppStore((s) => s.follows);
   const groups = useAppStore((s) => s.groups);
   const groupMembers = useAppStore((s) => s.groupMembers);
+  const syncBackendData = useAppStore((s) => s.syncBackendData);
 
   const [consentVisible, setConsentVisible] = useState(false);
   const [pendingOutingId, setPendingOutingId] = useState<number | null>(null);
   const [consentChecked, setConsentChecked] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await syncBackendData({ force: true });
+    } finally {
+      setRefreshing(false);
+    }
+  }, [syncBackendData]);
 
   useEffect(() => {
     if (!notice) return;
@@ -187,7 +198,10 @@ export function OutingsScreen({ navigation }: any) {
           </Syne>
         </View>
 
-        <ScrollView contentContainerStyle={{ padding: sp.lg, paddingBottom: 120 }}>
+        <ScrollView
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
+          contentContainerStyle={{ padding: sp.lg, paddingBottom: 120 }}
+        >
           {visibleOutings.length === 0 ? (
             <NeoCard style={{ padding: 36, alignItems: 'center' }}>
               <Syne size={15} style={{ color: t.textDim, marginBottom: 6 }}>

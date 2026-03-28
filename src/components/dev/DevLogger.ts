@@ -283,6 +283,14 @@ class DevLoggerImpl {
     return (input as Request).url || 'unknown-url';
   }
 
+  private shouldTrackNetworkUrl(url: string) {
+    if (!url || url === 'unknown-url') return false;
+    const lower = url.toLowerCase();
+    if (lower.startsWith('file:') || lower.startsWith('blob:') || lower.startsWith('data:')) return false;
+    if (!(lower.startsWith('http://') || lower.startsWith('https://'))) return false;
+    return true;
+  }
+
   private interceptFetch() {
     if (typeof global.fetch !== 'function') return;
     this.originalFetch = global.fetch.bind(global);
@@ -290,6 +298,7 @@ class DevLoggerImpl {
 
     global.fetch = (async function (input: RequestInfo | URL, init?: RequestInit) {
       const url = self.toUrl(input);
+      const track = self.shouldTrackNetworkUrl(url);
       const method = init?.method?.toUpperCase() || 'GET';
       const start = Date.now();
       const netEntry: NetworkEntry = {
@@ -304,6 +313,7 @@ class DevLoggerImpl {
 
       try {
         const response = await self.originalFetch!(input as RequestInfo, init);
+        if (!track) return response;
         netEntry.status = response.status;
         netEntry.duration = Date.now() - start;
         netEntry.ok = response.ok;
@@ -316,6 +326,7 @@ class DevLoggerImpl {
         self.notify();
         return response;
       } catch (err: any) {
+        if (!track) throw err;
         netEntry.duration = Date.now() - start;
         netEntry.error = err?.message || 'Network error';
         self.networkEntries = [netEntry, ...self.networkEntries].slice(0, MAX_NETWORK_ENTRIES);
