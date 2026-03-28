@@ -7,7 +7,7 @@ import { DevMenu } from './DevMenu';
 import { DevLogger } from './DevLogger';
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
-const BUTTON_SIZE = 44;
+const BUTTON_SIZE = 34;
 
 export function DevTrigger({ children }: { children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
@@ -17,11 +17,12 @@ export function DevTrigger({ children }: { children: React.ReactNode }) {
   const [paused, setPaused] = useState(false);
   const pulse = useRef(new Animated.Value(1)).current;
   const dragging = useRef(false);
+  const lastDragAt = useRef(0);
 
   const pan = useRef(
     new Animated.ValueXY({
       x: SCREEN_W - BUTTON_SIZE - 16,
-      y: SCREEN_H - insets.bottom - 100,
+      y: SCREEN_H - insets.bottom - 88,
     }),
   ).current;
 
@@ -40,6 +41,10 @@ export function DevTrigger({ children }: { children: React.ReactNode }) {
         Animated.event([null, { dx: pan.x, dy: pan.y }], { useNativeDriver: false })(_, gs);
       },
       onPanResponderRelease: () => {
+        if (dragging.current) {
+          lastDragAt.current = Date.now();
+        }
+        dragging.current = false;
         pan.flattenOffset();
         const currentX = (pan.x as any).__getValue ? (pan.x as any).__getValue() : 0;
         const currentY = (pan.y as any).__getValue ? (pan.y as any).__getValue() : 0;
@@ -131,8 +136,8 @@ export function DevTrigger({ children }: { children: React.ReactNode }) {
         <Pressable
           hitSlop={8}
           onPress={() => {
-            if (dragging.current) {
-              dragging.current = false;
+            // Ignore tap immediately after a drag release.
+            if (Date.now() - lastDragAt.current < 180) {
               return;
             }
             setMenuOpen(true);
@@ -157,7 +162,7 @@ export function DevTrigger({ children }: { children: React.ReactNode }) {
             elevation: 8,
           }}
         >
-          <Sans size={16} weight="700" color={t.bg}>{paused ? '⏸' : '⚙'}</Sans>
+          <Sans size={13} weight="700" color={t.bg}>{paused ? '⏸' : '⚙'}</Sans>
         </Pressable>
 
         {errorCount > 0 ? (
@@ -167,9 +172,9 @@ export function DevTrigger({ children }: { children: React.ReactNode }) {
               top: -4,
               right: -4,
               backgroundColor: '#ef4444',
-              minWidth: 18,
-              height: 18,
-              borderRadius: 9,
+              minWidth: 16,
+              height: 16,
+              borderRadius: 8,
               alignItems: 'center',
               justifyContent: 'center',
               paddingHorizontal: 4,
@@ -177,7 +182,7 @@ export function DevTrigger({ children }: { children: React.ReactNode }) {
               borderColor: t.bg,
             }}
           >
-            <Sans size={9} weight="700" color="#fff">{errorCount > 99 ? '99+' : errorCount}</Sans>
+            <Sans size={8} weight="700" color="#fff">{errorCount > 99 ? '99+' : errorCount}</Sans>
           </View>
         ) : null}
       </Animated.View>

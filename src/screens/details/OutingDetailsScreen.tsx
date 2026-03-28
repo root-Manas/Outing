@@ -7,7 +7,7 @@ import { navigateToChatThread } from '../../navigation/routeHelpers';
 import { Syne, Sans } from '../../components/Wordmark';
 import { NeoBtn } from '../../components/NeoBtn';
 import { sp } from '../../theme/tokens';
-import { ACTIVITIES, PEOPLE, MONTH_SHORT } from '../../data/mock';
+import { ACTIVITIES, MONTH_SHORT } from '../../data/catalog';
 import { useAppStore } from '../../store/appStore';
 
 const AbstractMap = () => {
@@ -96,6 +96,11 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const confirmedIds = Object.entries(participantMap)
     .filter(([, status]) => status === 'confirmed')
     .map(([id]) => Number(id));
+
+  const getFallbackPerson = (id: number) => {
+    if (id === currentUserId) return { id, name: 'You', avatar: 'YOU' };
+    return { id, name: `User ${id}`, avatar: '👤' };
+  };
 
   useEffect(() => {
     if (!notice) return;
@@ -237,10 +242,10 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: t.surfaceHigh, padding: sp.md, borderRadius: 12, borderWidth: 1, borderColor: t.border }}>
             <Pressable onPress={() => navigation.navigate('UserDetails', { userId: outing.createdBy })} style={{ flexDirection: 'row', alignItems: 'center', gap: sp.md, flex: 1 }}>
               <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: t.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: t.border }}>
-                <Sans size={20}>{PEOPLE.find(p => p.id === outing.createdBy)?.avatar}</Sans>
+                <Sans size={20}>{getFallbackPerson(outing.createdBy).avatar}</Sans>
               </View>
               <View>
-                <Syne size={16} style={{ color: t.text }}>{PEOPLE.find(p => p.id === outing.createdBy)?.name}</Syne>
+                <Syne size={16} style={{ color: t.text }}>{getFallbackPerson(outing.createdBy).name}</Syne>
                 <Sans size={12} weight="600" color={t.accent}>Verified Host</Sans>
               </View>
             </Pressable>
@@ -267,8 +272,8 @@ export function OutingDetailsScreen({ navigation, route }: any) {
             {confirmedIds.length > 0 ? (
               <View style={{ flexDirection: 'row', marginRight: 12 }}>
                 {confirmedIds.slice(0, 5).map((id, i) => {
-                  const person = PEOPLE.find(p => p.id === id);
-                  if (!person) return null;
+                const person = getFallbackPerson(id);
+                if (!person) return null;
                   return (
                     <View key={person.id} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.bg, marginLeft: i > 0 ? -12 : 0, alignItems: 'center', justifyContent: 'center', zIndex: 10 - i }}>
                       <Sans size={13} weight="700" color={t.text}>{person.avatar}</Sans>
@@ -290,7 +295,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
               <Sans size={13} color={t.textDim}>No pending requests.</Sans>
             ) : (
               pendingRequests.map((uid) => {
-                const person = PEOPLE.find((member) => member.id === uid);
+                const person = getFallbackPerson(uid);
                 const busy = hostActionBusyId === uid;
                 return (
                   <View key={uid} style={{ borderWidth: 1, borderColor: t.border, borderRadius: 8, padding: 12, marginBottom: 8 }}>
@@ -373,7 +378,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
             </View>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: sp.md, paddingBottom: 40 }}>
               {confirmedIds.map(uid => {
-                const person = PEOPLE.find(p => p.id === uid);
+                const person = getFallbackPerson(uid);
                 if (!person) return null;
                 return (
                   <View key={uid} style={{ flexDirection: 'row', alignItems: 'center', gap: sp.md, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: t.border }}>

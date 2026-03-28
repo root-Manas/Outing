@@ -7,7 +7,7 @@ export function Wordmark({ size = 28 }: { size?: number }) {
   return (
     <Text
       style={{
-        fontFamily: 'Syne_800ExtraBold',
+        fontFamily: 'Syne_0', // Syne-ExtraBold
         fontWeight: '800',
         fontSize: size,
         letterSpacing: -size * 0.04,
@@ -34,7 +34,7 @@ export function Syne({
     <Text
       style={[
         {
-          fontFamily: 'Syne_800ExtraBold',
+          fontFamily: 'Syne_0',
           fontWeight: '800',
           fontSize: size,
           lineHeight: size * 1.1,
@@ -67,17 +67,17 @@ export function Sans({
 }) {
   const { t } = useTheme();
   const fontMap: Record<string, string> = {
-    '400': 'DMSans_400Regular',
-    '500': 'DMSans_500Medium',
-    '600': 'DMSans_600SemiBold',
-    '700': 'DMSans_700Bold',
+    '400': 'DMSans_0',
+    '500': 'DMSans_1',
+    '600': 'DMSans_2',
+    '700': 'DMSans_3',
   };
   return (
     <Text
       numberOfLines={numberOfLines}
       style={[
         {
-          fontFamily: fontMap[weight] || 'DMSans_400Regular',
+          fontFamily: fontMap[weight] || 'DMSans_0',
           fontSize: size,
           color: color || t.text,
         },

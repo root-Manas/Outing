@@ -1,17 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Image, LayoutAnimation, Linking, Modal, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import { Image, LayoutAnimation, Linking, Modal, PermissionsAndroid, Platform, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
-import { sp } from '../theme/tokens';
-import { ACTIVITIES, MOCK_POSTS, PEOPLE, Post } from '../data/mock';
-import { NeoCard } from '../components/NeoCard';
+import { ACTIVITIES } from '../data/catalog';
+import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
 import { NeoBtn } from '../components/NeoBtn';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
-import { ActTag, PtsTag, SkillTag, TrustedBadge } from '../components/Tags';
-import { FadeInUp } from '../components/FadeInUp';
-import { useAppStore, FeedComment } from '../store/appStore';
-import { navigateToChatThread } from '../navigation/routeHelpers';
-import { Asset as PickerAsset, launchImageLibrary } from 'react-native-image-picker';
+import { ActTag } from '../components/Tags';
+import { useAppStore, FeedComment, Post } from '../store/appStore';
+import { uploadMedia } from '../services/uploadService';
+import { Validation } from '../services/validation';
+import { launchImageLibrary } from 'react-native-image-picker';
 import { ComposerMediaKind, ComposerMode, getComposerValidationError } from './feedComposerValidation';
 
 type CommentSort = 'top' | 'new';
@@ -36,24 +35,41 @@ const inferMediaKind = (mimeType?: string | null, uri?: string | null): Exclude<
   const mime = (mimeType || '').toLowerCase();
   if (mime.startsWith('image/')) return 'image';
   if (mime.startsWith('video/')) return 'video';
-
   const value = (uri || '').toLowerCase();
   if (/\.(jpg|jpeg|png|webp|gif)$/.test(value)) return 'image';
   if (/\.(mp4|mov|m4v|webm)$/.test(value)) return 'video';
   return null;
 };
 
+/* ═══════════════════════════════════════════════════════════════════════ */
+/*  CRED-style Feed Screen                                                */
+/* ═══════════════════════════════════════════════════════════════════════ */
 export function FeedScreen({ route, navigation }: any) {
   const { t } = useTheme();
-  
+
+  /* ── Store ─────────────────────────────────────────── */
   const posts = useAppStore((s) => s.posts);
   const likePost = useAppStore((s) => s.likePost);
+  const createPost = useAppStore((s) => s.createPost);
   const addComment = useAppStore((s) => s.addComment);
   const toggleCommentVoteStore = useAppStore((s) => s.toggleCommentVote);
   const liked = useAppStore((s) => s.likedPosts);
   const commentsByPost = useAppStore((s) => s.commentsByPost);
   const commentVotes = useAppStore((s) => s.commentVotes);
 
+  const currentUserId = useAppStore((s) => s.currentUserId);
+  const outingParticipants = useAppStore((s) => s.outingParticipants);
+  const profileCity = useAppStore((s) => s.profile.city);
+  const outings = useAppStore((s) => s.outings);
+  const canSeeOuting = useAppStore((s) => s.canSeeOuting);
+  const rsvpOuting = useAppStore((s) => s.rsvpOuting);
+  const getOutingStatus = useAppStore((s) => s.getOutingStatus);
+  const isUserInvited = useAppStore((s) => s.isUserInvited);
+  const acceptInvitation = useAppStore((s) => s.acceptInvitation);
+  const toggleSavedPost = useAppStore((s) => s.toggleSavedPost);
+  const isPostSaved = useAppStore((s) => s.isPostSaved);
+
+  /* ── Local state ───────────────────────────────────── */
   const [lane, setLane] = useState<'foryou' | 'following' | 'nearby'>('foryou');
 
   const [composeVisible, setComposeVisible] = useState(false);
@@ -63,6 +79,7 @@ export function FeedScreen({ route, navigation }: any) {
   const [draft, setDraft] = useState('');
   const [selectedMedia, setSelectedMedia] = useState<ComposerMedia | null>(null);
   const [isPickingMedia, setIsPickingMedia] = useState(false);
+  const [showFeedActivityPicker, setShowFeedActivityPicker] = useState(false);
 
   const [commentVisible, setCommentVisible] = useState(false);
   const [activePostId, setActivePostId] = useState<number | null>(null);
@@ -71,28 +88,27 @@ export function FeedScreen({ route, navigation }: any) {
   const [commentSort, setCommentSort] = useState<CommentSort>('top');
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Consent modal state (matching OutingsScreen exact flow)
   const [consentVisible, setConsentVisible] = useState(false);
   const [pendingOutingId, setPendingOutingId] = useState<number | null>(null);
   const [consentChecked, setConsentChecked] = useState(false);
 
-  const canMessageUser = useAppStore((s) => s.canMessageUser);
-  const requestChat = useAppStore((s) => s.requestChat);
-  const getFollowState = useAppStore((s) => s.getFollowState);
-  const followUser = useAppStore((s) => s.followUser);
-  const currentUserId = useAppStore((s) => s.currentUserId);
-  const outingParticipants = useAppStore((s) => s.outingParticipants);
-  const profileCity = useAppStore((s) => s.profile.city);
-  const outings = useAppStore((s) => s.outings);
-  const groups = useAppStore((s) => s.groups);
-  const canSeeOuting = useAppStore((s) => s.canSeeOuting);
-  const rsvpOuting = useAppStore((s) => s.rsvpOuting);
-  const getOutingStatus = useAppStore((s) => s.getOutingStatus);
-  const isUserInvited = useAppStore((s) => s.isUserInvited);
-  const acceptInvitation = useAppStore((s) => s.acceptInvitation);
-  const toggleSavedPost = useAppStore((s) => s.toggleSavedPost);
-  const isPostSaved = useAppStore((s) => s.isPostSaved);
-  const reportPost = useAppStore((s) => s.reportPost);
+  const fetchFeed = useAppStore((s) => s.fetchFeed);
+
+  const isBackendReady = true;
+
+  /* ── Effects ───────────────────────────────────────── */
+  useEffect(() => {
+    if (isBackendReady) fetchFeed();
+  }, [fetchFeed, isBackendReady]);
+
+  useEffect(() => {
+    if (!isBackendReady) return;
+    if (lane === 'nearby') {
+      fetchFeed(18.5204, 73.8567);
+    } else {
+      fetchFeed();
+    }
+  }, [lane, fetchFeed, isBackendReady]);
 
   useEffect(() => {
     if (route?.params?.openComposer) {
@@ -101,13 +117,14 @@ export function FeedScreen({ route, navigation }: any) {
     }
   }, [navigation, route?.params?.openComposer]);
 
-  const pushNotice = (text: string) => {
+  /* ── Helpers ───────────────────────────────────────── */
+  const pushNotice = useCallback((text: string) => {
     setNotice(text);
     setTimeout(() => setNotice(null), 2200);
-  };
+  }, []);
 
   const visibleOutings = useMemo(
-    () => outings.filter((outing) => canSeeOuting(outing.id, currentUserId)),
+    () => outings.filter((o) => canSeeOuting(o.id, currentUserId)),
     [canSeeOuting, currentUserId, outings],
   );
 
@@ -116,564 +133,489 @@ export function FeedScreen({ route, navigation }: any) {
     [visibleOutings],
   );
 
-  const outingsByActivity = useMemo(() => {
-    const map = new Map<string, typeof outings>();
-    [...visibleOutings]
-      .sort((a, b) => `${a.date}-${a.time}`.localeCompare(`${b.date}-${b.time}`))
-      .forEach((outing) => map.set(outing.activity, [...(map.get(outing.activity) || []), outing]));
-    return map;
-  }, [visibleOutings]);
-
-  const groupsByActivity = useMemo(() => {
-    const map = new Map<string, typeof groups>();
-    [...groups]
-      .sort((a, b) => a.distance - b.distance)
-      .forEach((group) => map.set(group.activity, [...(map.get(group.activity) || []), group]));
-    return map;
-  }, [groups]);
-
-  const peopleByName = useMemo(() => {
-    const map = new Map<string, (typeof PEOPLE)[number]>();
-    PEOPLE.forEach((person) => map.set(person.name, person));
-    return map;
-  }, []);
-
-  const currentUser = useMemo(() => PEOPLE.find((person) => person.id === currentUserId), [currentUserId]);
+  const profile = useAppStore((s) => s.profile);
 
   const visiblePosts = useMemo(() => {
     let list = [...posts];
     if (lane === 'following') {
-      const followingNames = PEOPLE.filter(p => getFollowState(p.id) === 'following').map(p => p.name);
-      list = list.filter(p => followingNames.includes(p.user) || p.user === currentUser?.name);
-      // Chronological (using mock ID as proxy for recentness for now)
+      // Only show own posts when no real following data yet
+      list = list.filter(p => p.user === profile.name || p.user === 'You');
       list.sort((a, b) => b.id - a.id);
     } else if (lane === 'nearby') {
-      // Sort strictly by geo-proximity
-      list = list.filter(p => {
-        const author = peopleByName.get(p.user);
-        return author ? author.distance <= 15 : false;
-      }).sort((a, b) => {
-        const dA = peopleByName.get(a.user)?.distance || 99;
-        const dB = peopleByName.get(b.user)?.distance || 99;
-        return dA - dB;
-      });
+      // Show all posts for nearby (no distance data without real backend)
+      list.sort((a, b) => b.id - a.id);
     } else {
-      // For You: Algorithmic relevance blend (approximated by likes density + recency)
       list.sort((a, b) => (b.likes + (b.comments * 2)) - (a.likes + (a.comments * 2)));
     }
     return list;
-  }, [posts, lane, getFollowState, peopleByName, currentUser]);
+  }, [posts, lane, profile.name]);
 
-  const resetComposer = () => {
-    setComposerMode('post');
-    setSelectedActivity('running');
-    setSelectedOutingId(null);
-    setDraft('');
-    setSelectedMedia(null);
-  };
+  /* ── Composer logic ────────────────────────────────── */
+  const resetComposer = () => { setComposerMode('post'); setSelectedActivity('running'); setSelectedOutingId(null); setDraft(''); setSelectedMedia(null); };
 
   const composerValidationError = useMemo(
-    () => getComposerValidationError({
-      composerMode,
-      draft,
-      selectedMediaUri: selectedMedia?.uri,
-      selectedMediaKind: selectedMedia?.kind || null,
-      selectedOutingId,
-    }),
+    () => getComposerValidationError({ composerMode, draft, selectedMediaUri: selectedMedia?.uri, selectedMediaKind: selectedMedia?.kind || null, selectedOutingId }),
     [composerMode, draft, selectedMedia?.kind, selectedMedia?.uri, selectedOutingId],
   );
   const canPublish = !composerValidationError && !isPickingMedia;
 
-  const submitPost = () => {
-    const validationError = composerValidationError;
-    if (validationError) {
-      pushNotice(validationError);
-      return;
-    }
+  const [isPublishing, setIsPublishing] = useState(false);
 
-    const taggedOuting = composerMode === 'outing' ? visibleOutings.find((outing) => outing.id === selectedOutingId) : null;
-    if (composerMode === 'outing' && !taggedOuting) {
-      pushNotice('Tagged outing no longer available.');
-      return;
+  const submitPost = async () => {
+    if (composerValidationError) { pushNotice(composerValidationError); return; }
+    const taggedOuting = composerMode === 'outing' ? visibleOutings.find((o) => o.id === selectedOutingId) : null;
+    if (composerMode === 'outing' && !taggedOuting) { pushNotice('Tagged outing no longer available.'); return; }
+    
+    setIsPublishing(true);
+    let uploadedUrl = selectedMedia?.uri;
+
+    if (selectedMedia?.uri && !selectedMedia.uri.startsWith('http')) {
+      const result = await uploadMedia(selectedMedia.uri, undefined, 'posts');
+      if (result.success) {
+        uploadedUrl = result.url;
+      } else {
+        pushNotice(`Upload failed: ${result.error}`);
+        setIsPublishing(false);
+        return;
+      }
     }
 
     const nextPost: Post = {
-      id: Date.now(),
-      user: 'You',
-      avatar: currentUser?.avatar || 'ME',
-      activity: taggedOuting?.activity || selectedActivity,
-      time: 'Just now',
-      text: draft.trim(),
-      likes: 0,
-      comments: 0,
-      location: profileCity,
-      geoTagged: true,
-      mediaKind: selectedMedia?.kind,
-      mediaUrl: selectedMedia?.uri,
-      outingId: taggedOuting?.id,
+      id: Date.now(), user: 'You', avatar: profile.initials || 'ME',
+      activity: taggedOuting?.activity || selectedActivity, time: 'Just now', text: draft.trim(),
+      likes: 0, comments: 0, location: profileCity, geoTagged: true,
+      mediaKind: selectedMedia?.kind, mediaUrl: uploadedUrl, outingId: taggedOuting?.id,
     };
-
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.spring);
-    // setPosts is tricky here since posts are now in store. We should ideally have a createPost action.
-    // For now we skip or add it if we build the action.
+    
+    await createPost(nextPost);
+    setIsPublishing(false);
     setComposeVisible(false);
     resetComposer();
-    pushNotice('Post published.');
-  };
-
-  const setSelectedFromPickerAsset = (asset: PickerAsset) => {
-    if (!asset?.uri) {
-      pushNotice('No media selected.');
-      return;
-    }
-    const kind = inferMediaKind(asset.type, asset.uri);
-    if (!kind) {
-      pushNotice('Unsupported media type.');
-      return;
-    }
-    setSelectedMedia({
-      uri: asset.uri,
-      kind,
-      name: asset.fileName,
-      mimeType: asset.type,
-    });
-    pushNotice('Attachment ready.');
+    pushNotice('Published.');
   };
 
   const pickFromLibrary = async () => {
     setIsPickingMedia(true);
     try {
-      const result = await launchImageLibrary({
-        mediaType: 'mixed',
-        quality: 0.8,
-        selectionLimit: 1,
-      });
+      // Request storage permission on Android
+      if (Platform.OS === 'android') {
+        const ver = Platform.Version;
+        if (ver < 33) {
+          const granted = await PermissionsAndroid.request(
+            PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE,
+            { title: 'Photo Access', message: 'Outing needs access to your photos to attach media.', buttonPositive: 'Allow', buttonNegative: 'Deny' },
+          );
+          if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+            pushNotice('Storage permission denied.');
+            return;
+          }
+        } else {
+          const granted = await PermissionsAndroid.request(
+            PermissionsAndroid.PERMISSIONS.READ_MEDIA_IMAGES,
+            { title: 'Photo Access', message: 'Outing needs access to your photos to attach media.', buttonPositive: 'Allow', buttonNegative: 'Deny' },
+          );
+          if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+            pushNotice('Media permission denied.');
+            return;
+          }
+        }
+      }
+
+      const result = await launchImageLibrary({ mediaType: 'mixed', quality: 0.8, selectionLimit: 1 });
       if (result.didCancel) return;
-      if (result.errorCode) {
-        pushNotice('Could not access gallery. Check permissions.');
-        return;
-      }
+      if (result.errorCode) { pushNotice('Could not access gallery.'); return; }
       const asset = result.assets?.[0];
-      if (!asset) {
-        pushNotice('No media selected.');
-        return;
-      }
-      setSelectedFromPickerAsset(asset);
-    } catch {
-      pushNotice('Failed to open gallery.');
-    } finally {
-      setIsPickingMedia(false);
-    }
+      if (!asset?.uri) { pushNotice('No media selected.'); return; }
+      const kind = inferMediaKind(asset.type, asset.uri);
+      if (!kind) { pushNotice('Unsupported media type.'); return; }
+      setSelectedMedia({ uri: asset.uri, kind, name: asset.fileName, mimeType: asset.type });
+      pushNotice('Attachment ready.');
+    } catch { pushNotice('Failed to open gallery.'); }
+    finally { setIsPickingMedia(false); }
   };
 
-  const openComments = (postId: number) => {
-    setActivePostId(postId);
-    setCommentDraft('');
-    setReplyToCommentId(null);
-    setCommentSort('top');
-    setCommentVisible(true);
-  };
-
-  const toggleCommentVote = (commentId: number, value: -1 | 1) => {
-    toggleCommentVoteStore(commentId, value);
-  };
-
+  /* ── Comment logic ─────────────────────────────────── */
+  const openComments = (postId: number) => { setActivePostId(postId); setCommentDraft(''); setReplyToCommentId(null); setCommentSort('top'); setCommentVisible(true); };
   const submitComment = () => {
     if (!activePostId) return;
-    const message = commentDraft.trim();
-    if (!message) {
-      pushNotice('Write a comment first.');
-      return;
-    }
-    if (message.length > 300) {
-      pushNotice('Keep comments under 300 characters.');
-      return;
-    }
-
-    addComment(activePostId, message, replyToCommentId);
-    setCommentDraft('');
-    setReplyToCommentId(null);
-    pushNotice('Comment posted.');
+    const v = Validation.commentText(commentDraft);
+    if (!v.isValid) { pushNotice(v.error!); return; }
+    addComment(activePostId, commentDraft.trim(), replyToCommentId);
+    setCommentDraft(''); setReplyToCommentId(null);
+    pushNotice('Comment added.');
   };
 
-  const resolveRelatedOuting = (post: Post) => {
-    if (post.outingId) {
-      return visibleOutings.find((outing) => outing.id === post.outingId) || null;
-    }
-    return outingsByActivity.get(post.activity)?.[0] || null;
-  };
-
-  const resolveRelatedGroup = (post: Post, relatedOutingId?: number) => {
-    if (relatedOutingId) {
-      const target = visibleOutings.find((outing) => outing.id === relatedOutingId);
-      if (target) return groups.find((group) => group.id === target.groupId) || null;
-    }
-    return groupsByActivity.get(post.activity)?.[0] || null;
-  };
-
-  // Consent flow — exact mirror of OutingsScreen
-  const openConsent = (outingId: number) => {
-    setPendingOutingId(outingId);
-    setConsentChecked(false);
-    setConsentVisible(true);
-  };
-
+  /* ── Consent ───────────────────────────────────────── */
+  const openConsent = (outingId: number) => { setPendingOutingId(outingId); setConsentChecked(false); setConsentVisible(true); };
   const confirmAction = () => {
     if (!pendingOutingId || !consentChecked) return;
     const invited = isUserInvited(pendingOutingId, currentUserId);
     const result = invited ? acceptInvitation(pendingOutingId, currentUserId) : rsvpOuting(pendingOutingId, currentUserId);
-    setConsentVisible(false);
-    setPendingOutingId(null);
-
-    if (result === 'confirmed') pushNotice('Your place is confirmed. You are in!');
-    if (result === 'pending') pushNotice('Request sent. Waiting for host approval.');
-    if (result === 'full') pushNotice('This outing is currently full.');
-    if (result === 'blocked') pushNotice('This outing is private and available only to invited members.');
-    if (result === 'already') pushNotice('You are already registered.');
+    setConsentVisible(false); setPendingOutingId(null);
+    if (result === 'confirmed') pushNotice('You\'re in!');
+    if (result === 'pending') pushNotice('Request sent.');
+    if (result === 'full') pushNotice('This outing is full.');
+    if (result === 'blocked') pushNotice('Invite-only outing.');
+    if (result === 'already') pushNotice('Already registered.');
   };
 
   const getCtaLabel = (outingId: number) => {
     const status = getOutingStatus(outingId, currentUserId);
     if (status === 'confirmed') return '✓ Joined';
     if (status === 'pending') return '⌚ Requested';
-    const outing = outings.find((item) => item.id === outingId);
-    if (!outing) return 'Join';
-    return outing.joinMode === 'host_review' ? 'Request to Join' : 'Join';
+    const o = outings.find((x) => x.id === outingId);
+    return o?.joinMode === 'host_review' ? 'Request' : 'Join';
   };
 
-  const sharePost = async (post: Post) => {
-    try {
-      await Share.share({ message: `${post.user}: ${post.text}` });
-      pushNotice('Share sheet opened.');
-    } catch {
-      pushNotice('Could not open share sheet.');
-    }
-  };
-
-  const openMedia = async (url: string) => {
-    try {
-      await Linking.openURL(url);
-    } catch {
-      pushNotice('Unable to open this media file.');
-    }
-  };
-
-  const activeComments = useMemo(
-    () => (activePostId ? commentsByPost[activePostId] || [] : []),
-    [activePostId, commentsByPost],
-  );
-  const commentScore = (comment: FeedComment) => comment.score + (commentVotes[comment.id] || 0);
-
+  /* ── Comment tree ──────────────────────────────────── */
+  const activeComments = useMemo(() => (activePostId ? commentsByPost[activePostId] || [] : []), [activePostId, commentsByPost]);
   const sortedActiveComments = useMemo(() => {
     const list = [...activeComments];
     if (commentSort === 'new') return list.sort((a, b) => b.createdAt - a.createdAt);
     return list.sort((a, b) => {
-      const scoreDelta = (b.score + (commentVotes[b.id] || 0)) - (a.score + (commentVotes[a.id] || 0));
-      if (scoreDelta !== 0) return scoreDelta;
-      return b.createdAt - a.createdAt;
+      const d = (b.score + (commentVotes[b.id] || 0)) - (a.score + (commentVotes[a.id] || 0));
+      return d !== 0 ? d : b.createdAt - a.createdAt;
     });
   }, [activeComments, commentSort, commentVotes]);
 
-  const sortedChildren = (parentId: number | null) => sortedActiveComments.filter((comment) => comment.parentId === parentId);
-  const replyTarget = replyToCommentId ? sortedActiveComments.find((comment) => comment.id === replyToCommentId) : null;
+  const sortedChildren = (parentId: number | null) => sortedActiveComments.filter((c) => c.parentId === parentId);
+  const replyTarget = replyToCommentId ? sortedActiveComments.find((c) => c.id === replyToCommentId) : null;
 
-  const renderCommentNode = (comment: FeedComment, depth = 0): React.ReactNode => {
-    const vote = commentVotes[comment.id] || 0;
-    const children = sortedChildren(comment.id);
+  const renderComment = (c: FeedComment, depth = 0): React.ReactNode => {
+    const vote = commentVotes[c.id] || 0;
+    const score = c.score + vote;
+    const kids = sortedChildren(c.id);
     return (
-      <View key={comment.id} style={{ marginBottom: 10, marginLeft: Math.min(depth, 4) * 14, borderWidth: 1, borderColor: t.border, backgroundColor: depth % 2 === 0 ? t.surface : t.surfaceHigh, padding: 10 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
-          <Syne size={12} style={{ color: t.text }}>{comment.user}</Syne>
-          <Sans size={11} color={t.textDim}>{formatCommentTime(comment.createdAt)}</Sans>
+      <View key={c.id} style={{ marginBottom: 6, marginLeft: Math.min(depth, 3) * 16, borderLeftWidth: depth > 0 ? 2 : 0, borderLeftColor: t.border, paddingLeft: depth > 0 ? 12 : 0 }}>
+        <View style={{ paddingVertical: 10 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+            <Syne size={12} style={{ color: t.text }}>{c.user}</Syne>
+            <Sans size={10} color={t.textDim}>{formatCommentTime(c.createdAt)}</Sans>
+          </View>
+          <Sans size={13} color={t.textSub} style={{ lineHeight: 19, marginBottom: 6 }}>{c.text}</Sans>
+          <View style={{ flexDirection: 'row', gap: 14, alignItems: 'center' }}>
+            <Pressable onPress={() => toggleCommentVoteStore(c.id, 1)}><Sans size={12} weight={vote === 1 ? '700' : '400'} color={vote === 1 ? t.accent : t.textMute}>▲</Sans></Pressable>
+            <Sans size={12} weight="700" color={t.textSub}>{score}</Sans>
+            <Pressable onPress={() => toggleCommentVoteStore(c.id, -1)}><Sans size={12} weight={vote === -1 ? '700' : '400'} color={vote === -1 ? t.danger : t.textMute}>▼</Sans></Pressable>
+            <Pressable onPress={() => setReplyToCommentId(c.id)}><Sans size={11} weight="600" color={t.textDim}>Reply</Sans></Pressable>
+          </View>
         </View>
-        <Sans size={13} color={t.textSub} style={{ marginBottom: 8 }}>{comment.text}</Sans>
-        <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-          <Pressable onPress={() => toggleCommentVote(comment.id, 1)}><Sans size={12} weight={vote === 1 ? '700' : '400'} color={vote === 1 ? t.text : t.textMute}>▲</Sans></Pressable>
-          <Sans size={12} weight="700" color={t.textSub}>{commentScore(comment)}</Sans>
-          <Pressable onPress={() => toggleCommentVote(comment.id, -1)}><Sans size={12} weight={vote === -1 ? '700' : '400'} color={vote === -1 ? t.text : t.textMute}>▼</Sans></Pressable>
-          <Pressable onPress={() => setReplyToCommentId(comment.id)}><Sans size={12} color={t.textMute}>Reply</Sans></Pressable>
-        </View>
-        {children.map((child) => renderCommentNode(child, depth + 1))}
+        {kids.map((k) => renderComment(k, depth + 1))}
       </View>
     );
   };
 
+  /* ═════════════════════════════════════════════════════════════════════ */
+  /*  RENDER — CRED-inspired: dark, spacious, bold, rigid geometry       */
+  /* ═════════════════════════════════════════════════════════════════════ */
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header wordmark />
-      
-      <View style={{ flexDirection: 'row', paddingHorizontal: sp.lg, paddingTop: sp.md, borderBottomWidth: 1, borderBottomColor: t.border }}>
-        {(['following', 'foryou', 'nearby'] as const).map((l) => (
-          <Pressable key={l} onPress={() => setLane(l)} style={{ flex: 1, alignItems: 'center', paddingVertical: 12, borderBottomWidth: 2, borderBottomColor: lane === l ? t.text : 'transparent' }}>
-            <Syne size={13} style={{ color: lane === l ? t.text : t.textMute }}>
-              {l === 'foryou' ? 'For You' : l === 'following' ? 'Following' : 'Nearby'}
-            </Syne>
-          </Pressable>
-        ))}
+
+      {/* ── Lane Tabs — CRED rigid pill strip ────────── */}
+      <View style={{ flexDirection: 'row', marginHorizontal: 20, marginTop: 6, marginBottom: 2, borderWidth: 1, borderColor: t.border }}>
+        {(['foryou', 'following', 'nearby'] as const).map((l) => {
+          const active = lane === l;
+          return (
+            <Pressable
+              key={l}
+              onPress={() => setLane(l)}
+              style={{
+                flex: 1, alignItems: 'center', paddingVertical: 11,
+                backgroundColor: active ? t.text : 'transparent',
+                borderRightWidth: l !== 'nearby' ? 1 : 0,
+                borderRightColor: t.border,
+              }}
+            >
+              <Sans size={11} weight="700" color={active ? t.bg : t.textDim} style={{ letterSpacing: 0.6 }}>
+                {l === 'foryou' ? 'FOR YOU' : l === 'following' ? 'FOLLOWING' : 'NEARBY'}
+              </Sans>
+            </Pressable>
+          );
+        })}
       </View>
 
-      <ScrollView contentContainerStyle={{ padding: sp.lg, paddingBottom: 120 }}>
-        {/* Inline Compose Strip */}
-        <Pressable onPress={() => setComposeVisible(true)} style={{ marginBottom: sp.lg, borderWidth: 2, borderColor: t.border, backgroundColor: t.surface, padding: sp.md, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <View style={{ width: 36, height: 36, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
-            <Syne size={11} style={{ color: t.text }}>{currentUser?.avatar || 'ME'}</Syne>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 120 }}>
+
+        {/* ── Composer Trigger — minimal, spacious ──── */}
+        <Pressable
+          onPress={() => setComposeVisible(true)}
+          style={{
+            flexDirection: 'row', alignItems: 'center', gap: 14,
+            borderWidth: 1, borderColor: t.border,
+            padding: 16, marginBottom: 24,
+          }}
+        >
+          <View style={{
+            width: 36, height: 36,
+            backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border,
+            alignItems: 'center', justifyContent: 'center',
+          }}>
+            <Syne size={11} style={{ color: t.text }}>{profile.initials || 'ME'}</Syne>
           </View>
-          <Sans size={14} color={t.textDim}>What's happening out there?</Sans>
+          <Sans size={14} color={t.textDim} style={{ flex: 1 }}>Share a thought...</Sans>
         </Pressable>
 
-        <View style={{ marginBottom: sp.md }}>
-          {visiblePosts.map((post, index) => {
-            const isLiked = liked[post.id];
-            const saved = isPostSaved(post.id);
-            const author = peopleByName.get(post.user);
-            const relatedOuting = resolveRelatedOuting(post);
-            const relatedGroup = resolveRelatedGroup(post, relatedOuting?.id);
-            const canOpenAuthor = !!author && author.id !== currentUserId;
+        {/* ── Post List ──────────────────────────────── */}
+        {visiblePosts.map((post) => {
+          const isLiked = liked[post.id];
+          const saved = isPostSaved(post.id);
+          const isOwnPost = post.user === 'You' || post.user === profile.name;
 
-            return (
-              <FadeInUp key={post.id} delay={index * 80}>
-                <NeoCard style={{ marginBottom: sp.md }}>
-                  <Pressable
-                    onPress={() => {
-                      if (canOpenAuthor && author) navigation.navigate('UserDetails', { userId: author.id });
-                    }}
-                    disabled={!canOpenAuthor}
-                    style={{ padding: sp.md, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', gap: 12, alignItems: 'center' }}
-                  >
-                    <View style={{ width: 40, height: 40, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
-                      <Syne size={12} style={{ color: t.text }}>{post.avatar}</Syne>
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Syne size={14} style={{ color: t.text, marginBottom: 3 }}>{post.user}</Syne>
-                      <View style={{ flexDirection: 'row', gap: sp.sm, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <Sans size={11} color={t.textDim}>{post.time}</Sans>
-                        <ActTag id={post.activity} />
-                      </View>
-                    </View>
-                  </Pressable>
+          // Only show tagged outing if the post explicitly tagged one
+          const taggedOuting = post.outingId ? visibleOutings.find((o) => o.id === post.outingId) || null : null;
 
-                  <View style={{ padding: sp.md, borderBottomWidth: 1, borderBottomColor: t.border }}>
-                    <Sans size={14} color={t.textSub} style={{ lineHeight: 22 }}>{post.text}</Sans>
-                    {post.location ? (
-                      <View style={{ marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <View style={{ borderWidth: 1, borderColor: t.border, backgroundColor: t.surfaceHigh, paddingHorizontal: 6, paddingVertical: 3 }}>
-                          <Sans size={10} weight="700" color={t.textSub}>Location:</Sans>
-                        </View>
-                        <Sans size={12} color={t.textMute}>{post.location}</Sans>
-                      </View>
-                    ) : null}
+          return (
+            <View key={post.id} style={{ marginBottom: 20, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface }}>
+
+              {/* Author row */}
+              <Pressable
+                onPress={() => !isOwnPost && navigation.navigate('UserDetails', { userId: 0 })}
+                disabled={isOwnPost}
+                style={{ flexDirection: 'row', alignItems: 'center', padding: 16, gap: 12 }}
+              >
+                <View style={{ width: 40, height: 40, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
+                  <Syne size={12} style={{ color: t.text }}>{post.avatar}</Syne>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Syne size={14} style={{ color: t.text }}>{post.user}</Syne>
+                    <ActTag id={post.activity} />
                   </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                    <Sans size={11} color={t.textDim}>{post.time}</Sans>
+                    {post.location ? <Sans size={11} color={t.textDim}>· {post.location}</Sans> : null}
+                  </View>
+                </View>
+              </Pressable>
 
-                  {/* Media Block */}
-                  {post.mediaUrl ? (
+              {/* Post body — big, bold, readable */}
+              <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>
+                <Sans size={15} color={t.text} style={{ lineHeight: 23 }}>{post.text}</Sans>
+              </View>
+
+              {/* Media — edge bleed, no padding */}
+              {post.mediaUrl ? (
+                <Pressable onPress={() => { try { Linking.openURL(post.mediaUrl!); } catch {} }}>
+                  {post.mediaKind === 'image' ? (
+                    <Image source={{ uri: post.mediaUrl }} style={{ width: '100%', height: 240, backgroundColor: t.surfaceHigh }} resizeMode="cover" />
+                  ) : (
+                    <View style={{ backgroundColor: t.surfaceHigh, paddingVertical: 40, alignItems: 'center', borderTopWidth: 1, borderTopColor: t.border }}>
+                      <Text style={{ fontSize: 32, marginBottom: 6 }}>▶</Text>
+                      <Sans size={12} color={t.textDim}>Tap to play</Sans>
+                    </View>
+                  )}
+                </Pressable>
+              ) : null}
+
+              {/* Tagged outing — only if post explicitly tags one */}
+              {taggedOuting ? (() => {
+                const ctaLabel = getCtaLabel(taggedOuting.id);
+                const disabled = ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested';
+                const pCount = Object.keys(outingParticipants[taggedOuting.id] || {}).length;
+                return (
+                  <View style={{ borderTopWidth: 1, borderTopColor: t.border }}>
                     <Pressable
-                      onPress={() => void openMedia(post.mediaUrl!)}
-                      style={{ padding: sp.md, borderBottomWidth: 1, borderBottomColor: t.border, backgroundColor: t.surface, gap: 8 }}
+                      onPress={() => navigation.navigate('OutingDetails', { outingId: taggedOuting.id })}
+                      style={{ padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}
                     >
-                      <Sans size={11} weight="700" color={t.textSub}>
-                        {post.mediaKind === 'video' ? 'Video attachment' : 'Photo attachment'}
-                      </Sans>
-                      {post.mediaKind === 'image' ? (
-                        <Image source={{ uri: post.mediaUrl }} style={{ width: '100%', height: 190, borderWidth: 1, borderColor: t.border, backgroundColor: t.surfaceHigh }} resizeMode="cover" />
-                      ) : (
-                        <View style={{ borderWidth: 1, borderColor: t.border, backgroundColor: t.surfaceHigh, paddingVertical: 18, alignItems: 'center' }}>
-                          <Sans size={18}>▶</Sans>
-                          <Sans size={11} color={t.textSub}>Tap to open video</Sans>
-                        </View>
-                      )}
-                      <Sans size={11} color={t.textDim}>Tap to open attachment</Sans>
-                    </Pressable>
-                  ) : null}
-
-                  {/* Tagged Outing Block (Beautiful nested card) */}
-                  {relatedOuting ? (
-                    <View style={{ borderBottomWidth: 1, borderBottomColor: t.border, backgroundColor: t.surface }}>
-                      <View style={{ padding: sp.md, borderBottomWidth: 1, borderBottomColor: t.border, gap: 6 }}>
-                        <Sans size={11} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.8 }}>Tagged Outing</Sans>
-                        <Syne size={14} style={{ color: t.text }}>{relatedOuting.title}</Syne>
-                        <Sans size={12} color={t.textSub}>{relatedOuting.date} · {relatedOuting.time} · {relatedOuting.location}</Sans>
+                      <View style={{ width: 4, height: 32, backgroundColor: t.accent }} />
+                      <View style={{ flex: 1 }}>
+                        <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1, marginBottom: 2 }}>TAGGED OUTING</Sans>
+                        <Syne size={13} style={{ color: t.text }}>{taggedOuting.title}</Syne>
+                        <Sans size={11} color={t.textDim}>{taggedOuting.date} · {taggedOuting.time} · {pCount} going</Sans>
                       </View>
-                      <View style={{ paddingHorizontal: sp.md, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: t.border }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                          {(() => {
-                            const participantMap = outingParticipants[relatedOuting.id] || {};
-                            const confirmedIds = Object.entries(participantMap)
-                              .filter(([, status]) => status === 'confirmed')
-                              .map(([id]) => Number(id));
-                            return confirmedIds.slice(0, 3).map((id, i) => {
-                              const p = PEOPLE.find(x => x.id === id);
-                              return p ? (
-                                <View key={p.id} style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.bg, marginLeft: i > 0 ? -8 : 0, alignItems: 'center', justifyContent: 'center', zIndex: 10 - i }}>
-                                  <Sans size={9} weight="700" color={t.text}>{p.avatar}</Sans>
-                                </View>
-                              ) : null;
-                            });
-                          })()}
-                          <Sans size={12} color={t.textMute} style={{ marginLeft: 8 }}>
-                            {relatedOuting.attendees > 0 ? `${relatedOuting.attendees} going` : 'Be the first'}
-                          </Sans>
-                        </View>
-                        <Sans size={12} weight="600" color={t.textSub}>
-                          {relatedOuting.max - relatedOuting.attendees} spots left
-                        </Sans>
-                      </View>
-                      <View style={{ flexDirection: 'row', gap: sp.sm, padding: sp.md, backgroundColor: t.surfaceHigh }}>
-                        {(() => {
-                           const ctaLabel = getCtaLabel(relatedOuting.id);
-                           const disabled = ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested';
-                           return (
-                             <NeoBtn
-                               full
-                               small
-                               invert={disabled}
-                               disabled={disabled}
-                               onPress={() => openConsent(relatedOuting.id)}
-                               style={{ flex: 1 }}
-                             >
-                               {ctaLabel}
-                             </NeoBtn>
-                           );
-                        })()}
-                      </View>
-                    </View>
-                  ) : null}
-
-                  {/* Fallback Legacy Group (to be safe if they tag a group) */}
-                  {relatedGroup && !relatedOuting ? (
-                    <View style={{ padding: sp.md, borderBottomWidth: 1, borderBottomColor: t.border }}>
-                       <NeoBtn full small onPress={() => navigation.navigate('GroupDetails', { groupId: relatedGroup.id })} style={{ flex: 1 }}>
-                         View Group
-                       </NeoBtn>
-                    </View>
-                  ) : null}
-
-                  <View style={{ paddingHorizontal: sp.md, paddingVertical: 10, flexDirection: 'row', gap: sp.md, flexWrap: 'wrap' }}>
-                    <Pressable onPress={() => { LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); likePost(post.id); }}>
-                      <Sans size={13} weight={isLiked ? '700' : '400'} color={isLiked ? t.text : t.textMute}>{isLiked ? '♥' : '♡'} {post.likes}</Sans>
+                      <NeoBtn small invert={disabled} disabled={disabled} onPress={() => openConsent(taggedOuting.id)}>
+                        {ctaLabel}
+                      </NeoBtn>
                     </Pressable>
-                    <Pressable onPress={() => openComments(post.id)}><Sans size={13} color={t.textMute}>💬 {post.comments}</Sans></Pressable>
-                    <Pressable onPress={() => void sharePost(post)}><Sans size={13} color={t.textMute}>↗ Share</Sans></Pressable>
-                    <Pressable onPress={() => { const next = toggleSavedPost(post.id); pushNotice(next ? 'Saved.' : 'Removed from saved.'); }}>
-                      <Sans size={13} color={saved ? t.text : t.textMute}>{saved ? '★ Saved' : '☆ Save'}</Sans>
-                    </Pressable>
-                    <Pressable onPress={() => { reportPost(post.id); pushNotice('Post reported.'); }}><Sans size={13} color={t.textMute}>⚑ Report</Sans></Pressable>
                   </View>
-                </NeoCard>
-              </FadeInUp>
-            );
-          })}
-        </View>
+                );
+              })() : null}
+
+              {/* Action bar — horizontal, minimal, CRED-style */}
+              <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.border }}>
+                <Pressable
+                  onPress={() => { LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); likePost(post.id); }}
+                  style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6, borderRightWidth: 1, borderRightColor: t.border }}
+                >
+                  <Sans size={13} color={isLiked ? t.accent : t.textDim}>{isLiked ? '♥' : '♡'}</Sans>
+                  <Sans size={12} weight={isLiked ? '700' : '500'} color={isLiked ? t.accent : t.textDim}>{post.likes}</Sans>
+                </Pressable>
+                <Pressable
+                  onPress={() => openComments(post.id)}
+                  style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6, borderRightWidth: 1, borderRightColor: t.border }}
+                >
+                  <Sans size={13} color={t.textDim}>💬</Sans>
+                  <Sans size={12} weight="500" color={t.textDim}>{post.comments}</Sans>
+                </Pressable>
+                <Pressable
+                  onPress={async () => { try { await Share.share({ message: `${post.user}: ${post.text}` }); } catch {} }}
+                  style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6, borderRightWidth: 1, borderRightColor: t.border }}
+                >
+                  <Sans size={12} weight="500" color={t.textDim}>Share</Sans>
+                </Pressable>
+                <Pressable
+                  onPress={() => { const next = toggleSavedPost(post.id); pushNotice(next ? 'Saved.' : 'Removed.'); }}
+                  style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6 }}
+                >
+                  <Sans size={13} color={saved ? t.accent : t.textDim}>{saved ? '★' : '☆'}</Sans>
+                </Pressable>
+              </View>
+            </View>
+          );
+        })}
+
+        {visiblePosts.length === 0 ? (
+          <View style={{ alignItems: 'center', paddingVertical: 60 }}>
+            <Text style={{ fontSize: 36, marginBottom: 12 }}>📭</Text>
+            <Syne size={16} style={{ color: t.text, marginBottom: 4 }}>Nothing here yet</Syne>
+            <Sans size={13} color={t.textDim}>
+              {lane === 'following' ? 'Follow people to fill this space.' : 'Be the first to start a conversation.'}
+            </Sans>
+          </View>
+        ) : null}
       </ScrollView>
 
+      {/* ═══════════════════════════════════════════════════════════════ */}
+      {/*  COMPOSER MODAL — Premium Compose Experience                   */}
+      {/* ═══════════════════════════════════════════════════════════════ */}
       <Modal visible={composeVisible} transparent animationType="slide" onRequestClose={() => { setComposeVisible(false); resetComposer(); }}>
         <View style={{ flex: 1, backgroundColor: t.bg }}>
-          {/* Header */}
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
-            <Pressable onPress={() => { setComposeVisible(false); resetComposer(); }} style={{ padding: 8 }}><Syne size={15} style={{ color: t.text }}>Cancel</Syne></Pressable>
-            <Sans size={14} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 1.1 }}>Create Post</Sans>
-            <NeoBtn small onPress={submitPost} disabled={!canPublish}>Publish</NeoBtn>
+
+          {/* ── Header ────────────────────────────────────── */}
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: t.border }}>
+            <Pressable onPress={() => { setComposeVisible(false); resetComposer(); }} style={{ padding: 8 }}>
+              <Sans size={14} weight="600" color={t.textDim}>Discard</Sans>
+            </Pressable>
+            <View />
+            <NeoBtn small onPress={submitPost} disabled={!canPublish || isPublishing}>
+              {isPublishing ? 'Uploading...' : (composerMode === 'outing' ? 'Share Update' : 'Publish')}
+            </NeoBtn>
           </View>
 
-          {/* Validation Notice */}
-          {composerValidationError ? (
-            <View style={{ backgroundColor: t.surfaceHigh, paddingHorizontal: sp.lg, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: t.border }}>
-              <Sans size={12} weight="600" color={t.danger}>{composerValidationError}</Sans>
-            </View>
-          ) : null}
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingBottom: 200 }}>
 
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: sp.lg, paddingBottom: 160 }}>
-            {/* Input Area */}
-            <View style={{ flexDirection: 'row', gap: 12, marginBottom: sp.lg }}>
-              <View style={{ width: 44, height: 44, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
-                <Syne size={13} style={{ color: t.text }}>{currentUser?.avatar || 'ME'}</Syne>
+            {/* ── Hero ────────────────────────────────────── */}
+            <Syne size={24} style={{ color: t.text, marginBottom: 4 }}>Share something</Syne>
+            <Sans size={13} color={t.textDim} style={{ marginBottom: 20 }}>
+              Drop a thought, attach media, or tag an upcoming outing.
+            </Sans>
+
+            {/* ── Input Area ──────────────────────────────── */}
+            <View style={{ borderWidth: 1, borderColor: t.border, marginBottom: 16 }}>
+              <View style={{ flexDirection: 'row', gap: 12, padding: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
+                <View style={{ width: 36, height: 36, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
+                  <Syne size={11} style={{ color: t.text }}>{profile.initials || 'ME'}</Syne>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Syne size={13} style={{ color: t.text }}>{profile.name || 'You'}</Syne>
+                  <Sans size={10} color={t.textDim}>Posting publicly</Sans>
+                </View>
               </View>
               <TextInput
-                autoFocus
-                value={draft}
-                onChangeText={setDraft}
-                placeholder={composerMode === 'outing' ? 'Add context for this outing (optional)...' : "What's happening out there?"}
-                placeholderTextColor={t.textDim}
-                multiline
-                maxLength={500}
-                style={{ flex: 1, color: t.text, fontFamily: 'DMSans_400Regular', fontSize: 16, minHeight: 80, paddingTop: 4 }}
+                autoFocus value={draft} onChangeText={setDraft}
+                placeholder={composerMode === 'outing' ? 'Add context for this outing...' : "What's worth sharing?"}
+                placeholderTextColor={t.textDim} multiline maxLength={500}
+                style={{ color: t.text, fontFamily: 'DMSans_1', fontSize: 16, minHeight: 100, padding: 14, textAlignVertical: 'top' }}
               />
+              {/* Character progress */}
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingBottom: 10 }}>
+                <View style={{ flex: 1, height: 2, backgroundColor: t.border, marginRight: 12 }}>
+                  <View style={{ width: `${Math.min(100, (draft.length / 500) * 100)}%`, height: '100%', backgroundColor: draft.length > 450 ? t.danger : t.text }} />
+                </View>
+                <Sans size={10} weight="600" color={draft.length > 450 ? t.danger : t.textDim}>{draft.length}/500</Sans>
+              </View>
             </View>
 
-            {/* Tagged Outing Preview */}
+            {/* ── Validation ──────────────────────────────── */}
+            {composerValidationError ? (
+              <View style={{ borderWidth: 1, borderColor: t.danger, padding: 12, marginBottom: 14, backgroundColor: t.surface }}>
+                <Sans size={12} weight="600" color={t.danger}>{composerValidationError}</Sans>
+              </View>
+            ) : null}
+
+            {/* ── Tagged Outing Preview ────────────────────── */}
             {selectedOutingId ? (() => {
-               const outing = visibleOutings.find(o => o.id === selectedOutingId);
-               return outing ? (
-                <View style={{ borderWidth: 1, borderColor: t.border, backgroundColor: t.surface, padding: sp.md, marginBottom: sp.md }}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                     <Sans size={11} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.8 }}>Tagged Outing</Sans>
-                     <Pressable onPress={() => { setSelectedOutingId(null); setComposerMode('post'); }} style={{ paddingHorizontal: 6 }}><Sans size={11} weight="700" color={t.textMute}>Remove</Sans></Pressable>
+              const o = visibleOutings.find(x => x.id === selectedOutingId);
+              return o ? (
+                <View style={{ borderWidth: 1, borderColor: t.border, marginBottom: 14 }}>
+                  <View style={{ height: 3, backgroundColor: t.accent }} />
+                  <View style={{ padding: 14 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
+                      <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1 }}>TAGGED OUTING</Sans>
+                      <Pressable onPress={() => { setSelectedOutingId(null); setComposerMode('post'); }}>
+                        <Sans size={11} weight="700" color={t.textMute}>Remove</Sans>
+                      </Pressable>
+                    </View>
+                    <Syne size={15} style={{ color: t.text, marginBottom: 2 }}>{o.title}</Syne>
+                    <Sans size={12} color={t.textSub}>{o.date} · {o.time} · {o.location}</Sans>
                   </View>
-                  <Syne size={15} style={{ color: t.text, marginBottom: 2 }}>{outing.title}</Syne>
-                  <Sans size={12} color={t.textSub}>{outing.date} · {outing.time} · {outing.location}</Sans>
                 </View>
-               ) : null;
+              ) : null;
             })() : null}
 
-            {/* Attached Media Preview */}
+            {/* ── Media Preview ────────────────────────────── */}
             {selectedMedia?.uri ? (
-              <View style={{ borderWidth: 1, borderColor: t.border, backgroundColor: t.surface, marginBottom: sp.md }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: sp.sm, borderBottomWidth: 1, borderBottomColor: t.border }}>
-                  <Sans size={11} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.8, marginLeft: 4 }}>Attachment</Sans>
-                  <Pressable onPress={() => setSelectedMedia(null)} style={{ paddingHorizontal: 6 }}><Sans size={11} weight="700" color={t.textMute}>Remove</Sans></Pressable>
+              <View style={{ borderWidth: 1, borderColor: t.border, overflow: 'hidden', marginBottom: 14 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 10, borderBottomWidth: 1, borderBottomColor: t.border }}>
+                  <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1 }}>ATTACHMENT</Sans>
+                  <Pressable onPress={() => setSelectedMedia(null)}>
+                    <Sans size={11} weight="700" color={t.textMute}>Remove</Sans>
+                  </Pressable>
                 </View>
                 {selectedMedia.kind === 'image' ? (
-                  <Image source={{ uri: selectedMedia.uri }} style={{ width: '100%', height: 220 }} resizeMode="cover" />
+                  <Image source={{ uri: selectedMedia.uri }} style={{ width: '100%', height: 200 }} resizeMode="cover" />
                 ) : (
-                  <View style={{ paddingVertical: 40, alignItems: 'center', backgroundColor: t.surfaceHigh }}>
-                    <Sans size={24} style={{ marginBottom: 8 }}>▶</Sans>
-                    <Sans size={12} color={t.textSub}>Video ready to post</Sans>
+                  <View style={{ paddingVertical: 36, alignItems: 'center', backgroundColor: t.surfaceHigh }}>
+                    <Text style={{ fontSize: 24, marginBottom: 6 }}>▶</Text>
+                    <Sans size={12} color={t.textSub}>Video ready to share</Sans>
                   </View>
                 )}
               </View>
             ) : null}
-            
-            <Sans size={11} color={t.textDim} style={{ textAlign: 'right' }}>{draft.length}/500</Sans>
           </ScrollView>
 
-          {/* Bottom Action Bar */}
+          {/* ── Bottom Shelf — Attach & Tag ────────────── */}
           <View style={{ borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg }}>
-            {/* Expanded Pickers (Rendered above buttons) */}
+
+            {/* Activity selector */}
             {composerMode !== 'outing' && !selectedOutingId ? (
-              <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.surfaceHigh }}>
-                <Sans size={10} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8, marginLeft: 4 }}>Focus Activity</Sans>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View style={{ flexDirection: 'row', gap: 8, paddingRight: 20 }}>
-                    {ACTIVITIES.map((activity) => {
-                      const active = selectedActivity === activity.id;
-                      return (
-                        <Pressable key={activity.id} onPress={() => setSelectedActivity(activity.id)} style={{ borderWidth: 1, borderColor: active ? t.text : t.border, backgroundColor: active ? t.surfaceHigh : t.surface, paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 20 }}>
-                          <Sans size={13}>{activity.emoji}</Sans>
-                          <Sans size={12} weight={active ? '700' : '500'} color={t.textSub}>{activity.label}</Sans>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </ScrollView>
+              <View style={{ paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border }}>
+                <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1, marginBottom: 8 }}>ACTIVITY</Sans>
+                {selectedActivity ? (
+                  <Pressable onPress={() => setSelectedActivity('')} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: t.text, backgroundColor: t.text, paddingHorizontal: 12, paddingVertical: 7, alignSelf: 'flex-start' }}>
+                    <Text style={{ fontSize: 13 }}>{ACTIVITIES.find(a => a.id === selectedActivity)?.emoji}</Text>
+                    <Sans size={12} weight="700" color={t.bg}>{ACTIVITIES.find(a => a.id === selectedActivity)?.label}</Sans>
+                    <Sans size={11} color={t.bg} style={{ opacity: 0.6 }}> ✕</Sans>
+                  </Pressable>
+                ) : (
+                  <Pressable onPress={() => setShowFeedActivityPicker(true)} style={{ borderWidth: 1, borderColor: t.border, borderStyle: 'dashed', paddingHorizontal: 12, paddingVertical: 7, alignSelf: 'flex-start' }}>
+                    <Sans size={12} weight="500" color={t.textDim}>Pick Activity</Sans>
+                  </Pressable>
+                )}
+                <ActivityBubblePicker modal visible={showFeedActivityPicker} onClose={() => setShowFeedActivityPicker(false)}
+                  selected={selectedActivity ? [selectedActivity] : []}
+                  onToggle={(id) => { setSelectedActivity(id); setShowFeedActivityPicker(false); }} single title="Pick Activity" />
               </View>
             ) : null}
 
+            {/* Outing picker */}
             {composerMode === 'outing' && !selectedOutingId ? (
-              <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.surfaceHigh }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <Sans size={10} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.8, marginLeft: 4 }}>Select Outing To Tag</Sans>
-                  <Pressable onPress={() => setComposerMode('post')}><Sans size={10} weight="700" color={t.textMute}>Close</Sans></Pressable>
+              <View style={{ paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1 }}>PICK AN OUTING TO TAG</Sans>
+                  <Pressable onPress={() => setComposerMode('post')}><Sans size={10} weight="700" color={t.textMute}>Dismiss</Sans></Pressable>
                 </View>
                 {outingOptions.length === 0 ? (
-                  <View style={{ padding: sp.md, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border }}>
-                    <Sans size={12} color={t.textDim}>No visible outings available.</Sans>
-                  </View>
+                  <View style={{ padding: 14, borderWidth: 1, borderColor: t.border }}><Sans size={12} color={t.textDim}>No outings available.</Sans></View>
                 ) : (
                   <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                    <View style={{ flexDirection: 'row', gap: 10, paddingRight: 20 }}>
-                      {outingOptions.map((outing) => (
-                        <Pressable key={outing.id} onPress={() => { setSelectedOutingId(outing.id); }} style={{ width: 180, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface, padding: 12 }}>
-                          <Syne size={13} style={{ color: t.text, marginBottom: 4 }} numberOfLines={1}>{outing.title}</Syne>
-                          <Sans size={11} color={t.textSub} numberOfLines={1}>{outing.date} · {outing.time}</Sans>
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      {outingOptions.map((o) => (
+                        <Pressable key={o.id} onPress={() => setSelectedOutingId(o.id)} style={{ width: 170, borderWidth: 1, borderColor: t.border, padding: 12 }}>
+                          <Syne size={12} style={{ color: t.text, marginBottom: 3 }} numberOfLines={1}>{o.title}</Syne>
+                          <Sans size={10} color={t.textSub} numberOfLines={1}>{o.date} · {o.time}</Sans>
                         </Pressable>
                       ))}
                     </View>
@@ -682,17 +624,16 @@ export function FeedScreen({ route, navigation }: any) {
               </View>
             ) : null}
 
-            {/* Core Action Buttons */}
-            <View style={{ flexDirection: 'row', padding: sp.md, gap: 12, backgroundColor: t.surface }}>
-              <Pressable onPress={() => void pickFromLibrary()} style={{ height: 40, paddingHorizontal: 16, backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.border, borderRadius: 20, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Syne size={14} style={{ color: isPickingMedia ? '⏳' : '📷' }}>{isPickingMedia ? '⏳' : '📷'}</Syne>
-                <Sans size={13} weight="600" color={t.text}>Media</Sans>
+            {/* Action buttons */}
+            <View style={{ flexDirection: 'row', padding: 14, gap: 10 }}>
+              <Pressable onPress={() => void pickFromLibrary()} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderWidth: 1, borderColor: t.border }}>
+                <Text style={{ fontSize: 14 }}>{isPickingMedia ? '⏳' : '📷'}</Text>
+                <Sans size={12} weight="600" color={t.text}>Attach Media</Sans>
               </Pressable>
-              
               {!selectedOutingId ? (
-                <Pressable onPress={() => setComposerMode('outing')} style={{ height: 40, paddingHorizontal: 16, backgroundColor: composerMode === 'outing' ? t.text : t.surfaceHigh, borderWidth: 1, borderColor: composerMode === 'outing' ? t.text : t.border, borderRadius: 20, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Syne size={14} style={{ color: composerMode === 'outing' ? t.bg : t.text }}>📅</Syne>
-                  <Sans size={13} weight="600" color={composerMode === 'outing' ? t.bg : t.text}>Tag Outing</Sans>
+                <Pressable onPress={() => setComposerMode('outing')} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderWidth: 1, borderColor: composerMode === 'outing' ? t.text : t.border, backgroundColor: composerMode === 'outing' ? t.text : 'transparent' }}>
+                  <Text style={{ fontSize: 14 }}>📅</Text>
+                  <Sans size={12} weight="600" color={composerMode === 'outing' ? t.bg : t.text}>Tag Outing</Sans>
                 </Pressable>
               ) : null}
             </View>
@@ -700,46 +641,47 @@ export function FeedScreen({ route, navigation }: any) {
         </View>
       </Modal>
 
+      {/* ═══════════════════════════════════════════════════════════════ */}
+      {/*  COMMENTS MODAL                                                */}
+      {/* ═══════════════════════════════════════════════════════════════ */}
       <Modal visible={commentVisible} transparent animationType="slide" onRequestClose={() => setCommentVisible(false)}>
         <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: 48 }}>
-          <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border, gap: 10 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Syne size={16} style={{ color: t.text }}>Comments</Syne>
-              <Pressable onPress={() => setCommentVisible(false)} style={{ padding: 8 }}><Sans size={12} weight="700" color={t.text}>Close</Sans></Pressable>
+          <View style={{ paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <Syne size={18} style={{ color: t.text }}>Comments</Syne>
+              <Pressable onPress={() => setCommentVisible(false)} style={{ padding: 8 }}><Sans size={13} weight="700" color={t.text}>Close</Sans></Pressable>
             </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              {(['top', 'new'] as CommentSort[]).map((mode) => {
-                const active = commentSort === mode;
-                return (
-                  <Pressable key={mode} onPress={() => setCommentSort(mode)} style={{ borderWidth: 1, borderColor: active ? t.text : t.border, backgroundColor: active ? t.text : t.surface, paddingHorizontal: 10, paddingVertical: 6 }}>
-                    <Sans size={11} weight="700" color={active ? t.bg : t.textSub}>{mode === 'top' ? 'Top' : 'New'}</Sans>
-                  </Pressable>
-                );
-              })}
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              {(['top', 'new'] as CommentSort[]).map((m) => (
+                <Pressable key={m} onPress={() => setCommentSort(m)} style={{ paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: commentSort === m ? t.text : t.border, backgroundColor: commentSort === m ? t.text : 'transparent' }}>
+                  <Sans size={11} weight="700" color={commentSort === m ? t.bg : t.textSub}>{m === 'top' ? 'Top' : 'New'}</Sans>
+                </Pressable>
+              ))}
             </View>
           </View>
 
-          <ScrollView contentContainerStyle={{ padding: sp.lg, paddingBottom: 140 }}>
-            {sortedChildren(null).length === 0 ? <Sans size={13} color={t.textDim}>No comments yet. Start the thread.</Sans> : null}
-            {sortedChildren(null).map((comment) => renderCommentNode(comment))}
+          <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 140 }}>
+            {sortedChildren(null).length === 0 ? (
+              <View style={{ alignItems: 'center', paddingVertical: 40 }}>
+                <Sans size={13} color={t.textDim}>No comments yet. Start the conversation.</Sans>
+              </View>
+            ) : null}
+            {sortedChildren(null).map((c) => renderComment(c))}
           </ScrollView>
 
-          <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, borderTopWidth: 2, borderTopColor: t.border, backgroundColor: t.bg, padding: sp.md, gap: 8 }}>
+          <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg, padding: 14, gap: 8 }}>
             {replyTarget ? (
-              <View style={{ backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.border, paddingHorizontal: 10, paddingVertical: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <View style={{ backgroundColor: t.surfaceHigh, paddingHorizontal: 10, paddingVertical: 8, flexDirection: 'row', justifyContent: 'space-between', borderWidth: 1, borderColor: t.border }}>
                 <Sans size={11} color={t.textSub}>Replying to {replyTarget.user}</Sans>
                 <Pressable onPress={() => setReplyToCommentId(null)}><Sans size={11} weight="700" color={t.textMute}>Clear</Sans></Pressable>
               </View>
             ) : null}
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <TextInput
-                value={commentDraft}
-                onChangeText={setCommentDraft}
+                value={commentDraft} onChangeText={setCommentDraft}
                 placeholder={replyTarget ? `Reply to ${replyTarget.user}...` : 'Write a comment...'}
-                placeholderTextColor={t.textDim}
-                maxLength={300}
-                multiline
-                style={{ flex: 1, borderWidth: 2, borderColor: t.border, backgroundColor: t.surface, color: t.text, fontFamily: 'DMSans_400Regular', paddingHorizontal: 12, paddingVertical: 10, minHeight: 44 }}
+                placeholderTextColor={t.textDim} maxLength={300} multiline
+                style={{ flex: 1, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface, color: t.text, fontFamily: 'DMSans_1', paddingHorizontal: 14, paddingVertical: 10, minHeight: 44 }}
               />
               <NeoBtn small invert onPress={submitComment}>Send</NeoBtn>
             </View>
@@ -747,39 +689,36 @@ export function FeedScreen({ route, navigation }: any) {
         </View>
       </Modal>
 
-      {/* Consent Modal — exact mirror of OutingsScreen */}
+      {/* ═══════════════════════════════════════════════════════════════ */}
+      {/*  CONSENT MODAL                                                 */}
+      {/* ═══════════════════════════════════════════════════════════════ */}
       <Modal visible={consentVisible} transparent animationType="fade" onRequestClose={() => setConsentVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: sp.lg }}>
+        <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: 20 }}>
           <View style={{ backgroundColor: t.bg, borderWidth: 2, borderColor: t.border }}>
-            <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
-              <Syne size={18} style={{ color: t.text, marginBottom: 8 }}>Confirm Participation</Syne>
-              <Sans size={13} color={t.textSub} style={{ lineHeight: 20 }}>
-                Please confirm your participation details to complete this request.
-              </Sans>
+            <View style={{ padding: 20, borderBottomWidth: 1, borderBottomColor: t.border }}>
+              <Syne size={18} style={{ color: t.text, marginBottom: 8 }}>Confirm</Syne>
+              <Sans size={13} color={t.textSub} style={{ lineHeight: 20 }}>Confirm your participation.</Sans>
             </View>
-            <View style={{ padding: sp.lg }}>
-              <Pressable onPress={() => setConsentChecked((v) => !v)} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: sp.lg }}>
-                <View style={{ width: 22, height: 22, borderWidth: 2, borderColor: t.border, backgroundColor: consentChecked ? t.text : t.surface, alignItems: 'center', justifyContent: 'center', marginTop: 2 }}>
-                  {consentChecked ? <Text style={{ color: t.bg, fontSize: 14 }}>✓</Text> : null}
+            <View style={{ padding: 20 }}>
+              <Pressable onPress={() => setConsentChecked(v => !v)} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 20 }}>
+                <View style={{ width: 20, height: 20, borderWidth: 2, borderColor: consentChecked ? t.accent : t.border, backgroundColor: consentChecked ? t.accent : 'transparent', alignItems: 'center', justifyContent: 'center', marginTop: 2 }}>
+                  {consentChecked ? <Text style={{ color: '#fff', fontSize: 12 }}>✓</Text> : null}
                 </View>
-                <Sans size={13} color={t.textSub} style={{ flex: 1, lineHeight: 20 }}>
-                  I understand the group guidelines and consent to the participation terms.
-                </Sans>
+                <Sans size={13} color={t.textSub} style={{ flex: 1, lineHeight: 20 }}>I agree to the group guidelines and participation terms.</Sans>
               </Pressable>
-              <View style={{ flexDirection: 'row', gap: sp.sm }}>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
                 <NeoBtn full small onPress={() => setConsentVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
-                <NeoBtn full small invert onPress={confirmAction} disabled={!consentChecked} style={{ flex: 1 }}>
-                  Confirm
-                </NeoBtn>
+                <NeoBtn full small invert onPress={confirmAction} disabled={!consentChecked} style={{ flex: 1 }}>Confirm</NeoBtn>
               </View>
             </View>
           </View>
         </View>
       </Modal>
 
+      {/* ── Toast ────────────────────────────────────── */}
       {notice ? (
-        <View style={{ position: 'absolute', left: sp.lg, right: sp.lg, bottom: 90, backgroundColor: t.text, borderWidth: 2, borderColor: t.text, padding: 12 }}>
-          <Sans size={12} color={t.bg}>{notice}</Sans>
+        <View style={{ position: 'absolute', left: 20, right: 20, bottom: 90, backgroundColor: t.text, borderWidth: 2, borderColor: t.text, padding: 12 }}>
+          <Sans size={12} weight="600" color={t.bg}>{notice}</Sans>
         </View>
       ) : null}
     </View>

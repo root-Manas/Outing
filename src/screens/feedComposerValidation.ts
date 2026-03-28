@@ -1,3 +1,5 @@
+import { Validation } from '../services/validation';
+
 export type ComposerMode = 'post' | 'outing';
 export type ComposerMediaKind = 'image' | 'video' | null;
 
@@ -16,9 +18,12 @@ export const getComposerValidationError = ({
   selectedMediaKind,
   selectedOutingId,
 }: ValidationArgs): string | null => {
-  if (draft.trim().length > 500) return 'Keep caption under 500 characters.';
+  const v = Validation.postText(draft, !!selectedMediaUri);
+  if (!v.isValid) return v.error;
+  
   if (selectedMediaKind && !selectedMediaUri) return 'Attached media is invalid.';
   if (composerMode === 'outing' && !selectedOutingId) return 'Select an outing to announce.';
-  if (composerMode === 'post' && !draft.trim() && !selectedMediaUri) return 'Add text or media to post.';
+  if (composerMode === 'outing' && draft.trim().length > 500) return 'Keep caption under 500 characters.';
+  
   return null;
 };

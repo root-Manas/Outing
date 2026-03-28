@@ -5,7 +5,8 @@ import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { NeoBtn } from '../components/NeoBtn';
 import { sp } from '../theme/tokens';
-import { ACTIVITIES } from '../data/mock';
+import { ACTIVITIES } from '../data/catalog';
+import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
 import { useAppStore } from '../store/appStore';
 import { CustomPrompt } from '../components/CustomPrompt';
 
@@ -26,6 +27,7 @@ export function EditProfileScreen({ navigation }: any) {
     title: '',
     message: '',
   });
+  const [activityPickerVisible, setActivityPickerVisible] = useState(false);
 
   const toggleAct = (id: string) => {
     setForm((p) => ({
@@ -99,21 +101,38 @@ export function EditProfileScreen({ navigation }: any) {
         </View>
 
         <Syne size={13} style={{ color: t.textMute, letterSpacing: 1.5, marginBottom: 8 }}>ACTIVITIES</Syne>
-        <View style={{ borderWidth: 2, borderColor: t.border, flexDirection: 'row', flexWrap: 'wrap', marginBottom: sp.xl }}>
-          {ACTIVITIES.map((a, i) => {
-            const sel = form.activities.includes(a.id);
-            return (
-              <Pressable
-                key={a.id}
-                onPress={() => toggleAct(a.id)}
-                style={{ width: '25%', paddingVertical: 12, alignItems: 'center', backgroundColor: sel ? t.text : t.surface, borderRightWidth: i % 4 !== 3 ? 1 : 0, borderBottomWidth: i < 8 ? 1 : 0, borderColor: t.border }}
-              >
-                <Text style={{ fontSize: 20, marginBottom: 2 }}>{a.emoji}</Text>
-                <Sans size={9} weight="700" color={sel ? t.bg : t.textSub}>{a.label}</Sans>
-              </Pressable>
-            );
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+          {form.activities.slice(0, 8).map((id) => {
+            const a = ACTIVITIES.find((act) => act.id === id);
+            return a ? (
+              <View key={id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: t.text }}>
+                <Text style={{ fontSize: 12 }}>{a.emoji}</Text>
+                <Sans size={10} weight="700" color={t.bg}>{a.label}</Sans>
+              </View>
+            ) : null;
           })}
+          {form.activities.length > 8 && (
+            <View style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border }}>
+              <Sans size={10} weight="600" color={t.textDim}>+{form.activities.length - 8} more</Sans>
+            </View>
+          )}
         </View>
+        <Pressable
+          onPress={() => setActivityPickerVisible(true)}
+          style={{ borderWidth: 2, borderColor: t.border, paddingVertical: 12, alignItems: 'center', marginBottom: sp.xl }}
+        >
+          <Sans size={13} weight="600" color={t.text}>Manage Activities ({form.activities.length})</Sans>
+        </Pressable>
+
+        <ActivityBubblePicker
+          modal
+          visible={activityPickerVisible}
+          onClose={() => setActivityPickerVisible(false)}
+          selected={form.activities}
+          onToggle={toggleAct}
+          title="Your Activities"
+          showAddCustom
+        />
 
         <NeoBtn full onPress={save}>Save Changes</NeoBtn>
       </ScrollView>
@@ -132,3 +151,4 @@ export function EditProfileScreen({ navigation }: any) {
     </View>
   );
 }
+

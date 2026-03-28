@@ -1,7 +1,7 @@
 import React from 'react';
 import { View } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
-import { ACTIVITIES, skillInfo } from '../data/mock';
+import { ACTIVITIES, skillInfo } from '../data/catalog';
 import { Sans } from './Wordmark';
 
 export function ActTag({ id }: { id: string }) {
@@ -89,3 +89,4 @@ export function TrustedBadge() {
     </View>
   );
 }
+

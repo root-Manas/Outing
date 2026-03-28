@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
-import { StatusBar, UIManager, Platform } from 'react-native';
+import 'react-native-url-polyfill/auto';
+import React, { useEffect, useRef, useState } from 'react';
+import { StatusBar, UIManager, Platform, View, ActivityIndicator } from 'react-native';
 
 if (Platform.OS === 'android') {
   if (UIManager.setLayoutAnimationEnabledExperimental) {
@@ -31,12 +32,44 @@ function AppContent() {
   const setOnboardingComplete = useAppStore((s) => s.setOnboardingComplete);
   const ready = readyOverride || onboardingComplete;
   const prevRoute = useRef('');
+
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => {
+    try {
+      const unsub = useAppStore.persist.onFinishHydration(() => setHydrated(true));
+      
+      const timer = setTimeout(() => {
+        setHydrated(true);
+      }, 3000);
+
+      if (useAppStore.persist.hasHydrated()) {
+        setHydrated(true);
+        clearTimeout(timer);
+      }
+      
+      return () => {
+        unsub();
+        clearTimeout(timer);
+      };
+    } catch (e: any) {
+      console.error('Hydration Error:', e);
+      setHydrated(true);
+    }
+  }, []);
   
   if (__DEV__) {
     devControls.setReady = (value: boolean) => {
       setReadyOverride(value);
       setOnboardingComplete(value);
     };
+  }
+
+  if (!hydrated) {
+    return (
+      <View style={{ flex: 1, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator size="small" color={t.text} />
+      </View>
+    );
   }
 
   if (!ready) {

@@ -18,6 +18,7 @@ import { NotificationsScreen } from '../screens/NotificationsScreen';
 import { MyOutingsScreen } from '../screens/MyOutingsScreen';
 import { EditProfileScreen } from '../screens/EditProfileScreen';
 
+
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
 
@@ -76,12 +77,12 @@ function BottomTabBar({ state, navigation }: any) {
               gap: 10,
             }}
           >
-            <Text style={{ fontFamily: 'Syne_800ExtraBold', fontSize: 12, color: t.textMute, letterSpacing: 1, textTransform: 'uppercase' }}>
+            <Text style={{ fontFamily: 'Syne_0', fontSize: 12, color: t.textMute, letterSpacing: 1, textTransform: 'uppercase' }}>
               Create
             </Text>
             {activeActions.map((action) => (
               <Pressable key={action.label} onPress={action.run} style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, paddingVertical: 14, paddingHorizontal: 14 }}>
-                <Text style={{ fontFamily: 'Syne_800ExtraBold', fontSize: 14, color: t.text }}>{action.label}</Text>
+                <Text style={{ fontFamily: 'Syne_0', fontSize: 14, color: t.text }}>{action.label}</Text>
               </Pressable>
             ))}
           </Pressable>
@@ -132,7 +133,7 @@ function BottomTabBar({ state, navigation }: any) {
             >
               <View style={{ width: 18, height: 2, backgroundColor: isFocused ? t.text : 'transparent', marginBottom: 4 }} />
               <Text style={{
-                fontFamily: 'Syne_800ExtraBold', fontWeight: '800',
+                fontFamily: 'Syne_0', fontWeight: '800',
                 fontSize: 8, color: isFocused ? t.text : t.textDim,
                 letterSpacing: 0.8,
               }}>
@@ -179,6 +180,7 @@ export function AppNavigator() {
       <Stack.Screen name="Notifications" component={NotificationsScreen} />
       <Stack.Screen name="MyOutings" component={MyOutingsScreen} />
       <Stack.Screen name="EditProfile" component={EditProfileScreen} />
+
     </Stack.Navigator>
   );
 }

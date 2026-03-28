@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { View, ScrollView, Pressable, Text, Modal } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { sp } from '../theme/tokens';
-import { ACTIVITIES, DAY_NAMES, MONTH_NAMES, MONTH_SHORT, PEOPLE, addDays, fmt } from '../data/mock';
+import { ACTIVITIES, DAY_NAMES, MONTH_NAMES, MONTH_SHORT, addDays, fmt } from '../data/catalog';
 import { NeoCard } from '../components/NeoCard';
 import { NeoBtn } from '../components/NeoBtn';
 import { Header } from '../components/Header';
@@ -213,14 +213,14 @@ export function OutingsScreen({ navigation }: any) {
               const disabled = ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested';
 
               
-              const hostPerson = PEOPLE.find(p => p.id === outing.createdBy);
+              const hostName = outing.host || 'Host';
               
-              // Avatar cluster processing — use confirmed participants, not invited
+              // Avatar cluster processing — use confirmed participants
               const participantMap = outingParticipants[outing.id] || {};
               const confirmedIds = Object.entries(participantMap)
                 .filter(([, status]) => status === 'confirmed')
                 .map(([id]) => Number(id));
-              const showAvatars = confirmedIds.slice(0, 3).map(id => PEOPLE.find(p => p.id === id)).filter(Boolean);
+              const avatarCount = Math.min(confirmedIds.length, 3);
 
               return (
                 <FadeInUp key={outing.id} delay={index * 100}>
@@ -249,7 +249,7 @@ export function OutingsScreen({ navigation }: any) {
                                 )}
                               </View>
                               <Sans size={12} color={t.textMute} numberOfLines={1}>
-                                Hosted by {hostPerson?.name || 'Unknown'}
+                                Hosted by {hostName}
                               </Sans>
                             </View>
                             <Text style={{ fontSize: 22 }}>{act?.emoji}</Text>
@@ -266,12 +266,12 @@ export function OutingsScreen({ navigation }: any) {
                         <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                           {/* Attendee Avatar Cluster */}
                           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                            {showAvatars.length > 0 ? (
+                            {avatarCount > 0 ? (
                               <>
                                 <View style={{ flexDirection: 'row', marginRight: 8 }}>
-                                  {showAvatars.map((person, i) => (
-                                    <View key={person!.id} style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.bg, marginLeft: i > 0 ? -8 : 0, alignItems: 'center', justifyContent: 'center', zIndex: 10 - i }}>
-                                      <Sans size={9} weight="700" color={t.text}>{person!.avatar}</Sans>
+                                  {confirmedIds.slice(0, 3).map((id, i) => (
+                                    <View key={id} style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.bg, marginLeft: i > 0 ? -8 : 0, alignItems: 'center', justifyContent: 'center', zIndex: 10 - i }}>
+                                      <Sans size={9} weight="700" color={t.text}>{'👤'}</Sans>
                                     </View>
                                   ))}
                                 </View>
@@ -355,3 +355,4 @@ export function OutingsScreen({ navigation }: any) {
     </View>
   );
 }
+

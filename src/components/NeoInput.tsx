@@ -10,6 +10,8 @@ interface NeoInputProps {
   prefix?: string;
   style?: ViewStyle;
   onSubmitEditing?: () => void;
+  autoCapitalize?: TextInputProps['autoCapitalize'];
+  secureTextEntry?: boolean;
 }
 
 export function NeoInput({
@@ -20,6 +22,8 @@ export function NeoInput({
   prefix,
   style,
   onSubmitEditing,
+  autoCapitalize,
+  secureTextEntry,
 }: NeoInputProps) {
   const { t } = useTheme();
   const [focused, setFocused] = useState(false);
@@ -68,6 +72,8 @@ export function NeoInput({
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         onSubmitEditing={onSubmitEditing}
+        autoCapitalize={autoCapitalize}
+        secureTextEntry={secureTextEntry}
         style={{
           flex: 1,
           backgroundColor: 'transparent',
@@ -81,3 +87,5 @@ export function NeoInput({
     </View>
   );
 }
+
+

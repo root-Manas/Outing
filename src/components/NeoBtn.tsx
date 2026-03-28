@@ -85,7 +85,7 @@ export function NeoBtn({ children, onPress, disabled, invert, small, full, dange
       {typeof children === 'string' ? (
         <Text
           style={{
-            fontFamily: 'Syne_800ExtraBold',
+            fontFamily: 'Syne_0',
             fontWeight: '800',
             fontSize: small ? 12 : 15,
             color: fg,

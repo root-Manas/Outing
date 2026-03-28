@@ -1,0 +1,488 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { View, FlatList, TextInput, Pressable, Text, Modal, Keyboard, Platform } from 'react-native';
+import { useTheme } from '../../theme/ThemeContext';
+
+import { Syne, Sans } from '../../components/Wordmark';
+import { NeoBtn } from '../../components/NeoBtn';
+import {
+  ChatAvatar,
+  TypingIndicator,
+  MessageActionMenu,
+} from '../../components/ChatComponents';
+import {
+  DirectMessage,
+  useAppStore,
+} from '../../store/appStore';
+
+type ThreadType = 'direct' | 'group' | 'user';
+
+interface ChatThreadScreenProps {
+  type: ThreadType;
+  id: number;
+  onBack: () => void;
+}
+
+const cannedReplies = ['Nice, locked.', 'Perfect.', 'Got it.', 'Sounds good.', 'On my way!', 'See you there!'];
+
+/* ─── Bubble (inline, memoized) ──────────────────────────────────────────── */
+const Bubble = React.memo(function Bubble({
+  msg,
+  mine,
+  showAvatar,
+  senderName,
+  avatarInitials,
+  replyPreview,
+  onLongPress,
+  t,
+}: {
+  msg: DirectMessage;
+  mine: boolean;
+  showAvatar: boolean;
+  senderName?: string;
+  avatarInitials: string;
+  replyPreview?: { text: string; deleted?: boolean; sender?: string } | null;
+  onLongPress: () => void;
+  t: any;
+}) {
+  const reactions = Object.entries(msg.reactions || {}).filter(([, u]) => u.length > 0);
+
+  return (
+    <View style={{ marginBottom: showAvatar ? 8 : 2, paddingHorizontal: 10 }}>
+      <View style={{ flexDirection: 'row', justifyContent: mine ? 'flex-end' : 'flex-start', alignItems: 'flex-end' }}>
+        {/* Avatar — only for other people, only on last message in a group */}
+        {!mine ? (
+          showAvatar ? (
+            <View style={{ marginRight: 6, marginBottom: 2 }}>
+              <ChatAvatar initials={avatarInitials} size={28} t={t} />
+            </View>
+          ) : (
+            <View style={{ width: 34 }} />
+          )
+        ) : null}
+
+        <View style={{ maxWidth: '75%' }}>
+          {/* Sender name (groups only) */}
+          {senderName && !mine && showAvatar ? (
+            <Sans size={10} weight="700" color={t.textDim} style={{ marginLeft: 12, marginBottom: 2 }}>{senderName}</Sans>
+          ) : null}
+
+          <Pressable
+            onLongPress={onLongPress}
+            delayLongPress={200}
+            style={{
+              backgroundColor: mine ? t.text : t.surface,
+              borderRadius: 20,
+              borderBottomRightRadius: mine ? 6 : 20,
+              borderBottomLeftRadius: mine ? 20 : 6,
+              paddingHorizontal: 14,
+              paddingVertical: 9,
+              ...(mine ? {} : { borderWidth: 1, borderColor: t.border }),
+            }}
+          >
+            {/* Reply quote */}
+            {replyPreview ? (
+              <View style={{ borderLeftWidth: 2, borderLeftColor: mine ? `${t.bg}40` : t.textDim, paddingLeft: 8, marginBottom: 4 }}>
+                {replyPreview.sender ? (
+                  <Sans size={9} weight="700" color={mine ? `${t.bg}90` : t.textMute}>{replyPreview.sender}</Sans>
+                ) : null}
+                <Sans size={11} color={mine ? `${t.bg}70` : t.textDim} numberOfLines={1}>
+                  {replyPreview.deleted ? 'Message deleted' : replyPreview.text}
+                </Sans>
+              </View>
+            ) : null}
+
+            {/* Attachments */}
+            {(msg.attachments || []).map((a) => (
+              <View key={`att-${a.id}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 2 }}>
+                <Text style={{ fontSize: 11 }}>{a.type === 'image' ? '🖼️' : a.type === 'voice' ? '🎤' : '📎'}</Text>
+                <Sans size={11} color={mine ? `${t.bg}80` : t.textDim}>{a.name}</Sans>
+              </View>
+            ))}
+
+            {/* Message text */}
+            <Sans
+              size={15}
+              weight="400"
+              color={mine ? t.bg : t.text}
+              style={msg.deleted ? { fontStyle: 'italic', opacity: 0.5 } : { lineHeight: 21 }}
+            >
+              {msg.text}
+            </Sans>
+          </Pressable>
+
+          {/* Timestamp line */}
+          <View style={{ flexDirection: 'row', alignItems: mine ? 'flex-end' : 'flex-start', justifyContent: mine ? 'flex-end' : 'flex-start', gap: 4, marginTop: 2, paddingHorizontal: 4 }}>
+            <Sans size={9} color={t.textDim}>
+              {msg.time}{msg.edited ? ' · edited' : ''}
+            </Sans>
+            {mine && !msg.deleted ? <Sans size={9} color={t.textDim}>Seen</Sans> : null}
+          </View>
+
+          {/* Reactions */}
+          {reactions.length > 0 ? (
+            <View style={{ flexDirection: 'row', gap: 4, marginTop: 2 }}>
+              {reactions.map(([emoji, users]) => (
+                <View key={emoji} style={{ flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: t.surface, borderRadius: 999, borderWidth: 1, borderColor: t.border, paddingHorizontal: 6, paddingVertical: 1 }}>
+                  <Text style={{ fontSize: 11 }}>{emoji}</Text>
+                  <Sans size={9} weight="600" color={t.textSub}>{users.length}</Sans>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+});
+
+/* ─── Main Screen ─────────────────────────────────────────────────────────── */
+export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
+  const { t } = useTheme();
+  const inputRef = useRef<TextInput>(null);
+  const timersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+
+  const currentUserId = useAppStore((s) => s.currentUserId);
+  const canMessageUser = useAppStore((s) => s.canMessageUser);
+  const requestChat = useAppStore((s) => s.requestChat);
+  const sendNote = useAppStore((s) => s.sendNote);
+  const openDirectConversation = useAppStore((s) => s.openDirectConversation);
+  const createDirectConversation = useAppStore((s) => s.createDirectConversation);
+  const sendDirectMessage = useAppStore((s) => s.sendDirectMessage);
+  const sendGroupMessage = useAppStore((s) => s.sendGroupMessage);
+  const markConversationRead = useAppStore((s) => s.markConversationRead);
+  const directConversations = useAppStore((s) => s.directConversations);
+  const chatGroups = useAppStore((s) => s.chatGroups);
+  const editMessage = useAppStore((s) => s.editMessage);
+  const deleteMessage = useAppStore((s) => s.deleteMessage);
+  const toggleMessageReaction = useAppStore((s) => s.toggleMessageReaction);
+  const addIncomingMessage = useAppStore((s) => s.addIncomingMessage);
+
+  const [activeType, setActiveType] = useState<ThreadType>(type);
+  const [activeId, setActiveId] = useState(id);
+  const [input, setInput] = useState('');
+  const [replyToId, setReplyToId] = useState<number | null>(null);
+  const [editMessageId, setEditMessageId] = useState<number | null>(null);
+  const [actionMsg, setActionMsg] = useState<DirectMessage | null>(null);
+  const [typingName, setTypingName] = useState('');
+  const [noteVisible, setNoteVisible] = useState(false);
+  const [noteText, setNoteText] = useState('');
+  const [prefsVisible, setPrefsVisible] = useState(false);
+  const [kbHeight, setKbHeight] = useState(0);
+  const [deleteConfirm, setDeleteConfirm] = useState<DirectMessage | null>(null);
+
+  useEffect(() => () => timersRef.current.forEach((tm) => clearTimeout(tm)), []);
+
+  // Track keyboard height
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (e) => setKbHeight(e.endCoordinates.height));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKbHeight(0));
+    return () => { showSub.remove(); hideSub.remove(); };
+  }, []);
+
+  // Resolve thread
+  useEffect(() => {
+    if (type === 'user') {
+      const directId = openDirectConversation(id);
+      if (directId > 0) { setActiveType('direct'); setActiveId(directId); }
+      else { setActiveType('user'); setActiveId(id); }
+    } else {
+      setActiveType(type);
+      setActiveId(id);
+    }
+  }, [type, id, openDirectConversation]);
+
+  useEffect(() => {
+    if (activeType === 'direct' || activeType === 'group') markConversationRead(activeId, activeType);
+  }, [activeType, activeId, markConversationRead]);
+
+  // Fallback profile generator since we don't have Supabase linked for profiles yet
+  const getPerson = useCallback((userId: number) => {
+    if (userId === currentUserId) return { id: userId, name: 'You', avatar: 'YOU' };
+    return { id: userId, name: `User ${userId}`, avatar: '👤' };
+  }, [currentUserId]);
+
+  const activeDirect = activeType === 'direct' ? directConversations.find((c) => c.id === activeId) : null;
+  const activeGroup = activeType === 'group' ? chatGroups.find((g) => g.id === activeId) : null;
+  const activeUser = activeType === 'user'
+    ? getPerson(activeId)
+    : (activeDirect ? getPerson(activeDirect.userId) : null);
+
+  const canDM = activeUser ? canMessageUser(activeUser.id) : true;
+  const messages = useMemo(
+    () => (activeType === 'group' ? (activeGroup?.messages || []) : (activeDirect?.messages || [])),
+    [activeDirect?.messages, activeGroup?.messages, activeType],
+  );
+
+  // inverted list needs reversed data
+  const reversed = useMemo(() => [...messages].reverse(), [messages]);
+
+  const messageMap = useMemo(() => messages.reduce<Record<number, DirectMessage>>((acc, m) => { acc[m.id] = m; return acc; }, {}), [messages]);
+
+  const activeTitle = activeType === 'group' ? (activeGroup?.name || 'Group Chat') : (activeUser?.name || 'Chat');
+  const activeInitials = activeType === 'group' ? 'GRP' : (activeUser?.avatar || '??');
+  const isOnline = activeUser ? activeUser.id % 3 === 0 : false;
+
+  const scheduleReply = useCallback(() => {
+    if (activeType === 'user') return;
+    const fromUserId = activeType === 'direct'
+      ? (activeDirect?.userId || 0)
+      : (activeGroup?.memberIds.find((uid) => uid !== currentUserId) || 0);
+    if (!fromUserId) return;
+    const name = getPerson(fromUserId).name;
+    setTypingName(name);
+    const timer = setTimeout(() => {
+      addIncomingMessage(activeId, activeType as 'direct' | 'group', fromUserId, cannedReplies[Math.floor(Math.random() * cannedReplies.length)]);
+      setTypingName('');
+    }, 1200);
+    timersRef.current.push(timer);
+  }, [activeType, activeId, activeDirect, activeGroup, currentUserId, addIncomingMessage, getPerson]);
+
+  const onSend = useCallback(() => {
+    if (!input.trim() && !editMessageId) return;
+
+    if (editMessageId && (activeType === 'direct' || activeType === 'group')) {
+      editMessage(activeId, activeType, editMessageId, input);
+      setInput('');
+      setEditMessageId(null);
+      return;
+    }
+
+    const options = { replyToId: replyToId || undefined };
+    if (activeType === 'group') {
+      sendGroupMessage(activeId, input, undefined, options);
+    } else if (activeType === 'user') {
+      const convId = createDirectConversation(activeId);
+      sendDirectMessage(convId, input, undefined, options);
+      setActiveType('direct');
+      setActiveId(convId);
+    } else {
+      sendDirectMessage(activeId, input, undefined, options);
+    }
+
+    setInput('');
+    setReplyToId(null);
+    scheduleReply();
+  }, [input, editMessageId, activeType, activeId, replyToId, editMessage, sendGroupMessage, sendDirectMessage, createDirectConversation, scheduleReply]);
+
+  const onDeleteMsg = useCallback((msg: DirectMessage) => {
+    setDeleteConfirm(msg);
+  }, []);
+
+  const replyTarget = replyToId ? messageMap[replyToId] : undefined;
+
+  const renderItem = useCallback(({ item: msg, index }: { item: DirectMessage; index: number }) => {
+    const mine = msg.fromUserId === currentUserId;
+    const sender = getPerson(msg.fromUserId);
+    // In reversed (inverted) list, the "next" message visually above is index+1
+    const nextMsg = reversed[index + 1];
+    const showAvatar = !mine && (!nextMsg || nextMsg.fromUserId !== msg.fromUserId);
+    const reply = msg.replyToId ? messageMap[msg.replyToId] : undefined;
+
+    return (
+      <Bubble
+        msg={msg}
+        mine={mine}
+        showAvatar={showAvatar}
+        senderName={activeType === 'group' && !mine ? sender?.name : undefined}
+        avatarInitials={sender?.avatar || '?'}
+        replyPreview={reply ? { text: reply.text, deleted: reply.deleted, sender: getPerson(reply.fromUserId).name } : null}
+        onLongPress={() => setActionMsg(msg)}
+        t={t}
+      />
+    );
+  }, [currentUserId, reversed, messageMap, activeType, t, getPerson]);
+
+  const keyExtractor = useCallback((m: DirectMessage) => String(m.id), []);
+
+  return (
+    <View
+      style={{ flex: 1, backgroundColor: t.bg, paddingBottom: kbHeight }}
+    >
+      {/* ── Header ─────────────────────────────────────────────── */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: t.border, gap: 8 }}>
+        <Pressable onPress={onBack} hitSlop={8} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ width: 10, height: 10, borderLeftWidth: 2.5, borderBottomWidth: 2.5, borderColor: t.text, transform: [{ rotate: '45deg' }] }} />
+        </Pressable>
+        <ChatAvatar initials={activeInitials} size={36} online={isOnline} t={t} />
+        <View style={{ flex: 1 }}>
+          <Syne size={15} style={{ color: t.text }} numberOfLines={1}>{activeTitle}</Syne>
+          <Sans size={10} color={t.textDim}>
+            {activeType === 'group' ? `${activeGroup?.memberIds.length || 0} members` : isOnline ? 'Active now' : 'Offline'}
+          </Sans>
+        </View>
+        <Pressable onPress={() => setPrefsVisible(true)} style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
+          <Sans size={14} weight="700" color={t.text}>⋯</Sans>
+        </Pressable>
+      </View>
+
+      {/* ── Messages (inverted FlatList) ────────────────────── */}
+      <FlatList
+        data={reversed}
+        renderItem={renderItem}
+        keyExtractor={keyExtractor}
+        inverted
+        contentContainerStyle={{ paddingVertical: 8 }}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={typingName ? <TypingIndicator name={typingName} t={t} /> : null}
+      />
+
+      {/* ── Input Area ─────────────────────────────────────── */}
+      {(activeType === 'direct' || activeType === 'user') && !canDM ? (
+        <View style={{ borderTopWidth: 1, borderTopColor: t.border, padding: 16, backgroundColor: t.bg }}>
+          <Sans size={12} color={t.textSub} style={{ marginBottom: 10, textAlign: 'center' }}>
+            This account is private. Send a request or note.
+          </Sans>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <NeoBtn full small onPress={() => activeUser && requestChat(activeUser.id)} style={{ flex: 1 }}>Request</NeoBtn>
+            <NeoBtn full small invert onPress={() => setNoteVisible(true)} style={{ flex: 1 }}>Note</NeoBtn>
+          </View>
+        </View>
+      ) : (
+        <View style={{ borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg, paddingHorizontal: 10, paddingTop: 6, paddingBottom: 8 }}>
+          {/* Reply / Edit banner */}
+          {replyTarget ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: t.surface, borderRadius: 12, padding: 8, marginBottom: 6, borderLeftWidth: 3, borderLeftColor: t.text }}>
+              <View style={{ flex: 1 }}>
+                <Sans size={10} weight="700" color={t.text}>Replying to</Sans>
+                <Sans size={12} color={t.textSub} numberOfLines={1}>{replyTarget.deleted ? 'Deleted' : replyTarget.text}</Sans>
+              </View>
+              <Pressable onPress={() => setReplyToId(null)} hitSlop={8} style={{ padding: 4 }}>
+                <Sans size={14} color={t.textDim}>✕</Sans>
+              </Pressable>
+            </View>
+          ) : null}
+          {editMessageId ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: t.surface, borderRadius: 12, padding: 8, marginBottom: 6, borderLeftWidth: 3, borderLeftColor: '#f59e0b' }}>
+              <Sans size={11} weight="700" color={t.text} style={{ flex: 1 }}>Editing message</Sans>
+              <Pressable onPress={() => { setEditMessageId(null); setInput(''); }} hitSlop={8} style={{ padding: 4 }}>
+                <Sans size={14} color={t.textDim}>✕</Sans>
+              </Pressable>
+            </View>
+          ) : null}
+
+          <TextInput
+            ref={inputRef}
+            value={input}
+            onChangeText={setInput}
+            onSubmitEditing={onSend}
+            placeholder="Message..."
+            placeholderTextColor={t.textDim}
+            returnKeyType="send"
+            blurOnSubmit={false}
+            style={{
+              backgroundColor: t.surface,
+              borderWidth: 1,
+              borderColor: t.border,
+              borderRadius: 22,
+              paddingHorizontal: 16,
+              paddingVertical: 10,
+              fontFamily: 'DMSans_400Regular',
+              fontSize: 15,
+              color: t.text,
+            }}
+          />
+        </View>
+      )}
+
+      {/* ── Action Menu ───────────────────────────────────── */}
+      <MessageActionMenu
+        visible={!!actionMsg}
+        mine={actionMsg?.fromUserId === currentUserId}
+        deleted={actionMsg?.deleted}
+        onClose={() => setActionMsg(null)}
+        onReply={() => {
+          if (actionMsg && !actionMsg.deleted) { setReplyToId(actionMsg.id); setEditMessageId(null); }
+        }}
+        onEdit={() => {
+          if (actionMsg && !actionMsg.deleted) { setEditMessageId(actionMsg.id); setReplyToId(null); setInput(actionMsg.text); inputRef.current?.focus(); }
+        }}
+        onDelete={() => { if (actionMsg) onDeleteMsg(actionMsg); }}
+        onReact={(emoji) => {
+          if (actionMsg && activeType !== 'user') toggleMessageReaction(activeId, activeType, actionMsg.id, emoji);
+        }}
+        t={t}
+      />
+
+      {/* ── Note Modal ────────────────────────────────────── */}
+      <Modal visible={noteVisible} transparent animationType="fade" onRequestClose={() => setNoteVisible(false)}>
+        <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: 20 }}>
+          <View style={{ backgroundColor: t.bg, borderRadius: 20, overflow: 'hidden', padding: 20 }}>
+            <Syne size={18} style={{ color: t.text, marginBottom: 6 }}>Send a Note</Syne>
+            <Sans size={13} color={t.textSub} style={{ marginBottom: 16 }}>Introduce yourself with a thoughtful note.</Sans>
+            <TextInput
+              value={noteText}
+              onChangeText={setNoteText}
+              multiline
+              placeholder="Write your note..."
+              placeholderTextColor={t.textDim}
+              style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, borderRadius: 12, minHeight: 100, textAlignVertical: 'top', padding: 14, color: t.text, fontFamily: 'DMSans_400Regular', marginBottom: 16 }}
+            />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <NeoBtn full small onPress={() => setNoteVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
+              <NeoBtn full small invert onPress={() => {
+                if (activeUser) sendNote(activeUser.id, noteText);
+                setNoteVisible(false);
+                setNoteText('');
+              }} style={{ flex: 1 }}>Send</NeoBtn>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Thread Settings ───────────────────────────────── */}
+      <Modal visible={prefsVisible} transparent animationType="fade" onRequestClose={() => setPrefsVisible(false)}>
+        <Pressable onPress={() => setPrefsVisible(false)} style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
+          <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 40 }}>
+            <View style={{ height: 4, backgroundColor: t.border, width: 40, alignSelf: 'center', marginBottom: 20, borderRadius: 2 }} />
+            <View style={{ alignItems: 'center', marginBottom: 24 }}>
+              <ChatAvatar initials={activeInitials} size={60} online={isOnline} t={t} />
+              <Syne size={18} style={{ color: t.text, marginTop: 10 }}>{activeTitle}</Syne>
+              <Sans size={12} color={t.textDim}>
+                {activeType === 'group' ? `${activeGroup?.memberIds.length || 0} members` : isOnline ? 'Active now' : 'Offline'}
+              </Sans>
+            </View>
+            <View style={{ gap: 6 }}>
+              {[
+                { icon: '📌', label: 'Pin Thread' },
+                { icon: '🔕', label: 'Mute' },
+                { icon: '📦', label: 'Archive', action: () => { setPrefsVisible(false); onBack(); } },
+              ].map((item) => (
+                <Pressable key={item.label} onPress={item.action || (() => setPrefsVisible(false))} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 12, backgroundColor: t.surface }}>
+                  <Text style={{ fontSize: 16 }}>{item.icon}</Text>
+                  <Sans size={15} weight="600" color={t.text}>{item.label}</Sans>
+                </Pressable>
+              ))}
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* ── Delete Confirm Modal ──────────────────────────── */}
+      <Modal visible={!!deleteConfirm} transparent animationType="fade" onRequestClose={() => setDeleteConfirm(null)}>
+        <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: 20 }}>
+          <View style={{ backgroundColor: t.bg, borderRadius: 20, overflow: 'hidden', padding: 20 }}>
+            <Syne size={18} style={{ color: t.text, marginBottom: 6 }}>Delete message?</Syne>
+            <Sans size={14} color={t.textDim} style={{ marginBottom: 20 }}>This action cannot be undone.</Sans>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Pressable onPress={() => setDeleteConfirm(null)} style={{ flex: 1, paddingVertical: 12, alignItems: 'center', backgroundColor: t.surface, borderRadius: 10 }}>
+                <Sans size={14} weight="600" color={t.text}>Cancel</Sans>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  if (activeType !== 'user' && deleteConfirm) deleteMessage(activeId, activeType, deleteConfirm.id);
+                  setDeleteConfirm(null);
+                }}
+                style={{ flex: 1, paddingVertical: 12, alignItems: 'center', backgroundColor: '#ef4444', borderRadius: 10 }}
+              >
+                <Sans size={14} weight="700" color="#fff">Delete</Sans>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
