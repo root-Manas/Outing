@@ -66,6 +66,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const { outingId } = route.params || {};
 
   const currentUserId = useAppStore((s) => s.currentUserId);
+  const profile = useAppStore((s) => s.profile);
   const outing = useAppStore((s) => s.outings.find((item) => item.id === outingId));
   const getOutingStatus = useAppStore((s) => s.getOutingStatus);
   const isUserInvited = useAppStore((s) => s.isUserInvited);
@@ -75,6 +76,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const getPendingOutingRequests = useAppStore((s) => s.getPendingOutingRequests);
   const approveOutingRequest = useAppStore((s) => s.approveOutingRequest);
   const declineOutingRequest = useAppStore((s) => s.declineOutingRequest);
+  const updateOuting = useAppStore((s) => s.updateOuting);
 
   const [consentVisible, setConsentVisible] = useState(false);
   const [consentChecked, setConsentChecked] = useState(false);
@@ -85,6 +87,16 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const [reportVisible, setReportVisible] = useState(false);
   const [reportReason, setReportReason] = useState<string | null>(null);
   const [reportInput, setReportInput] = useState('');
+  const [editVisible, setEditVisible] = useState(false);
+  const [editBusy, setEditBusy] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editTime, setEditTime] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editDetails, setEditDetails] = useState('');
+  const [editMax, setEditMax] = useState('10');
+  const [editVisibility, setEditVisibility] = useState<'public' | 'private'>('public');
+  const [editJoinMode, setEditJoinMode] = useState<'instant' | 'host_review'>('instant');
 
   const activity = useMemo(() => ACTIVITIES.find((item) => item.id === outing?.activity), [outing?.activity]);
   const status = outing ? getOutingStatus(outing.id, currentUserId) : null;
@@ -98,8 +110,14 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     .map(([id]) => Number(id));
 
   const getFallbackPerson = (id: number) => {
-    if (id === currentUserId) return { id, name: 'You', avatar: 'YOU' };
-    return { id, name: `User ${id}`, avatar: '👤' };
+    if (id === currentUserId) {
+      return {
+        id,
+        name: profile.name || profile.username || 'You',
+        avatar: (profile.initials || 'ME').slice(0, 2).toUpperCase(),
+      };
+    }
+    return { id, name: `Member ${id}`, avatar: '👤' };
   };
 
   useEffect(() => {
@@ -107,6 +125,18 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     const timer = setTimeout(() => setNotice(null), 2600);
     return () => clearTimeout(timer);
   }, [notice]);
+
+  useEffect(() => {
+    if (!outing) return;
+    setEditTitle(outing.title);
+    setEditDate(outing.date);
+    setEditTime(outing.time);
+    setEditLocation(outing.location);
+    setEditDetails(outing.outingDetails);
+    setEditMax(String(outing.max || 0));
+    setEditVisibility(outing.visibility);
+    setEditJoinMode(outing.joinMode);
+  }, [outing]);
 
   if (!outing) {
     return (
@@ -181,6 +211,50 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     setReportInput('');
   };
 
+  const onOrganizerPress = () => {
+    if (!outing) return;
+    if (outing.createdBy === currentUserId) {
+      navigation.navigate('Main', { screen: 'MeTab' });
+      return;
+    }
+    navigation.navigate('UserDetails', { userId: outing.createdBy });
+  };
+
+  const onSaveEdit = async () => {
+    if (!outing || !isHost || editBusy) return;
+    const title = editTitle.trim();
+    const location = editLocation.trim();
+    const details = editDetails.trim();
+    const max = Number(editMax);
+    if (!title || !editDate || !editTime || !location || !details) {
+      setNotice('Please complete all required fields.');
+      return;
+    }
+    if (!Number.isFinite(max) || max < 2) {
+      setNotice('Capacity should be at least 2.');
+      return;
+    }
+    setEditBusy(true);
+    const result = await updateOuting(outing.id, {
+      title,
+      activity: outing.activity,
+      date: editDate,
+      time: editTime,
+      location,
+      outingDetails: details,
+      visibility: editVisibility,
+      joinMode: editJoinMode,
+      max,
+    });
+    setEditBusy(false);
+    if (result.error) {
+      setNotice(result.error);
+      return;
+    }
+    setEditVisible(false);
+    setNotice('Outing updated.');
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <ScrollView contentContainerStyle={{ paddingBottom: 110 }} bounces={false} showsVerticalScrollIndicator={false}>
@@ -190,9 +264,16 @@ export function OutingDetailsScreen({ navigation, route }: any) {
             {activity?.emoji}
           </Text>
           
-          <Pressable onPress={() => navigation.goBack()} style={{ width: 44, height: 44, backgroundColor: t.bg, borderRadius: 22, alignItems: 'center', justifyContent: 'center', zIndex: 10, marginBottom: sp.xl }}>
-            <Syne size={20} style={{ color: t.text }}>←</Syne>
-          </Pressable>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', zIndex: 10, marginBottom: sp.xl }}>
+            <Pressable onPress={() => navigation.goBack()} style={{ width: 44, height: 44, backgroundColor: t.bg, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
+              <Syne size={20} style={{ color: t.text }}>←</Syne>
+            </Pressable>
+            {isHost ? (
+              <Pressable onPress={() => setEditVisible(true)} style={{ minWidth: 44, height: 44, paddingHorizontal: 12, backgroundColor: t.bg, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
+                <Syne size={18} style={{ color: t.text }}>⋯</Syne>
+              </Pressable>
+            ) : <View style={{ width: 44, height: 44 }} />}
+          </View>
 
           <View style={{ flexDirection: 'row', gap: sp.md, alignItems: 'flex-end' }}>
             <View style={{ width: 70, height: 80, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center', borderRadius: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 10, elevation: 4 }}>
@@ -240,7 +321,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
         <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
           <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>About the Organizer</Syne>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: t.surfaceHigh, padding: sp.md, borderRadius: 12, borderWidth: 1, borderColor: t.border }}>
-            <Pressable onPress={() => navigation.navigate('UserDetails', { userId: outing.createdBy })} style={{ flexDirection: 'row', alignItems: 'center', gap: sp.md, flex: 1 }}>
+            <Pressable onPress={onOrganizerPress} style={{ flexDirection: 'row', alignItems: 'center', gap: sp.md, flex: 1 }}>
               <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: t.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: t.border }}>
                 <Sans size={20}>{getFallbackPerson(outing.createdBy).avatar}</Sans>
               </View>
@@ -249,7 +330,9 @@ export function OutingDetailsScreen({ navigation, route }: any) {
                 <Sans size={12} weight="600" color={t.accent}>Verified Host</Sans>
               </View>
             </Pressable>
-            <NeoBtn small invert onPress={() => navigateToChatThread(navigation, outing.createdBy)}>Contact</NeoBtn>
+            {!isHost ? (
+              <NeoBtn small invert onPress={() => navigateToChatThread(navigation, outing.createdBy)}>Contact</NeoBtn>
+            ) : null}
           </View>
         </View>
 
@@ -327,15 +410,17 @@ export function OutingDetailsScreen({ navigation, route }: any) {
       ) : null}
 
       {/* Elegant Bottom Action Bar */}
-      <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: sp.lg, borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg }}>
-        <NeoBtn 
-          full 
-          disabled={ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested'} 
-          onPress={() => setConsentVisible(true)}
-        >
-          {ctaLabel}
-        </NeoBtn>
-      </View>
+      {!isHost ? (
+        <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: sp.lg, borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg }}>
+          <NeoBtn
+            full
+            disabled={ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested'}
+            onPress={() => setConsentVisible(true)}
+          >
+            {ctaLabel}
+          </NeoBtn>
+        </View>
+      ) : null}
 
       <Modal visible={consentVisible} transparent animationType="fade" onRequestClose={() => setConsentVisible(false)}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: sp.lg }}>
@@ -427,6 +512,47 @@ export function OutingDetailsScreen({ navigation, route }: any) {
               <NeoBtn full small onPress={() => setReportVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
               <NeoBtn full small invert onPress={submitReport} style={{ flex: 1 }}>Submit</NeoBtn>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={isHost && editVisible} transparent animationType="slide" onRequestClose={() => setEditVisible(false)}>
+        <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
+          <View style={{ backgroundColor: t.bg, borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: '85%' }}>
+            <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Syne size={18} style={{ color: t.text }}>Edit Outing</Syne>
+              <Pressable onPress={() => setEditVisible(false)}><Sans size={13} weight="700" color={t.textDim}>Close</Sans></Pressable>
+            </View>
+            <ScrollView contentContainerStyle={{ padding: sp.lg, gap: 10 }}>
+              <TextInput value={editTitle} onChangeText={setEditTitle} placeholder="Title" placeholderTextColor={t.textDim} style={{ borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface }} />
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <TextInput value={editDate} onChangeText={setEditDate} placeholder="YYYY-MM-DD" placeholderTextColor={t.textDim} style={{ flex: 1, borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface }} />
+                <TextInput value={editTime} onChangeText={setEditTime} placeholder="HH:MM" placeholderTextColor={t.textDim} style={{ flex: 1, borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface }} />
+              </View>
+              <TextInput value={editLocation} onChangeText={setEditLocation} placeholder="Location" placeholderTextColor={t.textDim} style={{ borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface }} />
+              <TextInput value={editDetails} onChangeText={setEditDetails} multiline placeholder="Details" placeholderTextColor={t.textDim} style={{ borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface, minHeight: 96, textAlignVertical: 'top' }} />
+              <TextInput value={editMax} onChangeText={setEditMax} keyboardType="number-pad" placeholder="Capacity" placeholderTextColor={t.textDim} style={{ borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface }} />
+
+              <View style={{ marginTop: 6 }}>
+                <Sans size={11} color={t.textDim} style={{ marginBottom: 8 }}>Visibility</Sans>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <NeoBtn small invert={editVisibility !== 'public'} onPress={() => setEditVisibility('public')} style={{ flex: 1 }}>Public</NeoBtn>
+                  <NeoBtn small invert={editVisibility !== 'private'} onPress={() => setEditVisibility('private')} style={{ flex: 1 }}>Private</NeoBtn>
+                </View>
+              </View>
+
+              <View style={{ marginTop: 6 }}>
+                <Sans size={11} color={t.textDim} style={{ marginBottom: 8 }}>Join Policy</Sans>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <NeoBtn small invert={editJoinMode !== 'instant'} onPress={() => setEditJoinMode('instant')} style={{ flex: 1 }}>Instant</NeoBtn>
+                  <NeoBtn small invert={editJoinMode !== 'host_review'} onPress={() => setEditJoinMode('host_review')} style={{ flex: 1 }}>Host Review</NeoBtn>
+                </View>
+              </View>
+
+              <NeoBtn full onPress={() => void onSaveEdit()} disabled={editBusy} style={{ marginTop: 10 }}>
+                {editBusy ? 'Saving...' : 'Save Changes'}
+              </NeoBtn>
+            </ScrollView>
           </View>
         </View>
       </Modal>

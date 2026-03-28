@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
-import { Image, LayoutAnimation, Linking, Modal, PermissionsAndroid, Platform, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { Alert, Image, LayoutAnimation, Modal, Pressable, RefreshControl, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { ACTIVITIES } from '../data/catalog';
 import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
@@ -12,6 +12,7 @@ import { uploadMedia } from '../services/uploadService';
 import { Validation } from '../services/validation';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { ComposerMediaKind, ComposerMode, getComposerValidationError } from './feedComposerValidation';
+import { ensureMediaPermissionAndroid } from '../services/permissionService';
 
 type CommentSort = 'top' | 'new';
 
@@ -41,6 +42,14 @@ const inferMediaKind = (mimeType?: string | null, uri?: string | null): Exclude<
   return null;
 };
 
+const stableIdFromString = (value: string): number => {
+  let hash = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    hash = ((hash * 31) + value.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash) + 1000;
+};
+
 /* ═══════════════════════════════════════════════════════════════════════ */
 /*  CRED-style Feed Screen                                                */
 /* ═══════════════════════════════════════════════════════════════════════ */
@@ -56,6 +65,7 @@ export function FeedScreen({ route, navigation }: any) {
   const liked = useAppStore((s) => s.likedPosts);
   const commentsByPost = useAppStore((s) => s.commentsByPost);
   const commentVotes = useAppStore((s) => s.commentVotes);
+  const session = useAppStore((s) => s.session);
 
   const currentUserId = useAppStore((s) => s.currentUserId);
   const outingParticipants = useAppStore((s) => s.outingParticipants);
@@ -70,8 +80,6 @@ export function FeedScreen({ route, navigation }: any) {
   const isPostSaved = useAppStore((s) => s.isPostSaved);
 
   /* ── Local state ───────────────────────────────────── */
-  const [lane, setLane] = useState<'foryou' | 'following' | 'nearby'>('foryou');
-
   const [composeVisible, setComposeVisible] = useState(false);
   const [composerMode, setComposerMode] = useState<ComposerMode>('post');
   const [selectedActivity, setSelectedActivity] = useState('running');
@@ -93,6 +101,7 @@ export function FeedScreen({ route, navigation }: any) {
   const [consentChecked, setConsentChecked] = useState(false);
 
   const fetchFeed = useAppStore((s) => s.fetchFeed);
+  const syncBackendData = useAppStore((s) => s.syncBackendData);
 
   const isBackendReady = true;
 
@@ -100,15 +109,6 @@ export function FeedScreen({ route, navigation }: any) {
   useEffect(() => {
     if (isBackendReady) fetchFeed();
   }, [fetchFeed, isBackendReady]);
-
-  useEffect(() => {
-    if (!isBackendReady) return;
-    if (lane === 'nearby') {
-      fetchFeed(18.5204, 73.8567);
-    } else {
-      fetchFeed();
-    }
-  }, [lane, fetchFeed, isBackendReady]);
 
   useEffect(() => {
     if (route?.params?.openComposer) {
@@ -135,20 +135,17 @@ export function FeedScreen({ route, navigation }: any) {
 
   const profile = useAppStore((s) => s.profile);
 
-  const visiblePosts = useMemo(() => {
-    let list = [...posts];
-    if (lane === 'following') {
-      // Only show own posts when no real following data yet
-      list = list.filter(p => p.user === profile.name || p.user === 'You');
-      list.sort((a, b) => b.id - a.id);
-    } else if (lane === 'nearby') {
-      // Show all posts for nearby (no distance data without real backend)
-      list.sort((a, b) => b.id - a.id);
-    } else {
-      list.sort((a, b) => (b.likes + (b.comments * 2)) - (a.likes + (a.comments * 2)));
+  const visiblePosts = useMemo(() => [...posts].sort((a, b) => b.id - a.id), [posts]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await syncBackendData({ force: true });
+      await fetchFeed();
+    } finally {
+      setRefreshing(false);
     }
-    return list;
-  }, [posts, lane, profile.name]);
+  }, [fetchFeed, syncBackendData]);
 
   /* ── Composer logic ────────────────────────────────── */
   const resetComposer = () => { setComposerMode('post'); setSelectedActivity('running'); setSelectedOutingId(null); setDraft(''); setSelectedMedia(null); };
@@ -160,6 +157,14 @@ export function FeedScreen({ route, navigation }: any) {
   const canPublish = !composerValidationError && !isPickingMedia;
 
   const [isPublishing, setIsPublishing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const getCropPicker = () => {
+    try {
+      return require('react-native-image-crop-picker').default;
+    } catch {
+      return null;
+    }
+  };
 
   const submitPost = async () => {
     if (composerValidationError) { pushNotice(composerValidationError); return; }
@@ -170,11 +175,19 @@ export function FeedScreen({ route, navigation }: any) {
     let uploadedUrl = selectedMedia?.uri;
 
     if (selectedMedia?.uri && !selectedMedia.uri.startsWith('http')) {
-      const result = await uploadMedia(selectedMedia.uri, undefined, 'posts');
+      const result = await uploadMedia(
+        selectedMedia.uri,
+        undefined,
+        'posts',
+        { fileName: selectedMedia.name, mimeType: selectedMedia.mimeType },
+      );
       if (result.success) {
         uploadedUrl = result.url;
       } else {
-        pushNotice(`Upload failed: ${result.error}`);
+        if (__DEV__ && result.debugError) {
+          console.warn('Post upload debug:', result.debugError);
+        }
+        pushNotice(result.error || 'We could not upload your media right now.');
         setIsPublishing(false);
         return;
       }
@@ -182,6 +195,8 @@ export function FeedScreen({ route, navigation }: any) {
 
     const nextPost: Post = {
       id: Date.now(), user: 'You', avatar: profile.initials || 'ME',
+      authorUserId: session?.user?.id,
+      avatarUrl: profile.avatarUrl || undefined,
       activity: taggedOuting?.activity || selectedActivity, time: 'Just now', text: draft.trim(),
       likes: 0, comments: 0, location: profileCity, geoTagged: true,
       mediaKind: selectedMedia?.kind, mediaUrl: uploadedUrl, outingId: taggedOuting?.id,
@@ -195,43 +210,102 @@ export function FeedScreen({ route, navigation }: any) {
   };
 
   const pickFromLibrary = async () => {
-    setIsPickingMedia(true);
-    try {
-      // Request storage permission on Android
-      if (Platform.OS === 'android') {
-        const ver = Platform.Version;
-        if (ver < 33) {
-          const granted = await PermissionsAndroid.request(
-            PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE,
-            { title: 'Photo Access', message: 'Outing needs access to your photos to attach media.', buttonPositive: 'Allow', buttonNegative: 'Deny' },
-          );
-          if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-            pushNotice('Storage permission denied.');
-            return;
-          }
-        } else {
-          const granted = await PermissionsAndroid.request(
-            PermissionsAndroid.PERMISSIONS.READ_MEDIA_IMAGES,
-            { title: 'Photo Access', message: 'Outing needs access to your photos to attach media.', buttonPositive: 'Allow', buttonNegative: 'Deny' },
-          );
-          if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-            pushNotice('Media permission denied.');
-            return;
-          }
-        }
-      }
+    const granted = await ensureMediaPermissionAndroid();
+    if (!granted) {
+      pushNotice('Media access is required to add photos or videos.');
+      return;
+    }
+    const CropPicker = getCropPicker();
 
-      const result = await launchImageLibrary({ mediaType: 'mixed', quality: 0.8, selectionLimit: 1 });
-      if (result.didCancel) return;
-      if (result.errorCode) { pushNotice('Could not access gallery.'); return; }
-      const asset = result.assets?.[0];
-      if (!asset?.uri) { pushNotice('No media selected.'); return; }
-      const kind = inferMediaKind(asset.type, asset.uri);
-      if (!kind) { pushNotice('Unsupported media type.'); return; }
-      setSelectedMedia({ uri: asset.uri, kind, name: asset.fileName, mimeType: asset.type });
-      pushNotice('Attachment ready.');
-    } catch { pushNotice('Failed to open gallery.'); }
-    finally { setIsPickingMedia(false); }
+    const pickPhotoWithCrop = async () => {
+      setIsPickingMedia(true);
+      try {
+        if (CropPicker) {
+          const image: any = await CropPicker.openPicker({
+            mediaType: 'photo',
+            cropping: true,
+            width: 1600,
+            height: 1600,
+            compressImageQuality: 0.85,
+          });
+          const uri = image?.path ? (image.path.startsWith('file://') ? image.path : `file://${image.path}`) : '';
+          if (!uri) { pushNotice('No media selected.'); return; }
+          setSelectedMedia({
+            uri,
+            kind: 'image',
+            name: image?.filename || image?.path?.split('/').pop(),
+            mimeType: image?.mime || 'image/jpeg',
+          });
+        } else {
+          const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, quality: 0.8, includeBase64: false });
+          if (result.didCancel) return;
+          const asset = result.assets?.[0];
+          if (!asset?.uri) { pushNotice('No media selected.'); return; }
+          setSelectedMedia({
+            uri: asset.uri,
+            kind: 'image',
+            name: asset.fileName,
+            mimeType: asset.type || 'image/jpeg',
+          });
+        }
+        pushNotice('Image cropped and attached.');
+      } catch (error: any) {
+        if (error?.code !== 'E_PICKER_CANCELLED') {
+          pushNotice('Unable to open image editor right now.');
+        }
+      } finally {
+        setIsPickingMedia(false);
+      }
+    };
+
+    const pickVideo = async () => {
+      setIsPickingMedia(true);
+      try {
+        if (CropPicker) {
+          const video: any = await CropPicker.openPicker({
+            mediaType: 'video',
+            compressVideoPreset: 'MediumQuality',
+          });
+          const uri = video?.path ? (video.path.startsWith('file://') ? video.path : `file://${video.path}`) : '';
+          if (!uri) { pushNotice('No media selected.'); return; }
+          setSelectedMedia({
+            uri,
+            kind: 'video',
+            name: video?.filename || video?.path?.split('/').pop(),
+            mimeType: video?.mime || 'video/mp4',
+          });
+        } else {
+          const result = await launchImageLibrary({ mediaType: 'video', selectionLimit: 1, quality: 0.8, includeBase64: false });
+          if (result.didCancel) return;
+          const asset = result.assets?.[0];
+          if (!asset?.uri) { pushNotice('No media selected.'); return; }
+          setSelectedMedia({
+            uri: asset.uri,
+            kind: 'video',
+            name: asset.fileName,
+            mimeType: asset.type || 'video/mp4',
+          });
+        }
+        pushNotice('Video attached.');
+      } catch (error: any) {
+        if (error?.code !== 'E_PICKER_CANCELLED') {
+          pushNotice('Unable to access your media library right now.');
+        }
+      } finally {
+        setIsPickingMedia(false);
+      }
+    };
+
+    Alert.alert(
+      'Attach Media',
+      'Choose what you want to attach.',
+      [
+        { text: 'Photo (Crop)', onPress: () => { void pickPhotoWithCrop(); } },
+        { text: 'Video', onPress: () => { void pickVideo(); } },
+        { text: 'Cancel', style: 'cancel' },
+      ],
+      { cancelable: true },
+    );
   };
 
   /* ── Comment logic ─────────────────────────────────── */
@@ -312,30 +386,10 @@ export function FeedScreen({ route, navigation }: any) {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header wordmark />
 
-      {/* ── Lane Tabs — CRED rigid pill strip ────────── */}
-      <View style={{ flexDirection: 'row', marginHorizontal: 20, marginTop: 6, marginBottom: 2, borderWidth: 1, borderColor: t.border }}>
-        {(['foryou', 'following', 'nearby'] as const).map((l) => {
-          const active = lane === l;
-          return (
-            <Pressable
-              key={l}
-              onPress={() => setLane(l)}
-              style={{
-                flex: 1, alignItems: 'center', paddingVertical: 11,
-                backgroundColor: active ? t.text : 'transparent',
-                borderRightWidth: l !== 'nearby' ? 1 : 0,
-                borderRightColor: t.border,
-              }}
-            >
-              <Sans size={11} weight="700" color={active ? t.bg : t.textDim} style={{ letterSpacing: 0.6 }}>
-                {l === 'foryou' ? 'FOR YOU' : l === 'following' ? 'FOLLOWING' : 'NEARBY'}
-              </Sans>
-            </Pressable>
-          );
-        })}
-      </View>
-
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 120 }}>
+      <ScrollView
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
+        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 120 }}
+      >
 
         {/* ── Composer Trigger — minimal, spacious ──── */}
         <Pressable
@@ -360,7 +414,13 @@ export function FeedScreen({ route, navigation }: any) {
         {visiblePosts.map((post) => {
           const isLiked = liked[post.id];
           const saved = isPostSaved(post.id);
-          const isOwnPost = post.user === 'You' || post.user === profile.name;
+          const isOwnPost =
+            (session?.user?.id && post.authorUserId === session.user.id) ||
+            post.user === 'You' ||
+            post.user === profile.name;
+          const commentCount = Math.max(post.comments || 0, (commentsByPost[post.id] || []).length);
+          const likeCount = Math.max(0, post.likes || 0);
+          const authorScreenId = post.authorUserId ? stableIdFromString(post.authorUserId) : null;
 
           // Only show tagged outing if the post explicitly tagged one
           const taggedOuting = post.outingId ? visibleOutings.find((o) => o.id === post.outingId) || null : null;
@@ -370,12 +430,22 @@ export function FeedScreen({ route, navigation }: any) {
 
               {/* Author row */}
               <Pressable
-                onPress={() => !isOwnPost && navigation.navigate('UserDetails', { userId: 0 })}
-                disabled={isOwnPost}
+                onPress={() => {
+                  if (isOwnPost) {
+                    navigation.navigate('Main', { screen: 'MeTab' });
+                    return;
+                  }
+                  if (authorScreenId) navigation.navigate('UserDetails', { userId: authorScreenId });
+                }}
+                disabled={!isOwnPost && !authorScreenId}
                 style={{ flexDirection: 'row', alignItems: 'center', padding: 16, gap: 12 }}
               >
                 <View style={{ width: 40, height: 40, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
-                  <Syne size={12} style={{ color: t.text }}>{post.avatar}</Syne>
+                  {post.avatarUrl ? (
+                    <Image source={{ uri: post.avatarUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                  ) : (
+                    <Syne size={12} style={{ color: t.text }}>{post.avatar}</Syne>
+                  )}
                 </View>
                 <View style={{ flex: 1 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -390,13 +460,13 @@ export function FeedScreen({ route, navigation }: any) {
               </Pressable>
 
               {/* Post body — big, bold, readable */}
-              <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>
+              <Pressable onPress={() => navigation.navigate('PostDetails', { postId: post.id })} style={{ paddingHorizontal: 16, paddingBottom: 16 }}>
                 <Sans size={15} color={t.text} style={{ lineHeight: 23 }}>{post.text}</Sans>
-              </View>
+              </Pressable>
 
               {/* Media — edge bleed, no padding */}
               {post.mediaUrl ? (
-                <Pressable onPress={() => { try { Linking.openURL(post.mediaUrl!); } catch {} }}>
+                <Pressable onPress={() => navigation.navigate('PostDetails', { postId: post.id })}>
                   {post.mediaKind === 'image' ? (
                     <Image source={{ uri: post.mediaUrl }} style={{ width: '100%', height: 240, backgroundColor: t.surfaceHigh }} resizeMode="cover" />
                   ) : (
@@ -440,14 +510,14 @@ export function FeedScreen({ route, navigation }: any) {
                   style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6, borderRightWidth: 1, borderRightColor: t.border }}
                 >
                   <Sans size={13} color={isLiked ? t.accent : t.textDim}>{isLiked ? '♥' : '♡'}</Sans>
-                  <Sans size={12} weight={isLiked ? '700' : '500'} color={isLiked ? t.accent : t.textDim}>{post.likes}</Sans>
+                  <Sans size={12} weight={isLiked ? '700' : '500'} color={isLiked ? t.accent : t.textDim}>{likeCount}</Sans>
                 </Pressable>
                 <Pressable
                   onPress={() => openComments(post.id)}
                   style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6, borderRightWidth: 1, borderRightColor: t.border }}
                 >
                   <Sans size={13} color={t.textDim}>💬</Sans>
-                  <Sans size={12} weight="500" color={t.textDim}>{post.comments}</Sans>
+                  <Sans size={12} weight="500" color={t.textDim}>{commentCount}</Sans>
                 </Pressable>
                 <Pressable
                   onPress={async () => { try { await Share.share({ message: `${post.user}: ${post.text}` }); } catch {} }}
@@ -470,9 +540,7 @@ export function FeedScreen({ route, navigation }: any) {
           <View style={{ alignItems: 'center', paddingVertical: 60 }}>
             <Text style={{ fontSize: 36, marginBottom: 12 }}>📭</Text>
             <Syne size={16} style={{ color: t.text, marginBottom: 4 }}>Nothing here yet</Syne>
-            <Sans size={13} color={t.textDim}>
-              {lane === 'following' ? 'Follow people to fill this space.' : 'Be the first to start a conversation.'}
-            </Sans>
+            <Sans size={13} color={t.textDim}>Be the first to start a conversation.</Sans>
           </View>
         ) : null}
       </ScrollView>

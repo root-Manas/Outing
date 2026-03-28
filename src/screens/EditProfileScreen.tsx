@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, ScrollView, TextInput, Pressable, Text } from 'react-native';
+import { View, ScrollView, TextInput, Pressable, Text, Image, ActivityIndicator } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
@@ -9,14 +9,23 @@ import { ACTIVITIES } from '../data/catalog';
 import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
 import { useAppStore } from '../store/appStore';
 import { CustomPrompt } from '../components/CustomPrompt';
+import { launchImageLibrary } from 'react-native-image-picker';
+import { uploadMedia } from '../services/uploadService';
+import { ensureMediaPermissionAndroid } from '../services/permissionService';
 
 export function EditProfileScreen({ navigation }: any) {
   const { t } = useTheme();
   const profile = useAppStore((s) => s.getProfile());
+  const sessionEmail = useAppStore((s) => s.session?.user?.email || '');
   const updateProfile = useAppStore((s) => s.updateProfile);
 
   const [form, setForm] = useState({
     name: profile.name,
+    email: profile.email || sessionEmail,
+    avatarUrl: profile.avatarUrl || '',
+    mobile: profile.mobile || '',
+    age: profile.age ? String(profile.age) : '',
+    gender: profile.gender || 'other',
     city: profile.city,
     bio: profile.bio || '',
     activities: profile.activities || [],
@@ -28,6 +37,14 @@ export function EditProfileScreen({ navigation }: any) {
     message: '',
   });
   const [activityPickerVisible, setActivityPickerVisible] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const getCropPicker = () => {
+    try {
+      return require('react-native-image-crop-picker').default;
+    } catch {
+      return null;
+    }
+  };
 
   const toggleAct = (id: string) => {
     setForm((p) => ({
@@ -44,6 +61,10 @@ export function EditProfileScreen({ navigation }: any) {
 
     updateProfile({
       name: form.name.trim(),
+      avatarUrl: form.avatarUrl || undefined,
+      mobile: form.mobile.trim(),
+      age: form.age ? Number(form.age) : undefined,
+      gender: form.gender,
       initials: form.name
         .trim()
         .split(' ')
@@ -64,10 +85,98 @@ export function EditProfileScreen({ navigation }: any) {
     });
   };
 
+  const pickAvatar = async () => {
+    const granted = await ensureMediaPermissionAndroid();
+    if (!granted) {
+      setPrompt({ visible: true, title: 'Permission needed', message: 'Please allow media access to update your profile image.' });
+      return;
+    }
+
+    const CropPicker = getCropPicker();
+    let uri = '';
+    let fileName = '';
+    let mimeType = 'image/jpeg';
+    if (CropPicker) {
+      try {
+        const cropped: any = await CropPicker.openPicker({
+          mediaType: 'photo',
+          cropping: true,
+          width: 1024,
+          height: 1024,
+          cropperCircleOverlay: false,
+          compressImageQuality: 0.85,
+        });
+        uri = cropped?.path ? (cropped.path.startsWith('file://') ? cropped.path : `file://${cropped.path}`) : '';
+        fileName = cropped?.filename || cropped?.path?.split('/').pop() || '';
+        mimeType = cropped?.mime || 'image/jpeg';
+      } catch (error: any) {
+        if (error?.code !== 'E_PICKER_CANCELLED') {
+          setPrompt({ visible: true, title: 'Upload failed', message: 'Unable to open image editor right now.' });
+        }
+        return;
+      }
+    } else {
+      const result = await launchImageLibrary({
+        mediaType: 'photo',
+        selectionLimit: 1,
+        quality: 0.8,
+        includeBase64: false,
+      });
+      if (result.didCancel || !result.assets || result.assets.length === 0) return;
+      uri = result.assets[0]?.uri || '';
+      fileName = result.assets[0]?.fileName || '';
+      mimeType = result.assets[0]?.type || 'image/jpeg';
+    }
+    if (!uri) return;
+
+    setUploadingAvatar(true);
+    const upload = await uploadMedia(uri, undefined, 'avatars', {
+      fileName,
+      mimeType,
+    });
+    setUploadingAvatar(false);
+    if (!upload.success || !upload.url) {
+      if (__DEV__ && upload.debugError) {
+        console.warn('Avatar upload debug:', upload.debugError);
+      }
+      setPrompt({ visible: true, title: 'Upload failed', message: upload.error || 'Unable to upload your profile image. Please try again.' });
+      return;
+    }
+
+    // Persist avatar immediately so it survives navigation/restart even before tapping Save.
+    updateProfile({ avatarUrl: upload.url });
+    setForm((prev) => ({ ...prev, avatarUrl: upload.url }));
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header back onBack={() => navigation.goBack()} title="Edit Profile" showNotification={false} />
       <ScrollView contentContainerStyle={{ padding: sp.lg, paddingBottom: 120 }}>
+        <Syne size={13} style={{ color: t.textMute, letterSpacing: 1.5, marginBottom: 8 }}>PROFILE PHOTO</Syne>
+        <View style={{ marginBottom: sp.lg, alignItems: 'center' }}>
+          <View style={{ width: 96, height: 96, borderRadius: 48, overflow: 'hidden', borderWidth: 2, borderColor: t.border, backgroundColor: t.surface, alignItems: 'center', justifyContent: 'center' }}>
+            {form.avatarUrl ? (
+              <Image source={{ uri: form.avatarUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+            ) : (
+              <Syne size={24} style={{ color: t.text }}>
+                {form.name.trim().split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase() || 'ME'}
+              </Syne>
+            )}
+            {uploadingAvatar ? (
+              <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(0,0,0,0.3)', alignItems: 'center', justifyContent: 'center' }}>
+                <ActivityIndicator size="small" color="#fff" />
+              </View>
+            ) : null}
+          </View>
+          <Pressable
+            onPress={() => { void pickAvatar(); }}
+            style={{ marginTop: 10, borderWidth: 2, borderColor: t.border, paddingVertical: 8, paddingHorizontal: 14 }}
+            disabled={uploadingAvatar}
+          >
+            <Sans size={12} weight="700" color={t.text}>{uploadingAvatar ? 'Uploading...' : 'Change Avatar'}</Sans>
+          </Pressable>
+        </View>
+
         <Syne size={13} style={{ color: t.textMute, letterSpacing: 1.5, marginBottom: 8 }}>BASIC INFO</Syne>
         <View style={{ marginBottom: sp.lg }}>
           <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>NAME</Sans>
@@ -87,6 +196,57 @@ export function EditProfileScreen({ navigation }: any) {
             placeholderTextColor={t.textDim}
             style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
           />
+
+          <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>EMAIL</Sans>
+          <TextInput
+            value={form.email}
+            editable={false}
+            selectTextOnFocus={false}
+            placeholder="you@example.com"
+            placeholderTextColor={t.textDim}
+            style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, padding: sp.md, color: t.textDim, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
+          />
+
+          <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>PHONE</Sans>
+          <TextInput
+            value={form.mobile}
+            onChangeText={(mobile) => setForm((p) => ({ ...p, mobile: mobile.replace(/\D/g, '') }))}
+            placeholder="9876543210"
+            keyboardType="phone-pad"
+            placeholderTextColor={t.textDim}
+            style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
+          />
+
+          <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>AGE</Sans>
+          <TextInput
+            value={form.age}
+            onChangeText={(age) => setForm((p) => ({ ...p, age: age.replace(/\D/g, '').slice(0, 3) }))}
+            placeholder="24"
+            keyboardType="number-pad"
+            placeholderTextColor={t.textDim}
+            style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
+          />
+
+          <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>GENDER</Sans>
+          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+            {['male', 'female', 'other'].map((value) => (
+              <Pressable
+                key={value}
+                onPress={() => setForm((p) => ({ ...p, gender: value }))}
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  backgroundColor: form.gender === value ? t.text : t.surface,
+                  borderWidth: 2,
+                  borderColor: t.border,
+                }}
+              >
+                <Sans size={12} weight="700" color={form.gender === value ? t.bg : t.text}>
+                  {value.charAt(0).toUpperCase() + value.slice(1)}
+                </Sans>
+              </Pressable>
+            ))}
+          </View>
 
           <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>BIO</Sans>
           <TextInput

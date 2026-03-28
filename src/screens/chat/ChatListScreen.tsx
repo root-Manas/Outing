@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, ScrollView, TextInput, Pressable, Text } from 'react-native';
+import { View, ScrollView, TextInput, Pressable, Text, RefreshControl } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 
 import { Header } from '../../components/Header';
@@ -22,6 +22,7 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
   const incomingRequests = useAppStore((s) => s.incomingRequests);
   const acceptChatRequest = useAppStore((s) => s.acceptChatRequest);
   const declineChatRequest = useAppStore((s) => s.declineChatRequest);
+  const syncBackendData = useAppStore((s) => s.syncBackendData);
 
   const [tab, setTab] = useState<'direct' | 'groups' | 'requests'>('direct');
   const [search, setSearch] = useState('');
@@ -29,6 +30,16 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
   const [pinned] = useState<Record<string, boolean>>({});
   const [muted] = useState<Record<string, boolean>>({});
   const [archived] = useState<Record<string, boolean>>({});
+  const [refreshing, setRefreshing] = useState(false);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await syncBackendData({ force: true });
+    } finally {
+      setRefreshing(false);
+    }
+  }, [syncBackendData]);
 
   // Use a fallback generator for now since we don't have a backend returning profiles
   const getPerson = useCallback((id: number) => {
@@ -171,7 +182,10 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
         </View>
       )}
 
-      <ScrollView contentContainerStyle={{ paddingBottom: 100 }}>
+      <ScrollView
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
+        contentContainerStyle={{ paddingBottom: 100 }}
+      >
         {/* Direct tab */}
         {tab === 'direct' && (
           visibleDirect.length > 0 ? visibleDirect.map((conv) => (

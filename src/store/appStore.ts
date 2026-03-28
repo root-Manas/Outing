@@ -3,6 +3,8 @@ import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Activity } from '../data/catalog';
 import { supabase } from '../services/supabaseClient';
+import { CountryCode, parsePhoneNumberFromString } from 'libphonenumber-js/min';
+import { SUPABASE_URL } from '@env';
 
 // Safe storage — wraps AsyncStorage calls in try/catch so the app
 // doesn't crash if the native module isn't linked or fails.
@@ -93,8 +95,10 @@ export interface Group {
 
 export interface Post {
   id: number;
+  authorUserId?: string;
   user: string;
   avatar: string;
+  avatarUrl?: string;
   activity: string;
   time: string;
   text: string;
@@ -114,6 +118,7 @@ export interface Outing extends EventItem {
   invitedUserIds: number[];
   outingDetails: string;
   createdBy: number;
+  hostUserId?: string;
   host?: string;
 }
 
@@ -211,8 +216,39 @@ interface ProfileSummary {
   activities: string[];
   email?: string;
   mobile?: string;
+  avatarUrl?: string;
+  age?: number;
+  gender?: string;
+  latitude?: number;
+  longitude?: number;
   discover?: string;
   radius?: number;
+}
+
+interface UpdateOutingPayload {
+  title: string;
+  activity: string;
+  date: string;
+  time: string;
+  location: string;
+  outingDetails: string;
+  visibility: OutingVisibility;
+  joinMode: JoinMode;
+  max: number;
+}
+
+type AuthErrorCode =
+  | 'INVALID_CREDENTIALS'
+  | 'EMAIL_ALREADY_REGISTERED'
+  | 'WEAK_PASSWORD'
+  | 'EMAIL_NOT_CONFIRMED'
+  | 'RATE_LIMITED'
+  | 'NETWORK_ERROR'
+  | 'AUTH_UNKNOWN';
+
+interface AuthResult {
+  error: string | null;
+  errorCode: AuthErrorCode | null;
 }
 
 interface AppState {
@@ -247,10 +283,26 @@ interface AppState {
 
   setOnboardingComplete: (value: boolean) => void;
   addCustomActivity: (activity: Activity) => void;
-  completeOnboarding: (data: { firstName: string; lastName: string; username: string; email: string; mobile: string; activities: string[]; discover: string; radius?: number }) => void;
+  completeOnboarding: (data: {
+    firstName: string;
+    lastName: string;
+    username: string;
+    email: string;
+    mobile: string;
+    countryCode?: string;
+    age?: string | number;
+    gender?: string;
+    city?: string;
+    latitude?: number;
+    longitude?: number;
+    activities: string[];
+    discover: string;
+    radius?: number;
+  }) => void;
   getProfile: () => ProfileSummary;
   updateProfile: (patch: Partial<ProfileSummary>) => void;
   createOuting: (payload: CreateOutingPayload) => { outingId: number; groupId: number };
+  updateOuting: (outingId: number, payload: UpdateOutingPayload) => Promise<{ error: string | null }>;
   getOutingStatus: (outingId: number, userId?: number) => ParticipantStatus | null;
   isUserInvited: (outingId: number, userId?: number) => boolean;
   canSeeOuting: (outingId: number, userId?: number) => boolean;
@@ -305,6 +357,7 @@ interface AppState {
   toggleSavedPost: (postId: number) => boolean;
   isPostSaved: (postId: number) => boolean;
   createPost: (post: Post) => void;
+  updatePost: (postId: number, text: string) => Promise<{ error: string | null }>;
   likePost: (postId: number) => boolean;
   addComment: (postId: number, text: string, replyToCommentId: number | null) => void;
   toggleCommentVote: (commentId: number, direction: 1 | -1) => void;
@@ -325,11 +378,13 @@ interface AppState {
   getMyPastOutings: () => Outing[];
   fetchFeed: (lat?: number, lng?: number) => Promise<void>;
   fetchNearbyOutings: (lat: number, lng: number, radius_m?: number) => Promise<void>;
-  signUpWithEmailPassword: (payload: { firstName: string; lastName: string; email: string; password: string }) => Promise<{ error: string | null }>;
-  signInWithEmailPassword: (email: string, password: string) => Promise<{ error: string | null }>;
-  signInWithOAuth: (provider: 'google') => Promise<{ error: string | null; url: string | null }>;
+  signUpWithEmailPassword: (payload: { firstName: string; lastName: string; email: string; password: string }) => Promise<AuthResult>;
+  signInWithEmailPassword: (email: string, password: string) => Promise<AuthResult>;
+  signInWithOAuth: (provider: 'google') => Promise<{ error: string | null; errorCode: AuthErrorCode | null; url: string | null }>;
+  signOut: () => Promise<AuthResult>;
 
-  refreshSession: () => Promise<{ error: string | null }>;
+  refreshSession: () => Promise<AuthResult>;
+  syncBackendData: (options?: { force?: boolean }) => Promise<void>;
   isUsernameAvailable: (username: string) => Promise<{ available: boolean; error: string | null }>;
   setUsername: (username: string) => Promise<{ error: string | null }>;
 
@@ -357,6 +412,46 @@ const nextId = () => {
   return idCounter;
 };
 
+let syncBackendInFlight: Promise<void> | null = null;
+let lastBackendSyncAt = 0;
+const MIN_SYNC_INTERVAL_MS = 1500;
+
+const normalizeMediaUrl = (url?: string | null): string => {
+  if (!url) return '';
+  if (url.startsWith('https://cdn.outing.app/')) {
+    const key = url.replace('https://cdn.outing.app/', '');
+    return `${SUPABASE_URL}/functions/v1/generate-upload-url?key=${encodeURIComponent(key)}`;
+  }
+  return url;
+};
+
+const stableUserIdFromUuid = (uuid?: string | null): number => {
+  if (!uuid) return 0;
+  let hash = 0;
+  for (let i = 0; i < uuid.length; i += 1) {
+    hash = ((hash * 31) + uuid.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash) + 1000;
+};
+
+const parseOutingDescription = (description?: string | null): { location: string; details: string } => {
+  const value = (description || '').trim();
+  if (!value) return { location: '', details: '' };
+  try {
+    const parsed = JSON.parse(value);
+    if (parsed && typeof parsed === 'object') {
+      const location = typeof parsed.location === 'string' ? parsed.location.trim() : '';
+      const details = typeof parsed.details === 'string' ? parsed.details.trim() : '';
+      if (location || details) {
+        return { location, details: details || location };
+      }
+    }
+  } catch {
+    // Keep backward compatibility for legacy plain-text descriptions.
+  }
+  return { location: value, details: value };
+};
+
 const addUserToGroup = (groups: Group[], groupMembers: Record<number, number[]>, groupId: number, userId: number) => {
   const current = groupMembers[groupId] || [];
   if (current.includes(userId)) {
@@ -367,6 +462,46 @@ const addUserToGroup = (groups: Group[], groupMembers: Record<number, number[]>,
     groupMembers: { ...groupMembers, [groupId]: nextMembers },
     groups: groups.map((group) => (group.id === groupId ? { ...group, members: group.members + 1 } : group)),
   };
+};
+
+const redactEmail = (email: string) => {
+  const [local = '', domain = ''] = email.split('@');
+  if (!local || !domain) return email;
+  return `${local.slice(0, 2)}***@${domain}`;
+};
+
+const normalizeAuthError = (error: any): { code: AuthErrorCode; message: string } => {
+  const status = Number(error?.status || error?.code || 0);
+  const raw = String(error?.message || error?.error_description || 'Unknown auth error');
+  const message = raw.toLowerCase();
+
+  if (status === 429 || message.includes('rate limit') || message.includes('too many requests')) {
+    return { code: 'RATE_LIMITED', message: 'Too many attempts. Please wait and try again.' };
+  }
+  if (message.includes('invalid login credentials') || message.includes('invalid credentials')) {
+    return { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' };
+  }
+  if (message.includes('already registered') || message.includes('user already registered')) {
+    return { code: 'EMAIL_ALREADY_REGISTERED', message: 'This account already exists. Please log in.' };
+  }
+  if (message.includes('password') && message.includes('weak')) {
+    return { code: 'WEAK_PASSWORD', message: 'Password is too weak. Use a stronger password.' };
+  }
+  if (message.includes('email not confirmed') || message.includes('email confirmation')) {
+    return { code: 'EMAIL_NOT_CONFIRMED', message: 'Please verify your email before logging in.' };
+  }
+  if (message.includes('network') || message.includes('failed to fetch') || message.includes('request failed')) {
+    return { code: 'NETWORK_ERROR', message: 'Network issue detected. Please check your connection and retry.' };
+  }
+  return { code: 'AUTH_UNKNOWN', message: raw };
+};
+
+const logAuthEvent = (event: string, payload: Record<string, unknown>) => {
+  try {
+    console.info('[auth]', JSON.stringify({ event, ...payload }));
+  } catch {
+    console.info('[auth]', event);
+  }
 };
 
 
@@ -395,6 +530,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     activities: [],
     email: '',
     mobile: '',
+    avatarUrl: '',
+    age: undefined,
+    gender: '',
+    latitude: undefined,
+    longitude: undefined,
   },
   groups: [],
   outings: [],
@@ -431,6 +571,14 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   completeOnboarding: async (data) => {
     const sessionUserId = get().session?.user?.id;
+    const parsedMobile = data.mobile
+      ? parsePhoneNumberFromString(data.mobile, data.countryCode as CountryCode | undefined)
+      : null;
+    const formattedMobile = parsedMobile?.number || data.mobile || '';
+    const ageValue = data.age ? Number(data.age) : null;
+    const lat = typeof data.latitude === 'number' ? data.latitude : null;
+    const lng = typeof data.longitude === 'number' ? data.longitude : null;
+    const city = data.city?.trim() || '';
 
     // Try to sync to Supabase if we have a session
     if (sessionUserId) {
@@ -443,8 +591,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             first_name: data.firstName,
             last_name: data.lastName,
             username: data.username.toLowerCase(),
-            phone: data.mobile,
-            bio: `Interested in ${data.activities.join(', ')}.`,
+            phone: formattedMobile || null,
+            city: city || null,
+            age: Number.isFinite(ageValue) ? ageValue : null,
+            gender: data.gender || null,
           })
           .eq('id', sessionUserId);
         if (error) throw error;
@@ -452,8 +602,35 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         console.warn('Profile sync failed (non-blocking):', e);
       }
 
+      if (typeof lat === 'number' && typeof lng === 'number') {
+        try {
+          let { error } = await supabase.rpc('set_my_location_v1', {
+            p_lat: lat,
+            p_lng: lng,
+            p_city: city || null,
+          });
+          if (error && (error as any).code === 'PGRST202') {
+            const fallback = await supabase.rpc('set_my_location', {
+              p_lat: lat,
+              p_lng: lng,
+              p_city: city || null,
+            });
+            error = fallback.error;
+          }
+          if (error) throw error;
+        } catch (e) {
+          console.warn('Location sync failed (non-blocking):', e);
+        }
+      }
+
       if (data.activities.length > 0) {
         try {
+          const { error: clearError } = await supabase
+            .from('user_activities')
+            .delete()
+            .eq('user_id', sessionUserId);
+          if (clearError) throw clearError;
+
           const { error } = await supabase
             .from('user_activities')
             .insert(data.activities.map(actId => ({ user_id: sessionUserId, activity_id: actId })));
@@ -476,7 +653,12 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         username: data.username.toLowerCase(),
         initials: `${data.firstName[0] || ''}${data.lastName[0] || ''}`.toUpperCase() || 'ME',
         email: data.email,
-        mobile: data.mobile,
+        mobile: formattedMobile || data.mobile,
+        age: Number.isFinite(ageValue) ? Number(ageValue) : undefined,
+        gender: data.gender || state.profile.gender,
+        city: city || state.profile.city,
+        latitude: typeof lat === 'number' ? lat : state.profile.latitude,
+        longitude: typeof lng === 'number' ? lng : state.profile.longitude,
         activities: data.activities,
         discover: data.discover,
         radius: data.radius || 10,
@@ -487,13 +669,81 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   getProfile: () => get().profile,
 
   updateProfile: (patch) => {
+    const state = get();
+    const sessionUserId = state.session?.user?.id as string | undefined;
     set((state) => ({
       profile: { ...state.profile, ...patch },
     }));
+
+    if (sessionUserId) {
+      void (async () => {
+        try {
+          const current = get().profile;
+          const name = (patch.name ?? current.name ?? '').trim();
+          const [firstName = '', ...rest] = name.split(' ');
+          const lastName = rest.join(' ').trim();
+          const city = (patch.city ?? current.city ?? '').trim();
+          const resolvedFirstName = patch.firstName ?? current.firstName ?? firstName;
+          const resolvedLastName = patch.lastName ?? current.lastName ?? lastName;
+
+          const { error } = await supabase
+            .from('profiles')
+            .update({
+              name: name || null,
+              first_name: resolvedFirstName || null,
+              last_name: resolvedLastName || null,
+              username: patch.username ?? current.username ?? null,
+              bio: patch.bio ?? current.bio ?? null,
+              city: city || null,
+              phone: patch.mobile ?? current.mobile ?? null,
+              age: patch.age ?? current.age ?? null,
+              gender: patch.gender ?? current.gender ?? null,
+              avatar_url: patch.avatarUrl ?? current.avatarUrl ?? null,
+            })
+            .eq('id', sessionUserId);
+          if (error) throw error;
+
+          if (patch.activities) {
+            const { error: clearError } = await supabase
+              .from('user_activities')
+              .delete()
+              .eq('user_id', sessionUserId);
+            if (clearError) throw clearError;
+
+            if (patch.activities.length > 0) {
+              const { error: insertError } = await supabase
+                .from('user_activities')
+                .insert(patch.activities.map((activityId) => ({ user_id: sessionUserId, activity_id: activityId })));
+              if (insertError) throw insertError;
+            }
+          }
+
+          if (typeof patch.latitude === 'number' && typeof patch.longitude === 'number') {
+            let { error: locError } = await supabase.rpc('set_my_location_v1', {
+              p_lat: patch.latitude,
+              p_lng: patch.longitude,
+              p_city: city || null,
+            });
+            if (locError && (locError as any).code === 'PGRST202') {
+              const fallback = await supabase.rpc('set_my_location', {
+                p_lat: patch.latitude,
+                p_lng: patch.longitude,
+                p_city: city || null,
+              });
+              locError = fallback.error;
+            }
+            if (locError) throw locError;
+          }
+        } catch (error: any) {
+          console.warn('updateProfile backend sync failed:', error);
+        }
+      })();
+    }
   },
 
   createOuting: (payload) => {
     const state = get();
+    const sessionUserId = state.session?.user?.id as string | undefined;
     let groups = [...state.groups];
     let groupMembers = { ...state.groupMembers };
 
@@ -537,6 +787,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       invitedUserIds: payload.invitedUserIds,
       outingDetails: payload.outingDetails,
       createdBy: state.currentUserId,
+      hostUserId: sessionUserId,
+      host: state.profile.name || state.profile.username || 'You',
     };
 
     const outingParticipants = { ...state.outingParticipants, [outingId]: {} as Record<number, ParticipantStatus> };
@@ -560,6 +812,66 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       updatedAt: Date.now(),
     };
 
+    if (sessionUserId) {
+      void (async () => {
+        try {
+          const { data: createdGroup, error: groupError } = await supabase
+            .from('groups')
+            .insert({
+              name: groupName,
+              description: payload.outingDetails,
+              activity_id: payload.activity,
+              host_id: sessionUserId,
+              is_private: payload.visibility === 'private',
+            })
+            .select('id')
+            .single();
+          if (groupError) throw groupError;
+
+          const backendGroupId = createdGroup?.id as number | undefined;
+          if (backendGroupId) {
+            await supabase.from('group_members').insert({
+              group_id: backendGroupId,
+              user_id: sessionUserId,
+              role: 'admin',
+            });
+
+            const startTimeIso = `${payload.date}T${payload.time}:00`;
+            const { data: createdOuting, error: outingError } = await supabase
+              .from('outings')
+              .insert({
+                title: payload.title,
+                description: payload.outingDetails.trim(),
+                activity_id: payload.activity,
+                group_id: backendGroupId,
+                host_id: sessionUserId,
+                start_time: startTimeIso,
+                max_attendees: payload.max,
+                join_mode: payload.joinMode,
+                location_name: payload.location.trim(),
+                status: 'upcoming',
+              })
+              .select('id')
+              .single();
+            if (outingError) throw outingError;
+
+            const backendOutingId = createdOuting?.id as number | undefined;
+            if (backendOutingId) {
+              await supabase.from('outing_attendees').insert({
+                outing_id: backendOutingId,
+                user_id: sessionUserId,
+                status: 'going',
+              });
+            }
+          }
+        } catch (error) {
+          console.warn('createOuting backend sync failed:', error);
+        } finally {
+          await get().syncBackendData();
+        }
+      })();
+    }
+
     set({
       groups,
       groupMembers,
@@ -580,6 +892,83 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     });
 
     return { outingId, groupId: targetGroup?.id || targetGroupId };
+  },
+
+  updateOuting: async (outingId, payload) => {
+    const state = get();
+    const outing = state.outings.find((item) => item.id === outingId);
+    if (!outing) return { error: 'Outing not found.' };
+    if (outing.createdBy !== state.currentUserId) return { error: 'Only the host can edit this outing.' };
+
+    const nextOuting: Outing = {
+      ...outing,
+      title: payload.title.trim(),
+      activity: payload.activity,
+      date: payload.date,
+      time: payload.time,
+      location: payload.location.trim(),
+      outingDetails: payload.outingDetails.trim(),
+      visibility: payload.visibility,
+      joinMode: payload.joinMode,
+      max: payload.max,
+    };
+
+    const groups = state.groups.map((group) => {
+      if (group.id !== outing.groupId) return group;
+      return {
+        ...group,
+        name: payload.title.trim() ? `${payload.title.trim()} Group` : group.name,
+        activity: payload.activity,
+        open: payload.visibility === 'public',
+        consentRequired: payload.joinMode === 'host_review',
+        outingDetails: payload.outingDetails.trim(),
+      };
+    });
+
+    set({
+      outings: state.outings.map((item) => (item.id === outingId ? nextOuting : item)),
+      groups,
+    });
+
+    const sessionUserId = state.session?.user?.id as string | undefined;
+    if (!sessionUserId) return { error: null };
+
+    try {
+      const startTimeIso = `${payload.date}T${payload.time}:00`;
+      const { error: outingError } = await supabase
+        .from('outings')
+        .update({
+          title: payload.title.trim(),
+          activity_id: payload.activity,
+          start_time: startTimeIso,
+          max_attendees: payload.max,
+          description: payload.outingDetails.trim(),
+          join_mode: payload.joinMode,
+          location_name: payload.location.trim(),
+        })
+        .eq('id', outingId)
+        .eq('host_id', sessionUserId);
+      if (outingError) throw outingError;
+
+      if (outing.groupId) {
+        const { error: groupError } = await supabase
+          .from('groups')
+          .update({
+            is_private: payload.visibility === 'private',
+            activity_id: payload.activity,
+            description: payload.outingDetails.trim(),
+          })
+          .eq('id', outing.groupId)
+          .eq('host_id', sessionUserId);
+        if (groupError) throw groupError;
+      }
+
+      await get().syncBackendData({ force: true });
+      return { error: null };
+    } catch (error: any) {
+      console.warn('updateOuting backend sync failed:', error);
+      return { error: error?.message || 'Unable to save outing right now.' };
+    }
   },
 
   getOutingStatus: (outingId, userId) => {
@@ -618,6 +1007,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   rsvpOuting: (outingId, userId) => {
     const state = get();
     const uid = userId || state.currentUserId;
+    const sessionUserId = state.session?.user?.id as string | undefined;
     const outing = state.outings.find((o) => o.id === outingId);
     if (!outing) return 'blocked';
     const currentStatus = state.outingParticipants[outingId]?.[uid];
@@ -633,6 +1023,21 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
     if (outing.joinMode === 'host_review') {
       outingParticipants[outingId][uid] = 'pending';
+      if (sessionUserId && uid === state.currentUserId) {
+        void (async () => {
+          try {
+            await supabase
+              .from('outing_attendees')
+              .upsert(
+                { outing_id: outingId, user_id: sessionUserId, status: 'pending' },
+                { onConflict: 'outing_id,user_id' },
+              );
+            await get().syncBackendData();
+          } catch (error: any) {
+            console.warn('RSVP pending sync failed:', error);
+          }
+        })();
+      }
       notifications.unshift({
         id: nextId(),
         type: 'outing_request',
@@ -647,6 +1052,21 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     }
 
     outingParticipants[outingId][uid] = 'confirmed';
+    if (sessionUserId && uid === state.currentUserId) {
+      void (async () => {
+        try {
+          await supabase
+            .from('outing_attendees')
+            .upsert(
+              { outing_id: outingId, user_id: sessionUserId, status: 'going' },
+              { onConflict: 'outing_id,user_id' },
+            );
+          await get().syncBackendData();
+        } catch (error: any) {
+          console.warn('RSVP confirm sync failed:', error);
+        }
+      })();
+    }
     const targetOuting = outings.find((o) => o.id === outingId);
     if (targetOuting) targetOuting.attendees += 1;
     const grouped = addUserToGroup(groups, groupMembers, outing.groupId, uid);
@@ -669,6 +1089,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   acceptInvitation: (outingId, userId) => {
     const state = get();
     const uid = userId || state.currentUserId;
+    const sessionUserId = state.session?.user?.id as string | undefined;
     const outing = state.outings.find((o) => o.id === outingId);
     if (!outing) return 'blocked';
     if (!outing.invitedUserIds.includes(uid) && outing.createdBy !== uid) return 'blocked';
@@ -683,6 +1104,21 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     const notifications = [...state.notifications];
 
     outingParticipants[outingId][uid] = 'confirmed';
+    if (sessionUserId && uid === state.currentUserId) {
+      void (async () => {
+        try {
+          await supabase
+            .from('outing_attendees')
+            .upsert(
+              { outing_id: outingId, user_id: sessionUserId, status: 'going' },
+              { onConflict: 'outing_id,user_id' },
+            );
+          await get().syncBackendData();
+        } catch (error: any) {
+          console.warn('Accept invitation sync failed:', error);
+        }
+      })();
+    }
     const targetOuting = outings.find((o) => o.id === outingId);
     if (targetOuting) targetOuting.attendees += 1;
     const grouped = addUserToGroup(groups, groupMembers, outing.groupId, uid);
@@ -937,6 +1373,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   createChatGroup: (name, memberIds, userId) => {
     const state = get();
     const uid = userId || state.currentUserId;
+    const sessionUserId = state.session?.user?.id as string | undefined;
     if (uid !== state.currentUserId) return { status: 'forbidden_user' as const };
     const trimmedName = name.trim();
     if (trimmedName.length > 60) return { status: 'name_too_long' as const };
@@ -960,6 +1397,43 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         },
       ],
     };
+    if (sessionUserId) {
+      void (async () => {
+        try {
+          const { data: backendGroup, error: groupError } = await supabase
+            .from('groups')
+            .insert({
+              name: displayName,
+              host_id: sessionUserId,
+              is_private: true,
+            })
+            .select('id')
+            .single();
+          if (groupError) throw groupError;
+          const backendGroupId = backendGroup?.id as number | undefined;
+          if (!backendGroupId) return;
+
+          await supabase.from('group_members').upsert(
+            { group_id: backendGroupId, user_id: sessionUserId, role: 'admin' },
+            { onConflict: 'group_id,user_id' },
+          );
+
+          const { data: conversation, error: conversationError } = await supabase
+            .from('conversations')
+            .insert({ type: 'group', group_id: backendGroupId })
+            .select('id')
+            .single();
+          if (conversationError) throw conversationError;
+
+          await supabase.from('conversation_participants').upsert(
+            { conversation_id: conversation.id, user_id: sessionUserId },
+            { onConflict: 'conversation_id,user_id' },
+          );
+        } catch (error) {
+          console.warn('createChatGroup backend sync failed:', error);
+        }
+      })();
+    }
     set({
       chatGroups: sortThreadsByRecent([chatGroup, ...state.chatGroups]),
       notifications: [
@@ -979,6 +1453,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   sendGroupMessage: (groupId, text, userId, options) => {
     const state = get();
     const uid = userId || state.currentUserId;
+    const sessionUserId = state.session?.user?.id as string | undefined;
     if (uid !== state.currentUserId) return 'forbidden_user';
     const content = text.trim();
     if (!content) return 'empty';
@@ -995,6 +1470,42 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       attachments: options?.attachments,
       reactions: {},
     };
+    if (sessionUserId) {
+      void (async () => {
+        try {
+          let conversationId: number | null = null;
+          const { data: existingConversation } = await supabase
+            .from('conversations')
+            .select('id')
+            .eq('type', 'group')
+            .eq('group_id', groupId)
+            .limit(1)
+            .maybeSingle();
+          if (existingConversation?.id) {
+            conversationId = existingConversation.id;
+          } else {
+            const { data: createdConversation, error: createConversationError } = await supabase
+              .from('conversations')
+              .insert({ type: 'group', group_id: groupId })
+              .select('id')
+              .single();
+            if (createConversationError) throw createConversationError;
+            conversationId = createdConversation.id as number;
+          }
+          await supabase.from('conversation_participants').upsert(
+            { conversation_id: conversationId, user_id: sessionUserId },
+            { onConflict: 'conversation_id,user_id' },
+          );
+          await supabase.from('messages').insert({
+            conversation_id: conversationId,
+            sender_id: sessionUserId,
+            text: content,
+          });
+        } catch (error) {
+          console.warn('sendGroupMessage backend sync failed:', error);
+        }
+      })();
+    }
     const updatedAt = nextUpdatedAt(Math.max(...state.chatGroups.map((group) => group.updatedAt), 0));
     const updated = state.chatGroups
       .map((group) => (group.id === groupId ? { ...group, messages: [...group.messages, message], updatedAt } : group))
@@ -1205,10 +1716,26 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   joinGroup: (groupId, userId) => {
     const state = get();
     const uid = userId || state.currentUserId;
+    const sessionUserId = state.session?.user?.id as string | undefined;
     const group = state.groups.find((item) => item.id === groupId);
     if (!group) return 'blocked';
     const existing = state.groupMembers[groupId] || [];
     if (existing.includes(uid)) return 'already';
+    if (sessionUserId && uid === state.currentUserId) {
+      void (async () => {
+        try {
+          await supabase
+            .from('group_members')
+            .upsert(
+              { group_id: groupId, user_id: sessionUserId, role: 'member' },
+              { onConflict: 'group_id,user_id' },
+            );
+          await get().syncBackendData();
+        } catch (error: any) {
+          console.warn('joinGroup backend sync failed:', error);
+        }
+      })();
+    }
     const next = addUserToGroup(state.groups, state.groupMembers, groupId, uid);
     set({ groups: next.groups, groupMembers: next.groupMembers });
     return 'joined';
@@ -1243,7 +1770,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     // Try to sync to Supabase
     if (sessionUserId) {
       try {
-        await supabase.from('posts').insert({
+        const { error } = await supabase.from('posts').insert({
           user_id: sessionUserId,
           text: post.text,
           activity_id: post.activity,
@@ -1252,22 +1779,98 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           media_kind: post.mediaKind,
           location_name: post.location,
         });
+        if (error) throw error;
+        await get().syncBackendData();
       } catch (e) {
         console.warn('Post sync failed (non-blocking):', e);
       }
     }
 
     // Always update local state for immediate feedback
-    set((state) => ({ posts: [post, ...state.posts] }));
+    set((state) => ({
+      posts: [
+        {
+          ...post,
+          authorUserId: post.authorUserId || sessionUserId || undefined,
+        },
+        ...state.posts,
+      ],
+    }));
+  },
+
+  updatePost: async (postId, text) => {
+    const state = get();
+    const trimmed = text.trim();
+    if (!trimmed) return { error: 'Post text cannot be empty.' };
+
+    const post = state.posts.find((item) => item.id === postId);
+    if (!post) return { error: 'Post not found.' };
+
+    const sessionUserId = state.session?.user?.id as string | undefined;
+    const isOwner =
+      (sessionUserId && post.authorUserId === sessionUserId) ||
+      post.user === 'You' ||
+      post.user === state.profile.name;
+    if (!isOwner) return { error: 'Only the author can edit this post.' };
+
+    set({
+      posts: state.posts.map((item) => (item.id === postId ? { ...item, text: trimmed } : item)),
+    });
+
+    if (!sessionUserId || post.authorUserId !== sessionUserId) {
+      return { error: null };
+    }
+
+    try {
+      const { error } = await supabase
+        .from('posts')
+        .update({ text: trimmed })
+        .eq('id', postId)
+        .eq('user_id', sessionUserId);
+      if (error) throw error;
+      return { error: null };
+    } catch (error: any) {
+      console.warn('updatePost backend sync failed:', error);
+      return { error: error?.message || 'Unable to save post right now.' };
+    }
   },
 
   likePost: (postId) => {
     const state = get();
+    const sessionUserId = state.session?.user?.id as string | undefined;
     const isLiked = !!state.likedPosts[postId];
+    if (sessionUserId) {
+      if (!isLiked) {
+        void (async () => {
+          try {
+            await supabase
+              .from('post_likes')
+              .upsert({ post_id: postId, user_id: sessionUserId }, { onConflict: 'post_id,user_id' });
+            await get().syncBackendData();
+          } catch (error: any) {
+            console.warn('likePost backend sync failed:', error);
+          }
+        })();
+      } else {
+        void (async () => {
+          try {
+            await supabase
+              .from('post_likes')
+              .delete()
+              .eq('post_id', postId)
+              .eq('user_id', sessionUserId);
+            await get().syncBackendData();
+          } catch (error: any) {
+            console.warn('unlikePost backend sync failed:', error);
+          }
+        })();
+      }
+    }
     const likedPosts = { ...state.likedPosts, [postId]: !isLiked };
     const posts = state.posts.map((p) => {
       if (p.id !== postId) return p;
-      return { ...p, likes: !isLiked ? p.likes + 1 : p.likes - 1, likedByUser: !isLiked }
+      const nextLikes = !isLiked ? (p.likes + 1) : Math.max(0, p.likes - 1);
+      return { ...p, likes: nextLikes, likedByUser: !isLiked }
     });
     set({ likedPosts, posts });
     return !isLiked;
@@ -1275,11 +1878,30 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   addComment: (postId, text, replyToCommentId) => {
     const state = get();
+    const sessionUserId = state.session?.user?.id as string | undefined;
+    const trimmed = text.trim();
+    if (sessionUserId && trimmed) {
+      void (async () => {
+        try {
+          await supabase
+            .from('post_comments')
+            .insert({
+              post_id: postId,
+              user_id: sessionUserId,
+              parent_id: replyToCommentId,
+              text: trimmed,
+            });
+          await get().syncBackendData();
+        } catch (error: any) {
+          console.warn('addComment backend sync failed:', error);
+        }
+      })();
+    }
     const comment: FeedComment = {
       id: nextId(),
       parentId: replyToCommentId,
       user: state.profile.name || state.profile.username || 'You',
-      text: text.trim(),
+      text: trimmed,
       createdAt: Date.now(),
       score: 1,
     };
@@ -1476,12 +2098,22 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     const sessionUserId = get().session?.user?.id;
     if (!sessionUserId) return;
 
-    const { data, error } = await supabase.rpc('get_feed', {
+    let { data, error } = await supabase.rpc('get_feed_v1', {
       p_user_id: sessionUserId,
       p_lat: lat || null,
       p_lng: lng || null,
       p_radius_m: 20000,
     });
+    if (error && (error as any).code === 'PGRST202') {
+      const fallback = await supabase.rpc('get_feed', {
+        p_user_id: sessionUserId,
+        p_lat: lat || null,
+        p_lng: lng || null,
+        p_radius_m: 20000,
+      });
+      data = fallback.data as any;
+      error = fallback.error as any;
+    }
 
     if (error) {
       console.error('Error fetching feed:', error);
@@ -1489,30 +2121,45 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     }
 
     if (data) {
-      const mappedPosts: Post[] = data.map((p: any) => ({
+      const existingById = new Map(get().posts.map((post) => [post.id, post]));
+      const mappedPosts: Post[] = data.map((p: any) => {
+        const existing = existingById.get(p.id);
+        return {
         id: p.id,
+        authorUserId: p.user_id,
         user: p.author_name,
-        avatar: p.author_avatar_url || p.author_name?.substring(0, 2).toUpperCase(),
+        avatar: p.author_name?.substring(0, 2).toUpperCase() || 'ME',
+        avatarUrl: normalizeMediaUrl(p.author_avatar_url),
         activity: p.activity_id,
         time: new Date(p.created_at).toLocaleDateString(),
         text: p.text,
-        likes: 0, // Would fetch from a join or separate query
-        comments: 0,
+        likes: existing?.likes ?? 0,
+        comments: existing?.comments ?? 0,
         location: p.location_name,
-        mediaUrl: p.media_url,
+        mediaUrl: normalizeMediaUrl(p.media_url),
         mediaKind: p.media_kind,
         outingId: p.outing_id,
-      }));
+        };
+      });
       set({ posts: mappedPosts });
     }
   },
 
   fetchNearbyOutings: async (lat, lng, radius_m = 10000) => {
-    const { data, error } = await supabase.rpc('get_nearby_outings', {
+    let { data, error } = await supabase.rpc('get_nearby_outings_v1', {
       lat,
       lng,
       radius_m,
     });
+    if (error && (error as any).code === 'PGRST202') {
+      const fallback = await supabase.rpc('get_nearby_outings', {
+        lat,
+        lng,
+        radius_m,
+      });
+      data = fallback.data as any;
+      error = fallback.error as any;
+    }
 
     if (error) {
       console.error('Error fetching nearby outings:', error);
@@ -1520,23 +2167,32 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     }
 
     if (data) {
-      const mappedOutings: Outing[] = data.map((o: any) => ({
-        id: o.id,
-        title: o.title,
-        activity: o.activity_id,
-        group: 'Group', // Would fetch from join
-        groupId: o.group_id,
-        date: o.start_time.split('T')[0],
-        time: o.start_time.split('T')[1].substring(0, 5),
-        location: o.description, // Placeholder
-        attendees: 0,
-        max: o.max_attendees,
-        visibility: 'public',
-        joinMode: 'instant',
-        invitedUserIds: [],
-        outingDetails: o.description,
-        createdBy: 1,
-      }));
+        const mappedOutings: Outing[] = data.map((o: any) => {
+          const parsed = parseOutingDescription(o.description);
+          const hostUserId = typeof o.host_id === 'string' ? o.host_id : '';
+          const normalizedJoinMode: JoinMode =
+            o.join_mode === 'host_review'
+              ? 'host_review'
+              : 'instant';
+          return {
+            id: o.id,
+            title: o.title,
+            activity: o.activity_id,
+            group: 'Group', // Would fetch from join
+            groupId: o.group_id,
+            date: o.start_time.split('T')[0],
+            time: o.start_time.split('T')[1].substring(0, 5),
+            location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || parsed.details || 'TBD',
+            attendees: 0,
+            max: o.max_attendees,
+            visibility: 'public',
+            joinMode: normalizedJoinMode,
+            invitedUserIds: [],
+            outingDetails: parsed.details || parsed.location || '',
+            createdBy: hostUserId ? stableUserIdFromUuid(hostUserId) : 0,
+            hostUserId: hostUserId || undefined,
+          };
+      });
       set({ outings: [...mappedOutings, ...get().outings] }); // Merge with local for now
     }
   },
@@ -1544,8 +2200,23 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   leaveOuting: (outingId) => {
     const state = get();
     const uid = state.currentUserId;
+    const sessionUserId = state.session?.user?.id as string | undefined;
     const participants = state.outingParticipants[outingId];
     if (!participants || !participants[uid]) return 'not_joined';
+    if (sessionUserId) {
+      void (async () => {
+        try {
+          await supabase
+            .from('outing_attendees')
+            .delete()
+            .eq('outing_id', outingId)
+            .eq('user_id', sessionUserId);
+          await get().syncBackendData();
+        } catch (error: any) {
+          console.warn('leaveOuting backend sync failed:', error);
+        }
+      })();
+    }
     const rest = { ...participants };
     delete rest[uid];
     set({
@@ -1575,49 +2246,338 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   signUpWithEmailPassword: async ({ firstName, lastName, email, password }) => {
     const auth = supabase.auth as any;
     const fullName = `${firstName} ${lastName}`.trim();
-    const { error } = await auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          first_name: firstName,
-          last_name: lastName,
-          full_name: fullName,
+    const normalizedEmail = email.trim().toLowerCase();
+    logAuthEvent('signup_attempt', { email: redactEmail(normalizedEmail) });
+    try {
+      const { error } = await auth.signUp({
+        email: normalizedEmail,
+        password,
+        options: {
+          data: {
+            first_name: firstName,
+            last_name: lastName,
+            full_name: fullName,
+          },
         },
-      },
-    });
-    return { error: error?.message || null };
+      });
+      if (error) {
+        const normalized = normalizeAuthError(error);
+        logAuthEvent('signup_failed', { email: redactEmail(normalizedEmail), code: normalized.code });
+        return { error: normalized.message, errorCode: normalized.code };
+      }
+      logAuthEvent('signup_success', { email: redactEmail(normalizedEmail) });
+      return { error: null, errorCode: null };
+    } catch (error: any) {
+      const normalized = normalizeAuthError(error);
+      logAuthEvent('signup_exception', { email: redactEmail(normalizedEmail), code: normalized.code });
+      return { error: normalized.message, errorCode: normalized.code };
+    }
   },
 
   signInWithEmailPassword: async (email: string, password: string) => {
     const auth = supabase.auth as any;
-    const { data, error } = await auth.signInWithPassword({
-      email,
-      password,
-    });
-    if (error) return { error: error.message };
-    if (data?.session) set({ session: data.session });
-    return { error: null };
+    const normalizedEmail = email.trim().toLowerCase();
+    logAuthEvent('signin_attempt', { email: redactEmail(normalizedEmail) });
+    try {
+      const { data, error } = await auth.signInWithPassword({
+        email: normalizedEmail,
+        password,
+      });
+      if (error) {
+        const normalized = normalizeAuthError(error);
+        logAuthEvent('signin_failed', { email: redactEmail(normalizedEmail), code: normalized.code });
+        return { error: normalized.message, errorCode: normalized.code };
+      }
+      if (data?.session) {
+        set({ session: data.session });
+        try {
+          await get().syncBackendData();
+        } catch (syncError: any) {
+          logAuthEvent('signin_sync_warning', { email: redactEmail(normalizedEmail), detail: String(syncError?.message || syncError) });
+        }
+      }
+      logAuthEvent('signin_success', { email: redactEmail(normalizedEmail) });
+      return { error: null, errorCode: null };
+    } catch (error: any) {
+      const normalized = normalizeAuthError(error);
+      logAuthEvent('signin_exception', { email: redactEmail(normalizedEmail), code: normalized.code });
+      return { error: normalized.message, errorCode: normalized.code };
+    }
   },
 
   signInWithOAuth: async (provider) => {
     const auth = supabase.auth as any;
-    const { data, error } = await auth.signInWithOAuth({
-      provider,
-      options: {
-        skipBrowserRedirect: true,
-      },
-    });
-    if (error) return { error: error.message, url: null };
-    return { error: null, url: data?.url || null };
+    logAuthEvent('oauth_attempt', { provider });
+    try {
+      const { data, error } = await auth.signInWithOAuth({
+        provider,
+        options: {
+          skipBrowserRedirect: true,
+        },
+      });
+      if (error) {
+        const normalized = normalizeAuthError(error);
+        logAuthEvent('oauth_failed', { provider, code: normalized.code });
+        return { error: normalized.message, errorCode: normalized.code, url: null };
+      }
+      logAuthEvent('oauth_started', { provider });
+      return { error: null, errorCode: null, url: data?.url || null };
+    } catch (error: any) {
+      const normalized = normalizeAuthError(error);
+      logAuthEvent('oauth_exception', { provider, code: normalized.code });
+      return { error: normalized.message, errorCode: normalized.code, url: null };
+    }
+  },
+
+  signOut: async () => {
+    const auth = supabase.auth as any;
+    try {
+      const { error } = await auth.signOut();
+      if (error) {
+        const normalized = normalizeAuthError(error);
+        logAuthEvent('signout_failed', { code: normalized.code });
+        return { error: normalized.message, errorCode: normalized.code };
+      }
+      get().resetStore();
+      logAuthEvent('signout_success', {});
+      return { error: null, errorCode: null };
+    } catch (error: any) {
+      const normalized = normalizeAuthError(error);
+      logAuthEvent('signout_exception', { code: normalized.code });
+      return { error: normalized.message, errorCode: normalized.code };
+    }
   },
 
   refreshSession: async () => {
     const auth = supabase.auth as any;
-    const { data, error } = await auth.getSession();
-    if (error) return { error: error.message };
-    set({ session: data?.session || null });
-    return { error: null };
+    try {
+      const { data, error } = await auth.getSession();
+      if (error) {
+        const normalized = normalizeAuthError(error);
+        logAuthEvent('refresh_failed', { code: normalized.code });
+        return { error: normalized.message, errorCode: normalized.code };
+      }
+      set({ session: data?.session || null });
+      if (data?.session) {
+        await get().syncBackendData();
+      }
+      return { error: null, errorCode: null };
+    } catch (error: any) {
+      const normalized = normalizeAuthError(error);
+      logAuthEvent('refresh_exception', { code: normalized.code });
+      return { error: normalized.message, errorCode: normalized.code };
+    }
+  },
+
+  syncBackendData: async (options) => {
+    const force = !!options?.force;
+    const now = Date.now();
+    if (syncBackendInFlight) {
+      await syncBackendInFlight;
+      return;
+    }
+    if (!force && now - lastBackendSyncAt < MIN_SYNC_INTERVAL_MS) return;
+
+    syncBackendInFlight = (async () => {
+      const state = get();
+      const sessionUserId = state.session?.user?.id as string | undefined;
+      if (!sessionUserId) return;
+
+      try {
+        const applySnapshotPayload = (snapshot: any) => {
+          const profileRow = snapshot?.profile || null;
+          const userActivitiesRows = Array.isArray(snapshot?.activities) ? snapshot.activities : [];
+          const groupsData = Array.isArray(snapshot?.groups) ? snapshot.groups : [];
+          const membershipsData = Array.isArray(snapshot?.memberships) ? snapshot.memberships : [];
+          const outingsData = Array.isArray(snapshot?.outings) ? snapshot.outings : [];
+          const attendanceData = Array.isArray(snapshot?.attendance) ? snapshot.attendance : [];
+
+          if (profileRow) {
+            const fetchedActivities = userActivitiesRows.map((row: any) => row.activity_id);
+            set((prev) => ({
+              profile: {
+                ...prev.profile,
+                name: profileRow.name || prev.profile.name,
+                firstName: profileRow.first_name || prev.profile.firstName,
+                lastName: profileRow.last_name || prev.profile.lastName,
+                username: profileRow.username || prev.profile.username,
+                city: profileRow.city || prev.profile.city,
+                bio: profileRow.bio || prev.profile.bio,
+                mobile: profileRow.phone || prev.profile.mobile,
+                avatarUrl: normalizeMediaUrl(profileRow.avatar_url) || prev.profile.avatarUrl,
+                age: typeof profileRow.age === 'number' ? profileRow.age : prev.profile.age,
+                gender: profileRow.gender || prev.profile.gender,
+                activities: fetchedActivities.length > 0 ? fetchedActivities : prev.profile.activities,
+              },
+            }));
+          }
+
+          const mappedGroups: Group[] = groupsData.map((g: any) => ({
+            id: g.id,
+            name: g.name,
+            activity: g.activity_id || 'other',
+            members: 1,
+            nextMeet: '',
+            distance: 0,
+            open: !g.is_private,
+            host: g.host_id === sessionUserId
+              ? (get().profile.name || get().profile.username || 'You')
+              : (g.host_name || `Member ${stableUserIdFromUuid(g.host_id)}`),
+            coHost: null,
+            consentRequired: false,
+            outingDetails: g.description || '',
+            customFields: [],
+          }));
+          const groupsById = new Map<number, any>();
+          groupsData.forEach((g: any) => groupsById.set(g.id, g));
+
+          const groupMembersMap: Record<number, number[]> = {};
+          membershipsData.forEach((member: any) => {
+            if (!groupMembersMap[member.group_id]) groupMembersMap[member.group_id] = [];
+            if (!groupMembersMap[member.group_id].includes(state.currentUserId)) {
+              groupMembersMap[member.group_id].push(state.currentUserId);
+            }
+          });
+
+          const attendanceMap: Record<number, ParticipantStatus> = {};
+          attendanceData.forEach((att: any) => {
+            const mappedStatus: ParticipantStatus =
+              att.status === 'going'
+                ? 'confirmed'
+                : att.status === 'pending'
+                  ? 'pending'
+                  : att.status === 'attended'
+                    ? 'attended'
+                    : att.status === 'missed'
+                      ? 'missed'
+                      : 'cancelled';
+            attendanceMap[att.outing_id] = mappedStatus;
+          });
+
+          const mappedOutings: Outing[] = outingsData.map((o: any) => {
+            const start = new Date(o.start_time);
+            const groupName = mappedGroups.find((g) => g.id === o.group_id)?.name || 'Group';
+            const parsed = parseOutingDescription(o.description);
+            const sourceGroup = groupsById.get(o.group_id);
+            const isPrivate = !!sourceGroup?.is_private;
+            const hostUserId = typeof o.host_id === 'string' ? o.host_id : '';
+            const normalizedJoinMode: JoinMode =
+              o.join_mode === 'host_review'
+                ? 'host_review'
+                : o.join_mode === 'instant'
+                  ? 'instant'
+                  : isPrivate
+                    ? 'host_review'
+                    : 'instant';
+            return {
+              id: o.id,
+              title: o.title,
+              activity: o.activity_id || 'other',
+              group: groupName,
+              groupId: o.group_id || 0,
+              date: `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`,
+              time: `${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}`,
+              location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || parsed.details || 'TBD',
+              attendees: attendanceMap[o.id] ? 1 : 0,
+              max: o.max_attendees || 0,
+              visibility: isPrivate ? 'private' : 'public',
+              joinMode: normalizedJoinMode,
+              invitedUserIds: [],
+              outingDetails: parsed.details || parsed.location || '',
+              createdBy: hostUserId === sessionUserId ? state.currentUserId : stableUserIdFromUuid(hostUserId),
+              hostUserId: hostUserId || undefined,
+              host: mappedGroups.find((g) => g.id === o.group_id)?.host || (hostUserId === sessionUserId ? (state.profile.name || 'You') : `Member ${stableUserIdFromUuid(hostUserId)}`),
+            };
+          });
+
+          const outingParticipants: Record<number, Record<number, ParticipantStatus>> = {};
+          Object.entries(attendanceMap).forEach(([outingId, status]) => {
+            outingParticipants[Number(outingId)] = { [state.currentUserId]: status };
+          });
+
+          set({
+            groups: mappedGroups,
+            groupMembers: groupMembersMap,
+            outings: mappedOutings,
+            outingParticipants: outingParticipants,
+          });
+        };
+
+        const { data: snapshotData, error: snapshotError } = await supabase.rpc('get_bootstrap_state_v1');
+        if (!snapshotError && snapshotData) {
+          applySnapshotPayload(snapshotData);
+          lastBackendSyncAt = Date.now();
+          return;
+        }
+
+        if (snapshotError) {
+          const code = (snapshotError as any)?.code;
+          if (code === 'PGRST202') {
+            const { data: aliasData, error: aliasError } = await supabase.rpc('get_my_app_snapshot');
+            if (!aliasError && aliasData) {
+              applySnapshotPayload(aliasData);
+              lastBackendSyncAt = Date.now();
+              return;
+            }
+            console.warn(
+              'get_bootstrap_state_v1 schema cache miss and alias failed, falling back to legacy sync:',
+              aliasError?.message || snapshotError.message,
+            );
+          } else {
+            console.warn('get_bootstrap_state_v1 failed, falling back to legacy sync:', snapshotError.message);
+          }
+        }
+
+        const { data: profileRow } = await supabase
+          .from('profiles')
+          .select('name, first_name, last_name, username, city, bio, phone, avatar_url, age, gender')
+          .eq('id', sessionUserId)
+          .maybeSingle();
+
+        const { data: userActivitiesRows } = await supabase
+          .from('user_activities')
+          .select('activity_id')
+          .eq('user_id', sessionUserId);
+
+        const { data: groupsData } = await supabase
+          .from('groups')
+          .select('id, name, activity_id, host_id, is_private, description, created_at')
+          .order('created_at', { ascending: false });
+
+        const { data: membershipsData } = await supabase
+          .from('group_members')
+          .select('group_id, user_id')
+          .eq('user_id', sessionUserId);
+
+        const { data: outingsData } = await supabase
+          .from('outings')
+          .select('id, title, activity_id, group_id, start_time, max_attendees, location_name, join_mode, description, host_id, created_at')
+          .order('created_at', { ascending: false });
+
+        const { data: attendanceData } = await supabase
+          .from('outing_attendees')
+          .select('outing_id, status, user_id')
+          .eq('user_id', sessionUserId);
+
+        applySnapshotPayload({
+          profile: profileRow,
+          activities: userActivitiesRows || [],
+          groups: groupsData || [],
+          memberships: membershipsData || [],
+          outings: outingsData || [],
+          attendance: attendanceData || [],
+        });
+        lastBackendSyncAt = Date.now();
+      } catch (error) {
+        console.warn('syncBackendData failed:', error);
+      }
+    })();
+
+    try {
+      await syncBackendInFlight;
+    } finally {
+      syncBackendInFlight = null;
+    }
   },
 
   isUsernameAvailable: async (username) => {
@@ -1686,7 +2646,21 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         bio: '',
         activities: [],
         recent: [],
+        email: '',
+        mobile: '',
+        avatarUrl: '',
+        age: undefined,
+        gender: '',
+        latitude: undefined,
+        longitude: undefined,
+        discover: '',
+        radius: 10,
       },
+      groups: [],
+      outings: [],
+      profileVisibility: {},
+      groupMembers: {},
+      outingParticipants: {},
       follows: [],
       followRequests: [],
       incomingFollows: [],
@@ -1696,9 +2670,15 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       mutedUsers: [],
       reportedUsers: [],
       savedPosts: [],
+      notifications: [],
+      directConversations: [],
+      chatGroups: [],
+      incomingRequests: [],
+      posts: [],
       likedPosts: {},
       commentsByPost: {},
       commentVotes: {},
+      customActivities: [],
     });
   },
 }), {
@@ -1719,6 +2699,9 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     customActivities: state.customActivities,
   }),
 }));
+
+
+
 
 
 

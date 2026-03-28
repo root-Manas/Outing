@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Share, TextInput, View } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Sans, Syne } from '../Wordmark';
 import { NeoBtn } from '../NeoBtn';
@@ -97,6 +97,34 @@ export function DevMenu({ visible, onClose }: { visible: boolean; onClose: () =>
   const updateCaptureLevel = (level: LogLevel) => {
     DevLogger.setMinLevel(level);
     setCaptureLevel(level);
+  };
+
+  const shareDiagnostics = async (mode: 'all' | 'upload') => {
+    const snapshot = DevLogger.getSnapshot();
+    const payload = mode === 'all'
+      ? snapshot
+      : {
+        ...snapshot,
+        logs: snapshot.logs.filter((entry) =>
+          entry.message.toLowerCase().includes('upload')
+          || entry.message.toLowerCase().includes('generate-upload-url')
+          || entry.message.toLowerCase().includes('avatar')
+          || entry.message.toLowerCase().includes('media'),
+        ),
+        network: snapshot.network.filter((entry) => {
+          const u = entry.url.toLowerCase();
+          return u.includes('generate-upload-url') || u.includes('cdn.outing.app') || u.includes('/functions/v1/');
+        }),
+      };
+
+    try {
+      await Share.share({
+        title: mode === 'all' ? 'Outing Debug Snapshot' : 'Outing Upload Diagnostics',
+        message: JSON.stringify(payload, null, 2),
+      });
+    } catch (error: any) {
+      console.warn('shareDiagnostics failed:', error?.message || error);
+    }
   };
 
   const renderLogRow = (entry: LogEntry) => {
@@ -287,6 +315,8 @@ export function DevMenu({ visible, onClose }: { visible: boolean; onClose: () =>
 
                 <NeoBtn full small onPress={() => DevLogger.clearLogsOnly()}>Clear Logs</NeoBtn>
                 <NeoBtn full small onPress={() => DevLogger.clearNetworkOnly()}>Clear Network</NeoBtn>
+                <NeoBtn full small onPress={() => { void shareDiagnostics('upload'); }}>Share Upload Diagnostics</NeoBtn>
+                <NeoBtn full small onPress={() => { void shareDiagnostics('all'); }}>Share Full Debug Snapshot</NeoBtn>
                 <NeoBtn full small onPress={toggle}>Toggle Theme</NeoBtn>
                 <NeoBtn full small invert onPress={() => devControls.setReady(true)}>Force App Ready</NeoBtn>
                 <NeoBtn full small invert onPress={() => devControls.setReady(false)}>Force Onboarding</NeoBtn>

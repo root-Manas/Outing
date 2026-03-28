@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, ScrollView, Text, Pressable, TextInput, Modal } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
@@ -10,17 +10,88 @@ import { sp } from '../../theme/tokens';
 import { CustomPrompt } from '../../components/CustomPrompt';
 import { useAppStore } from '../../store/appStore';
 import { navigateToChatThread } from '../../navigation/routeHelpers';
+import { supabase } from '../../services/supabaseClient';
+
+const stableIdFromString = (value: string): number => {
+  let hash = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    hash = ((hash * 31) + value.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash) + 1000;
+};
+
+interface RemoteProfile {
+  id: string;
+  name: string;
+  username: string;
+  city: string;
+  bio: string;
+  avatarUrl: string;
+  activities: string[];
+}
 
 export function UserDetailsScreen({ navigation, route }: any) {
   const { t } = useTheme();
-  const { userId } = route.params || {};
+  const { userId, userUid } = route.params || {};
   const profile = useAppStore((s) => s.profile);
   const currentUserId = useAppStore((s) => s.currentUserId);
+  const session = useAppStore((s) => s.session);
+  const [remoteProfile, setRemoteProfile] = useState<RemoteProfile | null>(null);
+  const [loadingRemote, setLoadingRemote] = useState(false);
 
-  // In a real app we'd fetch this from Supabase. Provide fallback for now:
-  const user = userId === currentUserId
+  useEffect(() => {
+    let cancelled = false;
+    const uid = typeof userUid === 'string' ? userUid : '';
+    if (!uid || uid === session?.user?.id) {
+      setRemoteProfile(null);
+      setLoadingRemote(false);
+      return;
+    }
+    setLoadingRemote(true);
+    (async () => {
+      const { data, error } = await supabase.rpc('get_user_profile_public_v1', { p_user_id: uid });
+      if (cancelled) return;
+      if (error || !Array.isArray(data) || data.length === 0) {
+        setRemoteProfile(null);
+        setLoadingRemote(false);
+        return;
+      }
+      const row = data[0] as any;
+      setRemoteProfile({
+        id: uid,
+        name: row?.name || row?.username || 'Member',
+        username: row?.username || 'member',
+        city: row?.city || '',
+        bio: row?.bio || 'No bio yet.',
+        avatarUrl: row?.avatar_url || '',
+        activities: Array.isArray(row?.activities) ? row.activities : [],
+      });
+      setLoadingRemote(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user?.id, userUid]);
+
+  const derivedRemoteId = remoteProfile ? stableIdFromString(remoteProfile.id) : undefined;
+  const resolvedUserId = typeof userId === 'number' ? userId : (derivedRemoteId || currentUserId);
+  const isSelfByUuid = !!userUid && userUid === session?.user?.id;
+  const isSelfById = resolvedUserId === currentUserId;
+  const isSelf = isSelfByUuid || isSelfById;
+  const user = isSelf
     ? { id: currentUserId, name: profile.name || 'You', avatar: profile.initials || 'ME', activities: profile.activities || [], bio: profile.bio || 'This is you.', sessions: 0, skill: 'Intermediate', points: 0 }
-    : { id: userId, name: `Member ${String(userId).slice(0, 4)}`, avatar: '👥', activities: ['running'], bio: 'Discovering the world of sports.', sessions: 0, skill: 'Beginner', points: 100 };
+    : remoteProfile
+      ? {
+          id: derivedRemoteId || resolvedUserId,
+          name: remoteProfile.name,
+          avatar: (remoteProfile.name || remoteProfile.username || 'U').slice(0, 2).toUpperCase(),
+          activities: remoteProfile.activities || [],
+          bio: remoteProfile.bio,
+          sessions: 0,
+          skill: remoteProfile.city ? `Based in ${remoteProfile.city}` : 'Member',
+          points: 100,
+        }
+      : { id: resolvedUserId, name: `Member ${String(resolvedUserId).slice(0, 4)}`, avatar: '👥', activities: ['running'], bio: 'Discovering the world of sports.', sessions: 0, skill: 'Beginner', points: 100 };
 
   const profileVisibility = useAppStore((s) => s.profileVisibility[user.id] || 'public');
   const canMessageUser = useAppStore((s) => s.canMessageUser);
@@ -168,7 +239,9 @@ export function UserDetailsScreen({ navigation, route }: any) {
             <Syne size={24} style={{ color: t.text }}>{user.name}</Syne>
 
           </View>
-          <Sans size={14} color={t.textMute}>{user.sessions} sessions · {user.skill}</Sans>
+          <Sans size={14} color={t.textMute}>
+            {loadingRemote ? 'Loading profile...' : `${user.sessions} sessions · ${user.skill}`}
+          </Sans>
           <View style={{ marginTop: 8, backgroundColor: profileVisibility === 'public' ? t.surface : t.text, paddingHorizontal: 8, paddingVertical: 4, borderWidth: 1, borderColor: profileVisibility === 'public' ? t.border : t.text }}>
             <Sans size={10} weight="700" color={profileVisibility === 'public' ? t.textSub : t.bg}>
               {profileVisibility === 'public' ? 'Public Account' : 'Private Account'}
@@ -221,7 +294,7 @@ export function UserDetailsScreen({ navigation, route }: any) {
         ) : null}
 
         <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
-          <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>About {user.name.split(' ')[0]}</Syne>
+          <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>About {(user.name || 'Member').split(' ')[0]}</Syne>
           <Sans size={14} color={t.textSub} style={{ lineHeight: 22 }}>{user.bio}</Sans>
         </View>
 
