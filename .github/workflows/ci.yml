@@ -117,3 +117,34 @@ jobs:
           name: app-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
+
+  publish-apk-release:
+    name: Publish Latest APK Release
+    runs-on: ubuntu-latest
+    needs: [build-android]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: app-debug
+          path: ./release-artifacts
+
+      - name: Publish rolling prerelease asset
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="latest-apk"
+          FILE="./release-artifacts/app-debug.apk"
+          TITLE="Latest Android APK"
+          NOTES="Auto-updated debug APK from CI.\n\nCommit: $GITHUB_SHA"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$FILE#app-debug.apk" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --prerelease
+          else
+            gh release create "$TAG" "$FILE#app-debug.apk" --title "$TITLE" --notes "$NOTES" --prerelease
+          fi
