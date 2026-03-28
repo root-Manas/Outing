@@ -78,7 +78,7 @@ jobs:
         run: deno check --node-modules-dir=auto supabase/functions/generate-upload-url/index.ts
 
   build-android:
-    name: Build Android (Debug)
+    name: Build Android (Debug + Release)
     runs-on: ubuntu-latest
     needs: [lint-and-typecheck, edge-function-check]
     steps:
@@ -111,9 +111,64 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
 
-      - name: Upload APK artifact
+      - name: Build Android Release APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
+
+      - name: Upload Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 7
+
+  publish-apk-release:
+    name: Publish Latest APK Release
+    runs-on: ubuntu-latest
+    needs: [build-android]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    steps:
+      - name: Download Debug APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: app-debug
+          path: ./release-artifacts/debug
+
+      - name: Download Release APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: app-release
+          path: ./release-artifacts/release
+
+      - name: Publish rolling prerelease asset
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="latest-apk"
+          DEBUG_FILE="./release-artifacts/debug/app-debug.apk"
+          RELEASE_FILE="./release-artifacts/release/app-release.apk"
+          TITLE="Latest Android APKs"
+          NOTES="Auto-updated Android APKs from CI.\n\nAssets:\n- outing-debug.apk\n- outing-release.apk\n\nCommit: $GITHUB_SHA"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DEBUG_FILE#outing-debug.apk" --clobber
+            gh release upload "$TAG" "$RELEASE_FILE#outing-release.apk" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --prerelease
+          else
+            gh release create "$TAG" \
+              "$DEBUG_FILE#outing-debug.apk" \
+              "$RELEASE_FILE#outing-release.apk" \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --prerelease
+          fi
