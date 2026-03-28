@@ -66,21 +66,15 @@ jobs:
 
       - name: Dry-run database migrations (Production)
         run: |
-          supabase db push \
-            --project-ref "$SUPABASE_PROJECT_REF_PROD" \
-            --password "$SUPABASE_DB_PASSWORD_PROD" \
-            --include-all \
-            --dry-run
+          supabase link --project-ref "$SUPABASE_PROJECT_REF_PROD" --password "$SUPABASE_DB_PASSWORD_PROD"
+          supabase db push --include-all --dry-run
 
       - name: Apply database migrations (Production)
         run: |
-          supabase db push \
-            --project-ref "$SUPABASE_PROJECT_REF_PROD" \
-            --password "$SUPABASE_DB_PASSWORD_PROD" \
-            --include-all
+          supabase db push --include-all
 
       - name: Deploy Edge Function (Production)
-        run: supabase functions deploy generate-upload-url --project-ref "$SUPABASE_PROJECT_REF_PROD"
+        run: supabase functions deploy generate-upload-url
 
   build-android-production:
     name: Build Android (Production)
@@ -151,94 +145,10 @@ jobs:
           track: internal
           status: draft
 
-  build-ios-production:
-    name: Build iOS (Production)
-    runs-on: macos-latest
-    needs: [deploy-supabase-production]
-    environment: production
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v2
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Materialize app env (Production)
-        run: |
-          cat > .env <<EOF
-          APP_ENV=production
-          SUPABASE_URL=${{ secrets.SUPABASE_URL_PROD }}
-          SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY_PROD }}
-          R2_PUBLIC_URL=${{ secrets.R2_PUBLIC_URL_PROD }}
-          EOF
-
-      - name: Install CocoaPods
-        working-directory: ios
-        run: pod install
-
-      - name: Setup certificates
-        uses: apple-actions/import-codesign-certs@v2
-        with:
-          p12-file-base64: ${{ secrets.IOS_CERTIFICATE_P12 }}
-          p12-password: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-
-      - name: Setup provisioning profile
-        uses: apple-actions/download-provisioning-profiles@v2
-        with:
-          bundle-id: com.outing
-          issuer-id: ${{ secrets.APPSTORE_ISSUER_ID }}
-          api-key-id: ${{ secrets.APPSTORE_API_KEY_ID }}
-          api-private-key: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
-
-      - name: Build iOS Archive
-        working-directory: ios
-        run: |
-          xcodebuild -workspace Outing.xcworkspace \
-            -scheme Outing \
-            -configuration Release \
-            -archivePath build/Outing.xcarchive \
-            archive
-
-      - name: Export IPA
-        working-directory: ios
-        run: |
-          xcodebuild -exportArchive \
-            -archivePath build/Outing.xcarchive \
-            -exportOptionsPlist ExportOptions.plist \
-            -exportPath build/ipa
-
-      - name: Upload IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: ios-production-${{ github.ref_name }}
-          path: ios/build/ipa/
-          retention-days: 90
-
-      # Upload to App Store Connect
-      - name: Upload to App Store Connect
-        if: ${{ env.APPSTORE_API_KEY_ID != '' }}
-        env:
-          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
-          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
-        run: |
-          xcrun altool --upload-app \
-            --type ios \
-            --file ios/build/ipa/Outing.ipa \
-            --apiKey ${{ env.APPSTORE_API_KEY_ID }} \
-            --apiIssuer ${{ env.APPSTORE_ISSUER_ID }}
-
   create-release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
-    needs: [build-android-production, build-ios-production]
+    needs: [build-android-production]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write

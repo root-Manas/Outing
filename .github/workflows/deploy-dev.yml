@@ -61,21 +61,15 @@ jobs:
 
       - name: Dry-run database migrations (Dev)
         run: |
-          supabase db push \
-            --project-ref "$SUPABASE_PROJECT_REF_DEV" \
-            --password "$SUPABASE_DB_PASSWORD_DEV" \
-            --include-all \
-            --dry-run
+          supabase link --project-ref "$SUPABASE_PROJECT_REF_DEV" --password "$SUPABASE_DB_PASSWORD_DEV"
+          supabase db push --include-all --dry-run
 
       - name: Apply database migrations (Dev)
         run: |
-          supabase db push \
-            --project-ref "$SUPABASE_PROJECT_REF_DEV" \
-            --password "$SUPABASE_DB_PASSWORD_DEV" \
-            --include-all
+          supabase db push --include-all
 
       - name: Deploy Edge Function (Dev)
-        run: supabase functions deploy generate-upload-url --project-ref "$SUPABASE_PROJECT_REF_DEV"
+        run: supabase functions deploy generate-upload-url
 
   build-android-dev:
     name: Build Android (Dev)
