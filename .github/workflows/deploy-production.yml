@@ -3,6 +3,7 @@ name: Deploy Production
 
 on:
   push:
+    branches: [main]
     tags:
       - 'v*'
   workflow_dispatch:
@@ -40,12 +41,52 @@ jobs:
         run: pnpm run typecheck
 
       - name: Run tests
-        run: pnpm run test -- --ci
+        run: pnpm run test --ci
+
+  deploy-supabase-production:
+    name: Deploy DB + Edge Function (Production)
+    runs-on: ubuntu-latest
+    needs: [validate]
+    environment: production
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_PROJECT_REF_PROD: ${{ secrets.SUPABASE_PROJECT_REF_PROD }}
+      SUPABASE_DB_PASSWORD_PROD: ${{ secrets.SUPABASE_DB_PASSWORD_PROD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Validate required Supabase secrets
+        run: |
+          [ -n "$SUPABASE_ACCESS_TOKEN" ] || (echo "Missing SUPABASE_ACCESS_TOKEN" && exit 1)
+          [ -n "$SUPABASE_PROJECT_REF_PROD" ] || (echo "Missing SUPABASE_PROJECT_REF_PROD" && exit 1)
+          [ -n "$SUPABASE_DB_PASSWORD_PROD" ] || (echo "Missing SUPABASE_DB_PASSWORD_PROD" && exit 1)
+
+      - name: Dry-run database migrations (Production)
+        run: |
+          supabase db push \
+            --project-ref "$SUPABASE_PROJECT_REF_PROD" \
+            --password "$SUPABASE_DB_PASSWORD_PROD" \
+            --include-all \
+            --dry-run
+
+      - name: Apply database migrations (Production)
+        run: |
+          supabase db push \
+            --project-ref "$SUPABASE_PROJECT_REF_PROD" \
+            --password "$SUPABASE_DB_PASSWORD_PROD" \
+            --include-all
+
+      - name: Deploy Edge Function (Production)
+        run: supabase functions deploy generate-upload-url --project-ref "$SUPABASE_PROJECT_REF_PROD"
 
   build-android-production:
     name: Build Android (Production)
     runs-on: ubuntu-latest
-    needs: [validate]
+    needs: [deploy-supabase-production]
     environment: production
     steps:
       - uses: actions/checkout@v4
@@ -70,6 +111,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Materialize app env (Production)
+        run: |
+          cat > .env <<EOF
+          APP_ENV=production
+          SUPABASE_URL=${{ secrets.SUPABASE_URL_PROD }}
+          SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY_PROD }}
+          R2_PUBLIC_URL=${{ secrets.R2_PUBLIC_URL_PROD }}
+          EOF
+
       - name: Decode Keystore
         run: |
           echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/app/release.keystore
@@ -91,10 +141,12 @@ jobs:
 
       # Upload to Google Play Store (Internal Track)
       - name: Upload to Google Play
-        if: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT != '' }}
+        if: ${{ env.GOOGLE_PLAY_SERVICE_ACCOUNT != '' }}
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT }}
         uses: r0adkll/upload-google-play@v1
         with:
-          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT }}
+          serviceAccountJsonPlainText: ${{ env.GOOGLE_PLAY_SERVICE_ACCOUNT }}
           packageName: com.outing
           releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
           track: internal
@@ -103,7 +155,7 @@ jobs:
   build-ios-production:
     name: Build iOS (Production)
     runs-on: macos-latest
-    needs: [validate]
+    needs: [deploy-supabase-production]
     environment: production
     steps:
       - uses: actions/checkout@v4
@@ -119,6 +171,15 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Materialize app env (Production)
+        run: |
+          cat > .env <<EOF
+          APP_ENV=production
+          SUPABASE_URL=${{ secrets.SUPABASE_URL_PROD }}
+          SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY_PROD }}
+          R2_PUBLIC_URL=${{ secrets.R2_PUBLIC_URL_PROD }}
+          EOF
 
       - name: Install CocoaPods
         working-directory: ios
@@ -164,18 +225,22 @@ jobs:
 
       # Upload to App Store Connect
       - name: Upload to App Store Connect
-        if: ${{ secrets.APPSTORE_API_KEY_ID != '' }}
+        if: ${{ env.APPSTORE_API_KEY_ID != '' }}
+        env:
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
         run: |
           xcrun altool --upload-app \
             --type ios \
             --file ios/build/ipa/Outing.ipa \
-            --apiKey ${{ secrets.APPSTORE_API_KEY_ID }} \
-            --apiIssuer ${{ secrets.APPSTORE_ISSUER_ID }}
+            --apiKey ${{ env.APPSTORE_API_KEY_ID }} \
+            --apiIssuer ${{ env.APPSTORE_ISSUER_ID }}
 
   create-release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
     needs: [build-android-production, build-ios-production]
+    if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
     steps:

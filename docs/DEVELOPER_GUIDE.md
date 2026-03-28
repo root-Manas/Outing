@@ -62,3 +62,13 @@ Actions:
 - `pnpm dlx supabase db push`
 3. Deploy function updates:
 - `pnpm dlx supabase functions deploy generate-upload-url`
+
+## Environment-Aware Setup
+1. Local app env:
+- copy `.env.example` -> `.env`
+- use only one environment's keys at a time (`development` OR `staging` OR `production`)
+2. EAS profiles:
+- `eas.json` has `development`, `preview` (staging), and `production` profiles.
+3. Branch promotion:
+- `dev` -> `staging` -> `main`
+- each branch deploys to its matching Supabase project and app env.

@@ -1,0 +1,126 @@
+# Deploy to Development environment
+name: Deploy Dev
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+env:
+  APP_ENV: development
+
+jobs:
+  validate:
+    name: Validate Dev Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v2
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run lint
+        run: pnpm run lint
+
+      - name: Run TypeScript check
+        run: pnpm run typecheck
+
+      - name: Run tests
+        run: pnpm run test --ci
+
+  deploy-supabase-dev:
+    name: Deploy DB + Edge Function (Dev)
+    runs-on: ubuntu-latest
+    needs: [validate]
+    environment: development
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_PROJECT_REF_DEV: ${{ secrets.SUPABASE_PROJECT_REF_DEV }}
+      SUPABASE_DB_PASSWORD_DEV: ${{ secrets.SUPABASE_DB_PASSWORD_DEV }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Validate required Supabase secrets
+        run: |
+          [ -n "$SUPABASE_ACCESS_TOKEN" ] || (echo "Missing SUPABASE_ACCESS_TOKEN" && exit 1)
+          [ -n "$SUPABASE_PROJECT_REF_DEV" ] || (echo "Missing SUPABASE_PROJECT_REF_DEV" && exit 1)
+          [ -n "$SUPABASE_DB_PASSWORD_DEV" ] || (echo "Missing SUPABASE_DB_PASSWORD_DEV" && exit 1)
+
+      - name: Dry-run database migrations (Dev)
+        run: |
+          supabase db push \
+            --project-ref "$SUPABASE_PROJECT_REF_DEV" \
+            --password "$SUPABASE_DB_PASSWORD_DEV" \
+            --include-all \
+            --dry-run
+
+      - name: Apply database migrations (Dev)
+        run: |
+          supabase db push \
+            --project-ref "$SUPABASE_PROJECT_REF_DEV" \
+            --password "$SUPABASE_DB_PASSWORD_DEV" \
+            --include-all
+
+      - name: Deploy Edge Function (Dev)
+        run: supabase functions deploy generate-upload-url --project-ref "$SUPABASE_PROJECT_REF_DEV"
+
+  build-android-dev:
+    name: Build Android (Dev)
+    runs-on: ubuntu-latest
+    needs: [deploy-supabase-dev]
+    environment: development
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v2
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Materialize app env (Dev)
+        run: |
+          cat > .env <<EOF
+          APP_ENV=development
+          SUPABASE_URL=${{ secrets.SUPABASE_URL_DEV }}
+          SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY_DEV }}
+          R2_PUBLIC_URL=${{ secrets.R2_PUBLIC_URL_DEV }}
+          EOF
+
+      - name: Build Android Debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Upload Dev APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-dev-${{ github.sha }}
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14

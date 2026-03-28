@@ -32,16 +32,6 @@ const formatCommentTime = (ts: number) => {
   return `${Math.floor(hours / 24)}d`;
 };
 
-const inferMediaKind = (mimeType?: string | null, uri?: string | null): Exclude<ComposerMediaKind, null> | null => {
-  const mime = (mimeType || '').toLowerCase();
-  if (mime.startsWith('image/')) return 'image';
-  if (mime.startsWith('video/')) return 'video';
-  const value = (uri || '').toLowerCase();
-  if (/\.(jpg|jpeg|png|webp|gif)$/.test(value)) return 'image';
-  if (/\.(mp4|mov|m4v|webm)$/.test(value)) return 'video';
-  return null;
-};
-
 const stableIdFromString = (value: string): number => {
   let hash = 0;
   for (let i = 0; i < value.length; i += 1) {
