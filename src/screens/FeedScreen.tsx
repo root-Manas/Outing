@@ -129,7 +129,7 @@ export function FeedScreen({ route, navigation }: any) {
     setRefreshing(true);
     try {
       await syncBackendData({ force: true });
-      await fetchFeed();
+      await fetchFeed(undefined, undefined, { force: true });
     } finally {
       setRefreshing(false);
     }

@@ -396,8 +396,8 @@ interface AppState {
   getMyPendingOutings: () => Outing[];
   getMyHostedOutings: () => Outing[];
   getMyPastOutings: () => Outing[];
-  fetchFeed: (lat?: number, lng?: number) => Promise<void>;
-  fetchNearbyOutings: (lat: number, lng: number, radius_m?: number) => Promise<void>;
+  fetchFeed: (lat?: number, lng?: number, options?: { force?: boolean }) => Promise<void>;
+  fetchNearbyOutings: (lat: number, lng: number, radius_m?: number, options?: { force?: boolean }) => Promise<void>;
   signUpWithEmailPassword: (payload: { firstName: string; lastName: string; email: string; password: string }) => Promise<AuthResult>;
   signInWithEmailPassword: (email: string, password: string) => Promise<AuthResult>;
   signInWithOAuth: (provider: 'google') => Promise<{ error: string | null; errorCode: AuthErrorCode | null; url: string | null }>;
@@ -436,6 +436,14 @@ const nextId = () => {
 let syncBackendInFlight: Promise<void> | null = null;
 let lastBackendSyncAt = 0;
 const MIN_SYNC_INTERVAL_MS = 1500;
+let feedFetchInFlight: Promise<void> | null = null;
+let lastFeedFetchAt = 0;
+let lastFeedFetchKey = '';
+const MIN_FEED_FETCH_INTERVAL_MS = 15000;
+let nearbyFetchInFlight: Promise<void> | null = null;
+let lastNearbyFetchAt = 0;
+let lastNearbyFetchKey = '';
+const MIN_NEARBY_FETCH_INTERVAL_MS = 20000;
 let chatSyncInFlight: Promise<void> | null = null;
 let lastChatSyncAt = 0;
 const MIN_CHAT_SYNC_INTERVAL_MS = 15000;
@@ -2238,79 +2246,111 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     }).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   },
 
-  fetchFeed: async (lat, lng) => {
+  fetchFeed: async (lat, lng, options) => {
     const sessionUserId = get().session?.user?.id;
     if (!sessionUserId) return;
+    const force = !!options?.force;
+    const key = `${sessionUserId}:${lat ?? 'na'}:${lng ?? 'na'}`;
+    const now = Date.now();
+    if (feedFetchInFlight) {
+      await feedFetchInFlight;
+      return;
+    }
+    if (!force && key === lastFeedFetchKey && now - lastFeedFetchAt < MIN_FEED_FETCH_INTERVAL_MS && get().posts.length > 0) {
+      return;
+    }
 
-    let { data, error } = await withAuthRetry(() => supabase.rpc('get_feed_v1', {
-      p_user_id: sessionUserId,
-      p_lat: lat || null,
-      p_lng: lng || null,
-      p_radius_m: 20000,
-    }));
-    if (error && (error as any).code === 'PGRST202') {
-      const fallback = await supabase.rpc('get_feed', {
+    feedFetchInFlight = (async () => {
+      let { data, error } = await withAuthRetry(() => supabase.rpc('get_feed_v1', {
         p_user_id: sessionUserId,
         p_lat: lat || null,
         p_lng: lng || null,
         p_radius_m: 20000,
-      });
-      data = fallback.data as any;
-      error = fallback.error as any;
-    }
+      }));
+      if (error && (error as any).code === 'PGRST202') {
+        const fallback = await supabase.rpc('get_feed', {
+          p_user_id: sessionUserId,
+          p_lat: lat || null,
+          p_lng: lng || null,
+          p_radius_m: 20000,
+        });
+        data = fallback.data as any;
+        error = fallback.error as any;
+      }
 
-    if (error) {
-      console.error('Error fetching feed:', error);
-      return;
-    }
+      if (error) {
+        console.error('Error fetching feed:', error);
+        return;
+      }
 
-    if (data) {
-      const existingById = new Map(get().posts.map((post) => [post.id, post]));
-      const mappedPosts: Post[] = data.map((p: any) => {
-        const existing = existingById.get(p.id);
-        return {
-        id: p.id,
-        authorUserId: p.user_id,
-        user: p.author_name,
-        avatar: p.author_name?.substring(0, 2).toUpperCase() || 'ME',
-        avatarUrl: normalizeMediaUrl(p.author_avatar_url),
-        activity: p.activity_id,
-        time: new Date(p.created_at).toLocaleDateString(),
-        text: p.text,
-        likes: existing?.likes ?? 0,
-        comments: existing?.comments ?? 0,
-        location: p.location_name,
-        mediaUrl: normalizeMediaUrl(p.media_url),
-        mediaKind: p.media_kind,
-        outingId: p.outing_id,
-        };
-      });
-      set({ posts: mappedPosts });
+      if (data) {
+        const existingById = new Map(get().posts.map((post) => [post.id, post]));
+        const mappedPosts: Post[] = data.map((p: any) => {
+          const existing = existingById.get(p.id);
+          return {
+            id: p.id,
+            authorUserId: p.user_id,
+            user: p.author_name,
+            avatar: p.author_name?.substring(0, 2).toUpperCase() || 'ME',
+            avatarUrl: normalizeMediaUrl(p.author_avatar_url),
+            activity: p.activity_id,
+            time: new Date(p.created_at).toLocaleDateString(),
+            text: p.text,
+            likes: existing?.likes ?? 0,
+            comments: existing?.comments ?? 0,
+            location: p.location_name,
+            mediaUrl: normalizeMediaUrl(p.media_url),
+            mediaKind: p.media_kind,
+            outingId: p.outing_id,
+          };
+        });
+        set({ posts: mappedPosts });
+      }
+      lastFeedFetchKey = key;
+      lastFeedFetchAt = Date.now();
+    })();
+
+    try {
+      await feedFetchInFlight;
+    } finally {
+      feedFetchInFlight = null;
     }
   },
 
-  fetchNearbyOutings: async (lat, lng, radius_m = 10000) => {
-    let { data, error } = await supabase.rpc('get_nearby_outings_v1', {
-      lat,
-      lng,
-      radius_m,
-    });
-    if (error && (error as any).code === 'PGRST202') {
-      const fallback = await supabase.rpc('get_nearby_outings', {
+  fetchNearbyOutings: async (lat, lng, radius_m = 10000, options) => {
+    const force = !!options?.force;
+    const key = `${lat}:${lng}:${radius_m}`;
+    const now = Date.now();
+    if (nearbyFetchInFlight) {
+      await nearbyFetchInFlight;
+      return;
+    }
+    if (!force && key === lastNearbyFetchKey && now - lastNearbyFetchAt < MIN_NEARBY_FETCH_INTERVAL_MS && get().outings.length > 0) {
+      return;
+    }
+
+    nearbyFetchInFlight = (async () => {
+      let { data, error } = await supabase.rpc('get_nearby_outings_v1', {
         lat,
         lng,
         radius_m,
       });
-      data = fallback.data as any;
-      error = fallback.error as any;
-    }
+      if (error && (error as any).code === 'PGRST202') {
+        const fallback = await supabase.rpc('get_nearby_outings', {
+          lat,
+          lng,
+          radius_m,
+        });
+        data = fallback.data as any;
+        error = fallback.error as any;
+      }
 
-    if (error) {
-      console.error('Error fetching nearby outings:', error);
-      return;
-    }
+      if (error) {
+        console.error('Error fetching nearby outings:', error);
+        return;
+      }
 
-    if (data) {
+      if (data) {
         const mappedOutings: Outing[] = data.map((o: any) => {
           const parsed = parseOutingDescription(o.description);
           const hostUserId = typeof o.host_id === 'string' ? o.host_id : '';
@@ -2337,7 +2377,16 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             hostUserId: hostUserId || undefined,
           };
       });
-      set({ outings: [...mappedOutings, ...get().outings] }); // Merge with local for now
+        set({ outings: [...mappedOutings, ...get().outings] }); // Merge with local for now
+      }
+      lastNearbyFetchKey = key;
+      lastNearbyFetchAt = Date.now();
+    })();
+
+    try {
+      await nearbyFetchInFlight;
+    } finally {
+      nearbyFetchInFlight = null;
     }
   },
 
