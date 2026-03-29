@@ -22,6 +22,10 @@ interface RemoteProfile {
   activities: string[];
 }
 
+const USER_PUBLIC_PROFILE_TTL_MS = 5 * 60 * 1000;
+const userPublicProfileCache = new Map<string, { at: number; value: RemoteProfile | null }>();
+const userPublicProfileInFlight = new Map<string, Promise<RemoteProfile | null>>();
+
 export function UserDetailsScreen({ navigation, route }: any) {
   const { t } = useTheme();
   const { userId, userUid } = route.params || {};
@@ -39,25 +43,44 @@ export function UserDetailsScreen({ navigation, route }: any) {
       setLoadingRemote(false);
       return;
     }
+    const cached = userPublicProfileCache.get(uid);
+    if (cached && Date.now() - cached.at < USER_PUBLIC_PROFILE_TTL_MS) {
+      setRemoteProfile(cached.value);
+      setLoadingRemote(false);
+      return;
+    }
+
     setLoadingRemote(true);
     (async () => {
-      const { data, error } = await supabase.rpc('get_user_profile_public_v1', { p_user_id: uid });
-      if (cancelled) return;
-      if (error || !Array.isArray(data) || data.length === 0) {
-        setRemoteProfile(null);
-        setLoadingRemote(false);
-        return;
+      let request = userPublicProfileInFlight.get(uid);
+      if (!request) {
+        request = (async () => {
+          const { data, error } = await supabase.rpc('get_user_profile_public_v1', { p_user_id: uid });
+          if (error || !Array.isArray(data) || data.length === 0) return null;
+          const row = data[0] as any;
+          return {
+            id: uid,
+            name: row?.name || row?.username || 'Member',
+            username: row?.username || 'member',
+            city: row?.city || '',
+            bio: row?.bio || 'No bio yet.',
+            avatarUrl: row?.avatar_url || '',
+            activities: Array.isArray(row?.activities) ? row.activities : [],
+          } as RemoteProfile;
+        })();
+        userPublicProfileInFlight.set(uid, request);
       }
-      const row = data[0] as any;
-      setRemoteProfile({
-        id: uid,
-        name: row?.name || row?.username || 'Member',
-        username: row?.username || 'member',
-        city: row?.city || '',
-        bio: row?.bio || 'No bio yet.',
-        avatarUrl: row?.avatar_url || '',
-        activities: Array.isArray(row?.activities) ? row.activities : [],
-      });
+      const fetched = await request;
+      if (userPublicProfileInFlight.get(uid) === request) {
+        userPublicProfileInFlight.delete(uid);
+      }
+      if (cancelled) return;
+      userPublicProfileCache.set(uid, { at: Date.now(), value: fetched });
+      if (userPublicProfileCache.size > 100) {
+        const firstKey = userPublicProfileCache.keys().next().value;
+        if (firstKey) userPublicProfileCache.delete(firstKey);
+      }
+      setRemoteProfile(fetched);
       setLoadingRemote(false);
     })();
     return () => {
