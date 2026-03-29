@@ -435,7 +435,9 @@ const nextId = () => {
 
 let syncBackendInFlight: Promise<void> | null = null;
 let lastBackendSyncAt = 0;
-const MIN_SYNC_INTERVAL_MS = 1500;
+const MIN_SYNC_INTERVAL_MS = 8000;
+let backendSyncTrailingTimer: ReturnType<typeof setTimeout> | null = null;
+let backendSyncPending = false;
 let feedFetchInFlight: Promise<void> | null = null;
 let lastFeedFetchAt = 0;
 let lastFeedFetchKey = '';
@@ -446,7 +448,9 @@ let lastNearbyFetchKey = '';
 const MIN_NEARBY_FETCH_INTERVAL_MS = 20000;
 let chatSyncInFlight: Promise<void> | null = null;
 let lastChatSyncAt = 0;
-const MIN_CHAT_SYNC_INTERVAL_MS = 15000;
+const MIN_CHAT_SYNC_INTERVAL_MS = 20000;
+let chatSyncTrailingTimer: ReturnType<typeof setTimeout> | null = null;
+let chatSyncPending = false;
 let chatRealtimeChannel: any | null = null;
 let chatRealtimeSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let chatMessagesRpcAvailable: boolean | null = null;
@@ -2588,7 +2592,20 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       await chatSyncInFlight;
       return;
     }
-    if (!force && now - lastChatSyncAt < MIN_CHAT_SYNC_INTERVAL_MS) return;
+    if (!force && now - lastChatSyncAt < MIN_CHAT_SYNC_INTERVAL_MS) {
+      chatSyncPending = true;
+      if (!chatSyncTrailingTimer) {
+        const waitMs = Math.max(300, MIN_CHAT_SYNC_INTERVAL_MS - (now - lastChatSyncAt));
+        chatSyncTrailingTimer = setTimeout(() => {
+          chatSyncTrailingTimer = null;
+          if (!chatSyncPending) return;
+          chatSyncPending = false;
+          void get().syncChatData({ force: true });
+        }, waitMs);
+      }
+      return;
+    }
+    chatSyncPending = false;
 
     chatSyncInFlight = (async () => {
       const state = get();
@@ -2779,7 +2796,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           if (!row || !Number.isFinite(messageId) || !Number.isFinite(conversationId) || looksEncrypted) {
             if (chatRealtimeSyncTimer) clearTimeout(chatRealtimeSyncTimer);
             chatRealtimeSyncTimer = setTimeout(() => {
-              void get().syncChatData({ force: true });
+              void get().syncChatData();
             }, 800);
             return;
           }
@@ -2830,7 +2847,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           if (!matched) {
             if (chatRealtimeSyncTimer) clearTimeout(chatRealtimeSyncTimer);
             chatRealtimeSyncTimer = setTimeout(() => {
-              void get().syncChatData({ force: true });
+              void get().syncChatData();
             }, 800);
           }
         },
@@ -2843,6 +2860,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       clearTimeout(chatRealtimeSyncTimer);
       chatRealtimeSyncTimer = null;
     }
+    if (chatSyncTrailingTimer) {
+      clearTimeout(chatSyncTrailingTimer);
+      chatSyncTrailingTimer = null;
+    }
+    chatSyncPending = false;
     if (chatRealtimeChannel) {
       void supabase.removeChannel(chatRealtimeChannel);
       chatRealtimeChannel = null;
@@ -2856,7 +2878,20 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       await syncBackendInFlight;
       return;
     }
-    if (!force && now - lastBackendSyncAt < MIN_SYNC_INTERVAL_MS) return;
+    if (!force && now - lastBackendSyncAt < MIN_SYNC_INTERVAL_MS) {
+      backendSyncPending = true;
+      if (!backendSyncTrailingTimer) {
+        const waitMs = Math.max(300, MIN_SYNC_INTERVAL_MS - (now - lastBackendSyncAt));
+        backendSyncTrailingTimer = setTimeout(() => {
+          backendSyncTrailingTimer = null;
+          if (!backendSyncPending) return;
+          backendSyncPending = false;
+          void get().syncBackendData({ force: true });
+        }, waitMs);
+      }
+      return;
+    }
+    backendSyncPending = false;
 
     syncBackendInFlight = (async () => {
       const state = get();
@@ -3110,6 +3145,31 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
 
   resetStore: () => {
+    if (backendSyncTrailingTimer) {
+      clearTimeout(backendSyncTrailingTimer);
+      backendSyncTrailingTimer = null;
+    }
+    backendSyncPending = false;
+    if (chatSyncTrailingTimer) {
+      clearTimeout(chatSyncTrailingTimer);
+      chatSyncTrailingTimer = null;
+    }
+    chatSyncPending = false;
+    if (chatRealtimeSyncTimer) {
+      clearTimeout(chatRealtimeSyncTimer);
+      chatRealtimeSyncTimer = null;
+    }
+    syncBackendInFlight = null;
+    chatSyncInFlight = null;
+    feedFetchInFlight = null;
+    nearbyFetchInFlight = null;
+    lastBackendSyncAt = 0;
+    lastChatSyncAt = 0;
+    lastFeedFetchAt = 0;
+    lastFeedFetchKey = '';
+    lastNearbyFetchAt = 0;
+    lastNearbyFetchKey = '';
+
     set({
       currentUserId: 1,
       currentUserUid: null,

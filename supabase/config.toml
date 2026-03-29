@@ -1,0 +1,4 @@
+# Supabase project configuration
+
+[functions.generate-upload-url]
+verify_jwt = false

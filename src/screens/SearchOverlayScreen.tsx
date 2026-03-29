@@ -20,6 +20,10 @@ interface SearchPerson {
   activities: string[];
 }
 
+const PEOPLE_SEARCH_CACHE_TTL_MS = 2 * 60 * 1000;
+const peopleSearchCache = new Map<string, { at: number; rows: SearchPerson[] }>();
+const peopleSearchInFlight = new Map<string, Promise<SearchPerson[]>>();
+
 export function SearchOverlayScreen({ navigation }: any) {
   const { t } = useTheme();
   const insets = useSafeAreaInsets();
@@ -55,21 +59,27 @@ export function SearchOverlayScreen({ navigation }: any) {
       setPeopleLoading(false);
       return;
     }
+
+    const cached = peopleSearchCache.get(normalized);
+    const isFresh = !!cached && (Date.now() - cached.at < PEOPLE_SEARCH_CACHE_TTL_MS);
+    if (isFresh) {
+      setPeopleResults(cached!.rows);
+      setPeopleLoading(false);
+      return;
+    }
     setPeopleLoading(true);
-    const timer = setTimeout(async () => {
-      const { data, error } = await supabase.rpc('search_users_v1', {
-        p_query: normalized,
-        p_limit: 25,
-      });
-      if (cancelled) return;
-      if (error) {
-        setPeopleResults([]);
-        setPeopleLoading(false);
-        return;
-      }
-      const mapped = Array.isArray(data) ? data : [];
-      setPeopleResults(
-        mapped.map((item: any) => ({
+
+    const fetchPeople = async (): Promise<SearchPerson[]> => {
+      const existing = peopleSearchInFlight.get(normalized);
+      if (existing) return existing;
+      const next = (async () => {
+        const { data, error } = await supabase.rpc('search_users_v1', {
+          p_query: normalized,
+          p_limit: 25,
+        });
+        if (error) return [];
+        const mapped = Array.isArray(data) ? data : [];
+        return mapped.map((item: any) => ({
           id: String(item.id),
           name: item.name || null,
           username: item.username || null,
@@ -77,8 +87,26 @@ export function SearchOverlayScreen({ navigation }: any) {
           bio: item.bio || null,
           avatar_url: item.avatar_url || null,
           activities: Array.isArray(item.activities) ? item.activities : [],
-        })),
-      );
+        })) as SearchPerson[];
+      })();
+      peopleSearchInFlight.set(normalized, next);
+      try {
+        return await next;
+      } finally {
+        peopleSearchInFlight.delete(normalized);
+      }
+    };
+
+    const timer = setTimeout(async () => {
+      if (cancelled) return;
+      const rows = await fetchPeople();
+      if (cancelled) return;
+      peopleSearchCache.set(normalized, { at: Date.now(), rows });
+      if (peopleSearchCache.size > 40) {
+        const firstKey = peopleSearchCache.keys().next().value;
+        if (firstKey) peopleSearchCache.delete(firstKey);
+      }
+      setPeopleResults(rows);
       setPeopleLoading(false);
     }, 260);
 
