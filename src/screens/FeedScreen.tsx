@@ -7,7 +7,7 @@ import { NeoBtn } from '../components/NeoBtn';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { ActTag } from '../components/Tags';
-import { useAppStore, FeedComment, Post } from '../store/appStore';
+import { useAppStore, FeedComment, Post, stableUserIdFromUuid } from '../store/appStore';
 import { uploadMedia } from '../services/uploadService';
 import { Validation } from '../services/validation';
 import { launchImageLibrary } from 'react-native-image-picker';
@@ -30,14 +30,6 @@ const formatCommentTime = (ts: number) => {
   const hours = Math.floor(mins / 60);
   if (hours < 24) return `${hours}h`;
   return `${Math.floor(hours / 24)}d`;
-};
-
-const stableIdFromString = (value: string): number => {
-  let hash = 0;
-  for (let i = 0; i < value.length; i += 1) {
-    hash = ((hash * 31) + value.charCodeAt(i)) | 0;
-  }
-  return Math.abs(hash) + 1000;
 };
 
 /* ═══════════════════════════════════════════════════════════════════════ */
@@ -410,7 +402,7 @@ export function FeedScreen({ route, navigation }: any) {
             post.user === profile.name;
           const commentCount = Math.max(post.comments || 0, (commentsByPost[post.id] || []).length);
           const likeCount = Math.max(0, post.likes || 0);
-          const authorScreenId = post.authorUserId ? stableIdFromString(post.authorUserId) : null;
+          const authorScreenId = post.authorUserId ? stableUserIdFromUuid(post.authorUserId) : null;
 
           // Only show tagged outing if the post explicitly tagged one
           const taggedOuting = post.outingId ? visibleOutings.find((o) => o.id === post.outingId) || null : null;
@@ -423,6 +415,10 @@ export function FeedScreen({ route, navigation }: any) {
                 onPress={() => {
                   if (isOwnPost) {
                     navigation.navigate('Main', { screen: 'MeTab' });
+                    return;
+                  }
+                  if (post.authorUserId) {
+                    navigation.navigate('UserDetails', { userUid: post.authorUserId, userId: authorScreenId });
                     return;
                   }
                   if (authorScreenId) navigation.navigate('UserDetails', { userId: authorScreenId });

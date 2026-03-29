@@ -66,6 +66,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const { outingId } = route.params || {};
 
   const currentUserId = useAppStore((s) => s.currentUserId);
+  const currentUserUid = useAppStore((s) => s.currentUserUid);
   const profile = useAppStore((s) => s.profile);
   const outing = useAppStore((s) => s.outings.find((item) => item.id === outingId));
   const getOutingStatus = useAppStore((s) => s.getOutingStatus);
@@ -102,7 +103,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const status = outing ? getOutingStatus(outing.id, currentUserId) : null;
   const invited = outing ? isUserInvited(outing.id, currentUserId) : false;
   const pendingRequests = outing ? getPendingOutingRequests(outing.id) : [];
-  const isHost = outing ? outing.createdBy === currentUserId : false;
+  const isHost = outing ? (outing.createdBy === currentUserId || (!!outing.hostUserId && outing.hostUserId === currentUserUid)) : false;
 
   const participantMap = outing ? (outingParticipants[outing.id] || {}) : {};
   const confirmedIds = Object.entries(participantMap)
@@ -213,8 +214,12 @@ export function OutingDetailsScreen({ navigation, route }: any) {
 
   const onOrganizerPress = () => {
     if (!outing) return;
-    if (outing.createdBy === currentUserId) {
+    if (outing.createdBy === currentUserId || (!!outing.hostUserId && outing.hostUserId === currentUserUid)) {
       navigation.navigate('Main', { screen: 'MeTab' });
+      return;
+    }
+    if (outing.hostUserId) {
+      navigation.navigate('UserDetails', { userUid: outing.hostUserId, userId: outing.createdBy });
       return;
     }
     navigation.navigate('UserDetails', { userId: outing.createdBy });
@@ -331,7 +336,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
               </View>
             </Pressable>
             {!isHost ? (
-              <NeoBtn small invert onPress={() => navigateToChatThread(navigation, outing.createdBy)}>Contact</NeoBtn>
+              <NeoBtn small invert onPress={() => navigateToChatThread(navigation, outing.hostUserId || outing.createdBy)}>Contact</NeoBtn>
             ) : null}
           </View>
         </View>

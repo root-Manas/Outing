@@ -8,17 +8,9 @@ import { ActTag } from '../../components/Tags';
 import { sp } from '../../theme/tokens';
 
 import { CustomPrompt } from '../../components/CustomPrompt';
-import { useAppStore } from '../../store/appStore';
+import { stableUserIdFromUuid, useAppStore } from '../../store/appStore';
 import { navigateToChatThread } from '../../navigation/routeHelpers';
 import { supabase } from '../../services/supabaseClient';
-
-const stableIdFromString = (value: string): number => {
-  let hash = 0;
-  for (let i = 0; i < value.length; i += 1) {
-    hash = ((hash * 31) + value.charCodeAt(i)) | 0;
-  }
-  return Math.abs(hash) + 1000;
-};
 
 interface RemoteProfile {
   id: string;
@@ -73,8 +65,11 @@ export function UserDetailsScreen({ navigation, route }: any) {
     };
   }, [session?.user?.id, userUid]);
 
-  const derivedRemoteId = remoteProfile ? stableIdFromString(remoteProfile.id) : undefined;
-  const resolvedUserId = typeof userId === 'number' ? userId : (derivedRemoteId || currentUserId);
+  const routeUid = typeof userUid === 'string' ? userUid : '';
+  const derivedRemoteId = remoteProfile ? stableUserIdFromUuid(remoteProfile.id) : undefined;
+  const resolvedUserId = typeof userId === 'number'
+    ? userId
+    : (derivedRemoteId || (routeUid ? stableUserIdFromUuid(routeUid) : currentUserId));
   const isSelfByUuid = !!userUid && userUid === session?.user?.id;
   const isSelfById = resolvedUserId === currentUserId;
   const isSelf = isSelfByUuid || isSelfById;
@@ -124,7 +119,7 @@ export function UserDetailsScreen({ navigation, route }: any) {
 
   const onPrimaryAction = () => {
     if (canMessage) {
-      navigateToChatThread(navigation, user.id);
+      navigateToChatThread(navigation, routeUid || user.id);
       return;
     }
     const result = requestChat(user.id);
@@ -160,7 +155,7 @@ export function UserDetailsScreen({ navigation, route }: any) {
       });
       return;
     }
-    navigateToChatThread(navigation, user.id);
+    navigateToChatThread(navigation, routeUid || user.id);
   };
 
   const onSendNote = () => {

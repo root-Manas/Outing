@@ -15,6 +15,7 @@ export function GroupDetailsScreen({ navigation, route }: any) {
   const getGroupMembers = useAppStore((s) => s.getGroupMembers);
   const joinGroup = useAppStore((s) => s.joinGroup);
   const currentUserId = useAppStore((s) => s.currentUserId);
+  const currentUserUid = useAppStore((s) => s.currentUserUid);
 
   const group = getGroupById(groupId);
   const [membersVisible, setMembersVisible] = useState(false);
@@ -30,6 +31,13 @@ export function GroupDetailsScreen({ navigation, route }: any) {
     sessions: 0,
   }));
   const joined = memberIds.includes(currentUserId);
+  const openMemberProfile = (id: number) => {
+    if (id === currentUserId && currentUserUid) {
+      navigation.navigate('UserDetails', { userUid: currentUserUid, userId: currentUserId });
+      return;
+    }
+    navigation.navigate('UserDetails', { userId: id });
+  };
 
   if (!group) {
     return (
@@ -142,7 +150,7 @@ export function GroupDetailsScreen({ navigation, route }: any) {
         <View style={{ padding: sp.lg }}>
           <Syne size={16} style={{ color: t.text, marginBottom: sp.md }}>Members ({group.members})</Syne>
           {members.slice(0, 5).map((m) => (
-            <Pressable key={m!.id} onPress={() => navigation.navigate('UserDetails', { userId: m!.id })} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+            <Pressable key={m!.id} onPress={() => openMemberProfile(m!.id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16 }}>
               <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
                 <Text>{m!.avatar}</Text>
               </View>
@@ -169,7 +177,7 @@ export function GroupDetailsScreen({ navigation, route }: any) {
             </View>
             <ScrollView contentContainerStyle={{ padding: sp.lg }}>
               {members.map((m) => (
-                <Pressable key={m!.id} onPress={() => navigation.navigate('UserDetails', { userId: m!.id })} style={{ marginBottom: 10, borderWidth: 1, borderColor: t.border, padding: 10, backgroundColor: t.surface }}>
+                <Pressable key={m!.id} onPress={() => openMemberProfile(m!.id)} style={{ marginBottom: 10, borderWidth: 1, borderColor: t.border, padding: 10, backgroundColor: t.surface }}>
                   <Syne size={13} style={{ color: t.text, marginBottom: 3 }}>{m!.name}</Syne>
                   <Sans size={12} color={t.textDim}>{m!.sessions} sessions played</Sans>
                 </Pressable>
