@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
-import { Alert, Image, LayoutAnimation, Modal, Pressable, RefreshControl, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import { Alert, FlatList, Image, LayoutAnimation, Modal, Pressable, ScrollView, Share, Text, TextInput, View, ViewToken } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { ACTIVITIES } from '../data/catalog';
 import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
@@ -14,6 +14,7 @@ import { launchImageLibrary } from 'react-native-image-picker';
 import { ComposerMediaKind, ComposerMode, getComposerValidationError } from './feedComposerValidation';
 import { checkMediaPermissionSilent, requestMediaPermissionOS } from '../services/permissionService';
 import { PermissionGate } from '../components/PermissionGate';
+import Video from 'react-native-video';
 
 type CommentSort = 'top' | 'new';
 
@@ -87,6 +88,8 @@ export function FeedScreen({ route, navigation }: any) {
   const [consentVisible, setConsentVisible] = useState(false);
   const [pendingOutingId, setPendingOutingId] = useState<number | null>(null);
   const [consentChecked, setConsentChecked] = useState(false);
+  const [activeVideoPostId, setActiveVideoPostId] = useState<number | null>(null);
+  const [videoMutedByPost, setVideoMutedByPost] = useState<Record<number, boolean>>({});
 
   const fetchFeed = useAppStore((s) => s.fetchFeed);
   const syncBackendData = useAppStore((s) => s.syncBackendData);
@@ -374,6 +377,21 @@ export function FeedScreen({ route, navigation }: any) {
     return o?.joinMode === 'host_review' ? 'Request' : 'Join';
   };
 
+  const viewabilityConfig = useRef({
+    itemVisiblePercentThreshold: 70,
+    minimumViewTime: 250,
+  }).current;
+
+  const onViewableItemsChanged = useRef(
+    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+      const firstVisibleVideo = viewableItems.find((token) => {
+        const post = token.item as Post | undefined;
+        return !!post && post.mediaKind === 'video' && !!post.mediaUrl;
+      });
+      setActiveVideoPostId(firstVisibleVideo ? (firstVisibleVideo.item as Post).id : null);
+    },
+  ).current;
+
   /* ── Comment tree ──────────────────────────────────── */
   const activeComments = useMemo(() => (activePostId ? commentsByPost[activePostId] || [] : []), [activePostId, commentsByPost]);
   const sortedActiveComments = useMemo(() => {
@@ -412,6 +430,156 @@ export function FeedScreen({ route, navigation }: any) {
     );
   };
 
+  const renderPostItem = ({ item: post }: { item: Post }) => {
+    const isLiked = liked[post.id];
+    const saved = isPostSaved(post.id);
+    const isOwnPost =
+      (session?.user?.id && post.authorUserId === session.user.id) ||
+      post.user === 'You' ||
+      post.user === profile.name;
+    const commentCount = Math.max(post.comments || 0, (commentsByPost[post.id] || []).length);
+    const likeCount = Math.max(0, post.likes || 0);
+    const authorScreenId = post.authorUserId ? stableUserIdFromUuid(post.authorUserId) : null;
+    const taggedOuting = post.outingId ? visibleOutings.find((o) => o.id === post.outingId) || null : null;
+    const muted = videoMutedByPost[post.id] !== false;
+    const playing = activeVideoPostId === post.id;
+
+    return (
+      <View style={{ marginBottom: 20, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface }}>
+        <Pressable
+          onPress={() => {
+            if (isOwnPost) {
+              navigation.navigate('Main', { screen: 'MeTab' });
+              return;
+            }
+            if (post.authorUserId) {
+              navigation.navigate('UserDetails', { userUid: post.authorUserId, userId: authorScreenId });
+              return;
+            }
+            if (authorScreenId) navigation.navigate('UserDetails', { userId: authorScreenId });
+          }}
+          disabled={!isOwnPost && !authorScreenId}
+          style={{ flexDirection: 'row', alignItems: 'center', padding: 16, gap: 12 }}
+        >
+          <View style={{ width: 40, height: 40, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
+            {post.avatarUrl ? (
+              <Image source={{ uri: post.avatarUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+            ) : (
+              <Syne size={12} style={{ color: t.text }}>{post.avatar}</Syne>
+            )}
+          </View>
+          <View style={{ flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Syne size={14} style={{ color: t.text }}>{post.user}</Syne>
+              <ActTag id={post.activity} />
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+              <Sans size={11} color={t.textDim}>{post.time}</Sans>
+              {post.location ? <Sans size={11} color={t.textDim}>· {post.location}</Sans> : null}
+            </View>
+          </View>
+        </Pressable>
+
+        <Pressable onPress={() => navigation.navigate('PostDetails', { postId: post.id })} style={{ paddingHorizontal: 16, paddingBottom: 16 }}>
+          <Sans size={15} color={t.text} style={{ lineHeight: 23 }}>{post.text}</Sans>
+        </Pressable>
+
+        {post.mediaUrl ? (
+          <Pressable onPress={() => navigation.navigate('PostDetails', { postId: post.id })}>
+            {post.mediaKind === 'image' ? (
+              <Image source={{ uri: post.mediaUrl }} style={{ width: '100%', height: 240, backgroundColor: t.surfaceHigh }} resizeMode="cover" />
+            ) : (
+              <View style={{ position: 'relative', borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.surfaceHigh }}>
+                <Video
+                  source={{ uri: post.mediaUrl }}
+                  style={{ width: '100%', height: 240, backgroundColor: t.surfaceHigh }}
+                  resizeMode="cover"
+                  repeat
+                  muted={muted}
+                  paused={!playing}
+                  playInBackground={false}
+                  playWhenInactive={false}
+                  ignoreSilentSwitch="ignore"
+                />
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation?.();
+                    setVideoMutedByPost((prev) => ({ ...prev, [post.id]: !muted }));
+                  }}
+                  style={{
+                    position: 'absolute',
+                    right: 10,
+                    bottom: 10,
+                    borderWidth: 1,
+                    borderColor: '#fff',
+                    backgroundColor: '#00000088',
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                  }}
+                >
+                  <Sans size={11} weight="700" color="#fff">{muted ? 'Sound Off' : 'Sound On'}</Sans>
+                </Pressable>
+              </View>
+            )}
+          </Pressable>
+        ) : null}
+
+        {taggedOuting ? (() => {
+          const ctaLabel = getCtaLabel(taggedOuting.id);
+          const disabled = ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested';
+          const pCount = Object.keys(outingParticipants[taggedOuting.id] || {}).length;
+          return (
+            <View style={{ borderTopWidth: 1, borderTopColor: t.border }}>
+              <Pressable
+                onPress={() => navigation.navigate('OutingDetails', { outingId: taggedOuting.id })}
+                style={{ padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+              >
+                <View style={{ width: 4, height: 32, backgroundColor: t.accent }} />
+                <View style={{ flex: 1 }}>
+                  <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1, marginBottom: 2 }}>TAGGED OUTING</Sans>
+                  <Syne size={13} style={{ color: t.text }}>{taggedOuting.title}</Syne>
+                  <Sans size={11} color={t.textDim}>{taggedOuting.date} · {taggedOuting.time} · {pCount} going</Sans>
+                </View>
+                <NeoBtn small invert={disabled} disabled={disabled} onPress={() => openConsent(taggedOuting.id)}>
+                  {ctaLabel}
+                </NeoBtn>
+              </Pressable>
+            </View>
+          );
+        })() : null}
+
+        <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.border }}>
+          <Pressable
+            onPress={() => { LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); likePost(post.id); }}
+            style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6, borderRightWidth: 1, borderRightColor: t.border }}
+          >
+            <Sans size={13} color={isLiked ? t.accent : t.textDim}>{isLiked ? '♥' : '♡'}</Sans>
+            <Sans size={12} weight={isLiked ? '700' : '500'} color={isLiked ? t.accent : t.textDim}>{likeCount}</Sans>
+          </Pressable>
+          <Pressable
+            onPress={() => openComments(post.id)}
+            style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6, borderRightWidth: 1, borderRightColor: t.border }}
+          >
+            <Sans size={13} color={t.textDim}>💬</Sans>
+            <Sans size={12} weight="500" color={t.textDim}>{commentCount}</Sans>
+          </Pressable>
+          <Pressable
+            onPress={async () => { try { await Share.share({ message: `${post.user}: ${post.text}` }); } catch {} }}
+            style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6, borderRightWidth: 1, borderRightColor: t.border }}
+          >
+            <Sans size={12} weight="500" color={t.textDim}>Share</Sans>
+          </Pressable>
+          <Pressable
+            onPress={() => { const next = toggleSavedPost(post.id); pushNotice(next ? 'Saved.' : 'Removed.'); }}
+            style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6 }}
+          >
+            <Sans size={13} color={saved ? t.accent : t.textDim}>{saved ? '★' : '☆'}</Sans>
+          </Pressable>
+        </View>
+      </View>
+    );
+  };
+
   /* ═════════════════════════════════════════════════════════════════════ */
   /*  RENDER — CRED-inspired: dark, spacious, bold, rigid geometry       */
   /* ═════════════════════════════════════════════════════════════════════ */
@@ -419,168 +587,42 @@ export function FeedScreen({ route, navigation }: any) {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header wordmark />
 
-      <ScrollView
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
+      <FlatList
+        data={visiblePosts}
+        keyExtractor={(post) => String(post.id)}
+        renderItem={renderPostItem}
+        onViewableItemsChanged={onViewableItemsChanged}
+        viewabilityConfig={viewabilityConfig}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 120 }}
-      >
-
-        {/* ── Composer Trigger — minimal, spacious ──── */}
-        <Pressable
-          onPress={() => setComposeVisible(true)}
-          style={{
-            flexDirection: 'row', alignItems: 'center', gap: 14,
-            borderWidth: 1, borderColor: t.border,
-            padding: 16, marginBottom: 24,
-          }}
-        >
-          <View style={{
-            width: 36, height: 36,
-            backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border,
-            alignItems: 'center', justifyContent: 'center',
-          }}>
-            <Syne size={11} style={{ color: t.text }}>{profile.initials || 'ME'}</Syne>
-          </View>
-          <Sans size={14} color={t.textDim} style={{ flex: 1 }}>Share a thought...</Sans>
-        </Pressable>
-
-        {/* ── Post List ──────────────────────────────── */}
-        {visiblePosts.map((post) => {
-          const isLiked = liked[post.id];
-          const saved = isPostSaved(post.id);
-          const isOwnPost =
-            (session?.user?.id && post.authorUserId === session.user.id) ||
-            post.user === 'You' ||
-            post.user === profile.name;
-          const commentCount = Math.max(post.comments || 0, (commentsByPost[post.id] || []).length);
-          const likeCount = Math.max(0, post.likes || 0);
-          const authorScreenId = post.authorUserId ? stableUserIdFromUuid(post.authorUserId) : null;
-
-          // Only show tagged outing if the post explicitly tagged one
-          const taggedOuting = post.outingId ? visibleOutings.find((o) => o.id === post.outingId) || null : null;
-
-          return (
-            <View key={post.id} style={{ marginBottom: 20, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface }}>
-
-              {/* Author row */}
-              <Pressable
-                onPress={() => {
-                  if (isOwnPost) {
-                    navigation.navigate('Main', { screen: 'MeTab' });
-                    return;
-                  }
-                  if (post.authorUserId) {
-                    navigation.navigate('UserDetails', { userUid: post.authorUserId, userId: authorScreenId });
-                    return;
-                  }
-                  if (authorScreenId) navigation.navigate('UserDetails', { userId: authorScreenId });
-                }}
-                disabled={!isOwnPost && !authorScreenId}
-                style={{ flexDirection: 'row', alignItems: 'center', padding: 16, gap: 12 }}
-              >
-                <View style={{ width: 40, height: 40, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
-                  {post.avatarUrl ? (
-                    <Image source={{ uri: post.avatarUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
-                  ) : (
-                    <Syne size={12} style={{ color: t.text }}>{post.avatar}</Syne>
-                  )}
-                </View>
-                <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Syne size={14} style={{ color: t.text }}>{post.user}</Syne>
-                    <ActTag id={post.activity} />
-                  </View>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                    <Sans size={11} color={t.textDim}>{post.time}</Sans>
-                    {post.location ? <Sans size={11} color={t.textDim}>· {post.location}</Sans> : null}
-                  </View>
-                </View>
-              </Pressable>
-
-              {/* Post body — big, bold, readable */}
-              <Pressable onPress={() => navigation.navigate('PostDetails', { postId: post.id })} style={{ paddingHorizontal: 16, paddingBottom: 16 }}>
-                <Sans size={15} color={t.text} style={{ lineHeight: 23 }}>{post.text}</Sans>
-              </Pressable>
-
-              {/* Media — edge bleed, no padding */}
-              {post.mediaUrl ? (
-                <Pressable onPress={() => navigation.navigate('PostDetails', { postId: post.id })}>
-                  {post.mediaKind === 'image' ? (
-                    <Image source={{ uri: post.mediaUrl }} style={{ width: '100%', height: 240, backgroundColor: t.surfaceHigh }} resizeMode="cover" />
-                  ) : (
-                    <View style={{ backgroundColor: t.surfaceHigh, paddingVertical: 40, alignItems: 'center', borderTopWidth: 1, borderTopColor: t.border }}>
-                      <Text style={{ fontSize: 32, marginBottom: 6 }}>▶</Text>
-                      <Sans size={12} color={t.textDim}>Tap to play</Sans>
-                    </View>
-                  )}
-                </Pressable>
-              ) : null}
-
-              {/* Tagged outing — only if post explicitly tags one */}
-              {taggedOuting ? (() => {
-                const ctaLabel = getCtaLabel(taggedOuting.id);
-                const disabled = ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested';
-                const pCount = Object.keys(outingParticipants[taggedOuting.id] || {}).length;
-                return (
-                  <View style={{ borderTopWidth: 1, borderTopColor: t.border }}>
-                    <Pressable
-                      onPress={() => navigation.navigate('OutingDetails', { outingId: taggedOuting.id })}
-                      style={{ padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}
-                    >
-                      <View style={{ width: 4, height: 32, backgroundColor: t.accent }} />
-                      <View style={{ flex: 1 }}>
-                        <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1, marginBottom: 2 }}>TAGGED OUTING</Sans>
-                        <Syne size={13} style={{ color: t.text }}>{taggedOuting.title}</Syne>
-                        <Sans size={11} color={t.textDim}>{taggedOuting.date} · {taggedOuting.time} · {pCount} going</Sans>
-                      </View>
-                      <NeoBtn small invert={disabled} disabled={disabled} onPress={() => openConsent(taggedOuting.id)}>
-                        {ctaLabel}
-                      </NeoBtn>
-                    </Pressable>
-                  </View>
-                );
-              })() : null}
-
-              {/* Action bar — horizontal, minimal, CRED-style */}
-              <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.border }}>
-                <Pressable
-                  onPress={() => { LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); likePost(post.id); }}
-                  style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6, borderRightWidth: 1, borderRightColor: t.border }}
-                >
-                  <Sans size={13} color={isLiked ? t.accent : t.textDim}>{isLiked ? '♥' : '♡'}</Sans>
-                  <Sans size={12} weight={isLiked ? '700' : '500'} color={isLiked ? t.accent : t.textDim}>{likeCount}</Sans>
-                </Pressable>
-                <Pressable
-                  onPress={() => openComments(post.id)}
-                  style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6, borderRightWidth: 1, borderRightColor: t.border }}
-                >
-                  <Sans size={13} color={t.textDim}>💬</Sans>
-                  <Sans size={12} weight="500" color={t.textDim}>{commentCount}</Sans>
-                </Pressable>
-                <Pressable
-                  onPress={async () => { try { await Share.share({ message: `${post.user}: ${post.text}` }); } catch {} }}
-                  style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6, borderRightWidth: 1, borderRightColor: t.border }}
-                >
-                  <Sans size={12} weight="500" color={t.textDim}>Share</Sans>
-                </Pressable>
-                <Pressable
-                  onPress={() => { const next = toggleSavedPost(post.id); pushNotice(next ? 'Saved.' : 'Removed.'); }}
-                  style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6 }}
-                >
-                  <Sans size={13} color={saved ? t.accent : t.textDim}>{saved ? '★' : '☆'}</Sans>
-                </Pressable>
-              </View>
+        ListHeaderComponent={(
+          <Pressable
+            onPress={() => setComposeVisible(true)}
+            style={{
+              flexDirection: 'row', alignItems: 'center', gap: 14,
+              borderWidth: 1, borderColor: t.border,
+              padding: 16, marginBottom: 24,
+            }}
+          >
+            <View style={{
+              width: 36, height: 36,
+              backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border,
+              alignItems: 'center', justifyContent: 'center',
+            }}>
+              <Syne size={11} style={{ color: t.text }}>{profile.initials || 'ME'}</Syne>
             </View>
-          );
-        })}
-
-        {visiblePosts.length === 0 ? (
+            <Sans size={14} color={t.textDim} style={{ flex: 1 }}>Share a thought...</Sans>
+          </Pressable>
+        )}
+        ListEmptyComponent={(
           <View style={{ alignItems: 'center', paddingVertical: 60 }}>
             <Text style={{ fontSize: 36, marginBottom: 12 }}>📭</Text>
             <Syne size={16} style={{ color: t.text, marginBottom: 4 }}>Nothing here yet</Syne>
             <Sans size={13} color={t.textDim}>Be the first to start a conversation.</Sans>
           </View>
-        ) : null}
-      </ScrollView>
+        )}
+      />
 
       {/* ═══════════════════════════════════════════════════════════════ */}
       {/*  COMPOSER MODAL — Premium Compose Experience                   */}
