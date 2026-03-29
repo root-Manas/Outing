@@ -6,7 +6,7 @@
  */
 
 import { supabase } from './supabaseClient';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from '@env';
+import { SUPABASE_URL } from '@env';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getFreshAccessToken, refreshSessionSingleFlight } from './supabaseRequest';
 
@@ -120,32 +120,35 @@ export const flushPendingUploads = async (handlers: {
 };
 
 async function createSignedUploadUrl(payload: { fileName: string; fileType: string; folder: string }) {
-  let token = await getFreshAccessToken();
+  const token = await getFreshAccessToken();
   if (!token) return { data: null as any, error: 'missing_auth_session', status: 401 };
 
-  const callOnce = async (accessToken: string) => {
-    const response = await fetch(`${SUPABASE_URL}/functions/v1/generate-upload-url`, {
-      method: 'POST',
-      headers: {
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
+  const callOnce = async () => {
+    const { data, error } = await supabase.functions.invoke('generate-upload-url', {
+      body: payload,
     });
+    if (!error) return { ok: true, status: 200, body: data };
 
+    const status = Number((error as any)?.context?.status || (error as any)?.status || 0);
+    const message = String((error as any)?.message || 'functions_invoke_error');
     let body: any = null;
-    try { body = await response.json(); } catch { body = null; }
-    return { ok: response.ok, status: response.status, body };
+    try {
+      const parsed = await (error as any)?.context?.json?.();
+      body = parsed || null;
+    } catch {
+      body = null;
+    }
+    return { ok: false, status, body: body || { error: message } };
   };
 
-  let result = await callOnce(token);
-  const firstErrorText = String(result.body?.message || result.body?.error || `http_${result.status}`);
+  let result = await callOnce();
+  const firstErrorText = String(result.body?.message || result.body?.error || `http_${result.status || 0}`);
   const needsRetry =
     !result.ok && (
       firstErrorText.toLowerCase().includes('invalid jwt')
       || firstErrorText.toLowerCase().includes('401')
       || firstErrorText.toLowerCase().includes('unauthorized')
+      || result.status === 401
       || result.status === 402
       || firstErrorText.toLowerCase().includes('402')
     );
@@ -153,19 +156,15 @@ async function createSignedUploadUrl(payload: { fileName: string; fileType: stri
   if (needsRetry) {
     const refreshed = await refreshSessionSingleFlight();
     if (refreshed) {
-      const nextToken = await getFreshAccessToken();
-      if (nextToken) {
-        token = nextToken;
-        result = await callOnce(token);
-      }
+      result = await callOnce();
     }
   }
 
   if (!result.ok) {
-    const errorText = String(result.body?.message || result.body?.error || `http_${result.status}`);
-    const diagnostic = `status=${result.status}; body=${JSON.stringify(result.body || {})}`;
+    const errorText = String(result.body?.message || result.body?.error || `http_${result.status || 0}`);
+    const diagnostic = `status=${result.status || 0}; body=${JSON.stringify(result.body || {})}`;
     console.warn('[upload] signed-url failed', diagnostic);
-    return { data: null, error: `${errorText} (${diagnostic})`, status: result.status };
+    return { data: null, error: `${errorText} (${diagnostic})`, status: result.status || 0 };
   }
 
   return { data: result.body, error: null, status: 200 };

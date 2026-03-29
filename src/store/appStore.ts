@@ -2590,7 +2590,15 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
         let messages = messageRows as any[] | null;
         if (messageRowsError) {
-          if ((messageRowsError as any).code === 'PGRST202') {
+          const errCode = String((messageRowsError as any).code || '');
+          const errStatus = Number((messageRowsError as any).status || 0);
+          const errMessage = String((messageRowsError as any).message || '').toLowerCase();
+          const rpcMissing =
+            errCode === 'PGRST202'
+            || errStatus === 404
+            || errMessage.includes('not found')
+            || errMessage.includes('schema cache');
+          if (rpcMissing) {
             chatMessagesRpcAvailable = false;
             const { data: legacyMessages, error: legacyMessagesError } = await supabase
               .from('messages')
