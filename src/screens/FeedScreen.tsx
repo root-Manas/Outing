@@ -12,7 +12,8 @@ import { uploadMedia } from '../services/uploadService';
 import { Validation } from '../services/validation';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { ComposerMediaKind, ComposerMode, getComposerValidationError } from './feedComposerValidation';
-import { ensureMediaPermissionAndroid } from '../services/permissionService';
+import { checkMediaPermissionSilent, requestMediaPermissionOS } from '../services/permissionService';
+import { PermissionGate } from '../components/PermissionGate';
 
 type CommentSort = 'top' | 'new';
 
@@ -77,6 +78,11 @@ export function FeedScreen({ route, navigation }: any) {
   const [replyToCommentId, setReplyToCommentId] = useState<number | null>(null);
   const [commentSort, setCommentSort] = useState<CommentSort>('top');
   const [notice, setNotice] = useState<string | null>(null);
+  const [mediaGateVisible, setMediaGateVisible] = useState(false);
+  const [mediaGateSettings, setMediaGateSettings] = useState(false);
+  const shouldShowPermissionPrompt = useAppStore((s) => s.shouldShowPermissionPrompt);
+  const setPermissionGranted = useAppStore((s) => s.setPermissionGranted);
+  const setPermissionDenied = useAppStore((s) => s.setPermissionDenied);
 
   const [consentVisible, setConsentVisible] = useState(false);
   const [pendingOutingId, setPendingOutingId] = useState<number | null>(null);
@@ -169,9 +175,15 @@ export function FeedScreen({ route, navigation }: any) {
         if (__DEV__ && result.debugError) {
           console.warn('Post upload debug:', result.debugError);
         }
-        pushNotice(result.error || 'We could not upload your media right now.');
-        setIsPublishing(false);
-        return;
+        if (result.code === 'UPLOAD_QUOTA_BLOCKED' && draft.trim()) {
+          uploadedUrl = undefined;
+          setSelectedMedia(null);
+          pushNotice('Media upload is blocked right now. Posted as text-only.');
+        } else {
+          pushNotice(result.error || 'We could not upload your media right now.');
+          setIsPublishing(false);
+          return;
+        }
       }
     }
 
@@ -192,11 +204,50 @@ export function FeedScreen({ route, navigation }: any) {
   };
 
   const pickFromLibrary = async () => {
-    const granted = await ensureMediaPermissionAndroid();
-    if (!granted) {
-      pushNotice('Media access is required to add photos or videos.');
+    // 1. Check if already granted silently
+    const currentStatus = await checkMediaPermissionSilent();
+    if (currentStatus === 'granted') {
+      setPermissionGranted('media');
+      await doPickFromLibrary();
       return;
     }
+    // 2. Show gate if we should prompt
+    if (shouldShowPermissionPrompt('media')) {
+      setMediaGateSettings(false);
+      setMediaGateVisible(true);
+      return;
+    }
+    // 3. Cooldown active — try OS request directly
+    const result = await requestMediaPermissionOS();
+    if (result === 'granted') {
+      setPermissionGranted('media');
+      await doPickFromLibrary();
+    } else {
+      pushNotice('Media access is required to add photos or videos.');
+    }
+  };
+
+  const handleMediaGateAllow = async () => {
+    setMediaGateVisible(false);
+    const result = await requestMediaPermissionOS();
+    if (result === 'granted') {
+      setPermissionGranted('media');
+      await doPickFromLibrary();
+    } else if (result === 'blocked') {
+      setPermissionDenied('media');
+      setMediaGateSettings(true);
+      setMediaGateVisible(true);
+    } else {
+      setPermissionDenied('media');
+    }
+  };
+
+  const handleMediaGateDeny = () => {
+    setMediaGateVisible(false);
+    setPermissionDenied('media');
+  };
+
+  const doPickFromLibrary = async () => {
     const CropPicker = getCropPicker();
 
     const pickPhotoWithCrop = async () => {
@@ -775,6 +826,13 @@ export function FeedScreen({ route, navigation }: any) {
           <Sans size={12} weight="600" color={t.bg}>{notice}</Sans>
         </View>
       ) : null}
+      <PermissionGate
+        visible={mediaGateVisible}
+        type="media"
+        settingsMode={mediaGateSettings}
+        onAllow={handleMediaGateAllow}
+        onDeny={handleMediaGateDeny}
+      />
     </View>
   );
 }

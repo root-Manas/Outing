@@ -13,6 +13,7 @@ export interface UploadResult {
   url: string;
   error?: string;
   debugError?: string;
+  code?: 'UPLOAD_QUOTA_BLOCKED' | 'SESSION_EXPIRED' | 'UPLOAD_PREPARE_FAILED' | 'UPLOAD_NETWORK_FAILED' | 'UPLOAD_STATUS_FAILED' | 'UPLOAD_UNKNOWN';
 }
 
 export interface UploadProgress {
@@ -110,7 +111,7 @@ export async function uploadMedia(
       const raw = error || 'Failed to generate upload URL';
       const lower = String(raw).toLowerCase();
       if (lower.includes('401') || lower.includes('unauthorized') || lower.includes('auth')) {
-        return { success: false, url: '', error: 'Your session expired. Please sign in again.', debugError: raw };
+        return { success: false, url: '', error: 'Your session expired. Please sign in again.', debugError: raw, code: 'SESSION_EXPIRED' };
       }
       if (status === 402 || lower.includes('402') || lower.includes('payment required') || lower.includes('quota')) {
         return {
@@ -118,9 +119,10 @@ export async function uploadMedia(
           url: '',
           error: 'Uploads are temporarily blocked by backend billing/quota limits. Please check Supabase Edge Function usage/billing.',
           debugError: raw,
+          code: 'UPLOAD_QUOTA_BLOCKED',
         };
       }
-      return { success: false, url: '', error: 'We could not prepare your upload right now. Please try again.', debugError: raw };
+      return { success: false, url: '', error: 'We could not prepare your upload right now. Please try again.', debugError: raw, code: 'UPLOAD_PREPARE_FAILED' };
     }
 
     const { signedUrl, publicUrl } = data;
@@ -177,12 +179,12 @@ export async function uploadMedia(
   } catch (error: any) {
     const raw = String(error?.message || 'unknown_upload_error');
     if (raw.includes('Network request failed') || raw.includes('r2_upload_network_error')) {
-      return { success: false, url: '', error: 'Upload failed due to a network issue. Please try again.', debugError: raw };
+      return { success: false, url: '', error: 'Upload failed due to a network issue. Please try again.', debugError: raw, code: 'UPLOAD_NETWORK_FAILED' };
     }
     if (raw.includes('r2_upload_status_')) {
-      return { success: false, url: '', error: 'Upload could not be completed. Please retry in a moment.', debugError: raw };
+      return { success: false, url: '', error: 'Upload could not be completed. Please retry in a moment.', debugError: raw, code: 'UPLOAD_STATUS_FAILED' };
     }
-    return { success: false, url: '', error: 'We could not upload your media right now. Please try again.', debugError: raw };
+    return { success: false, url: '', error: 'We could not upload your media right now. Please try again.', debugError: raw, code: 'UPLOAD_UNKNOWN' };
   }
 }
 
