@@ -21,7 +21,7 @@ export function ChatScreen({ route, navigation }: any) {
   const [active, setActive] = useState<ActiveThread>(initialThread);
 
   useEffect(() => {
-    void syncChatData({ force: true });
+    void syncChatData();
     startChatRealtime();
     return () => {
       stopChatRealtime();
