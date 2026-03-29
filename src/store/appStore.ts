@@ -258,11 +258,18 @@ interface AuthResult {
   errorCode: AuthErrorCode | null;
 }
 
+export interface AppError {
+  id: string;
+  message: string;
+  context?: string;
+}
+
 interface AppState {
   currentUserId: number;
   currentUserUid?: string | null;
   session: any | null;
   onboardingComplete: boolean;
+  errors: AppError[];
   profile: ProfileSummary;
   groups: Group[];
   outings: Outing[];
@@ -410,6 +417,10 @@ interface AppState {
   syncBackendData: (options?: { force?: boolean }) => Promise<void>;
   isUsernameAvailable: (username: string) => Promise<{ available: boolean; error: string | null }>;
   setUsername: (username: string) => Promise<{ error: string | null }>;
+
+  addError: (message: string, context?: string) => void;
+  removeError: (id: string) => void;
+  clearErrors: () => void;
 
   resetStore: () => void;
 }
@@ -564,6 +575,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   currentUserUid: null,
   session: null,
   onboardingComplete: false,
+  errors: [],
   profile: {
     id: 1,
     name: '',
@@ -946,6 +958,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           }
         } catch (error) {
           console.warn('createOuting backend sync failed:', error);
+          get().addError('Failed to create outing', (error as Error).message);
         } finally {
           await get().syncBackendData();
         }
@@ -1495,6 +1508,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           });
         } catch (error) {
           console.warn('sendDirectMessage backend sync failed:', error);
+          get().addError('Failed to send message', (error as Error).message);
         }
       })();
     }
@@ -1576,6 +1590,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           }));
         } catch (error) {
           console.warn('createChatGroup backend sync failed:', error);
+          get().addError('Failed to create group', (error as Error).message);
         }
       })();
     }
@@ -2005,6 +2020,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             await get().syncBackendData();
           } catch (error: any) {
             console.warn('likePost backend sync failed:', error);
+            get().addError('Failed to like post', error.message);
           }
         })();
       } else {
@@ -3153,6 +3169,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   },
 
 
+
+  addError: (message: string, context?: string) => { set((state) => { const newError = { id: Math.random().toString(36).substring(2, 11), message, context }; return { errors: [...(state.errors || []), newError] }; }); },
+  removeError: (id: string) => { set((state) => ({ errors: (state.errors || []).filter((e) => e.id !== id) })); },
+  clearErrors: () => { set({ errors: [] }); },
 
   resetStore: () => {
     if (backendSyncTrailingTimer) {

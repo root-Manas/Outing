@@ -1,5 +1,9 @@
 {
   "name": "Outing",
-  "displayName": "Outing"
+  "displayName": "Outing",
+  "extra": {
+    "eas": {
+      "projectId": "9a2d550e-e5a9-4130-a20c-210edc707a99"
+    }
+  }
 }
-

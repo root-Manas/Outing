@@ -12,6 +12,8 @@ import { DevLogger } from './src/components/dev/DevLogger';
 import { useAppStore } from './src/store/appStore';
 import { supabase } from './src/services/supabaseClient';
 import { flushPendingUploads } from './src/services/uploadService';
+import { ErrorBoundary } from './src/components/ErrorBoundary';
+import { ErrorToast } from './src/components/ui/ErrorToast';
 
 function getActiveRouteName(state: any): string {
   if (!state) return 'Unknown';
@@ -138,9 +140,12 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
+        <ErrorBoundary>
         <DevTrigger>
           <AppContent />
+          <ErrorToast />
         </DevTrigger>
+        </ErrorBoundary>
       </ThemeProvider>
     </SafeAreaProvider>
   );
