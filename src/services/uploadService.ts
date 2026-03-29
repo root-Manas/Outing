@@ -6,7 +6,7 @@
  */
 
 import { supabase } from './supabaseClient';
-import { SUPABASE_URL } from '@env';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from '@env';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getFreshAccessToken, refreshSessionSingleFlight } from './supabaseRequest';
 
@@ -120,11 +120,15 @@ export const flushPendingUploads = async (handlers: {
 };
 
 async function createSignedUploadUrl(payload: { fileName: string; fileType: string; folder: string }) {
-  const token = await getFreshAccessToken();
+  let token = await getFreshAccessToken();
   if (!token) return { data: null as any, error: 'missing_auth_session', status: 401 };
 
-  const callOnce = async () => {
+  const callOnce = async (accessToken: string) => {
     const { data, error } = await supabase.functions.invoke('generate-upload-url', {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        apikey: SUPABASE_ANON_KEY,
+      },
       body: payload,
     });
     if (!error) return { ok: true, status: 200, body: data };
@@ -141,7 +145,7 @@ async function createSignedUploadUrl(payload: { fileName: string; fileType: stri
     return { ok: false, status, body: body || { error: message } };
   };
 
-  let result = await callOnce();
+  let result = await callOnce(token);
   const firstErrorText = String(result.body?.message || result.body?.error || `http_${result.status || 0}`);
   const needsRetry =
     !result.ok && (
@@ -156,7 +160,11 @@ async function createSignedUploadUrl(payload: { fileName: string; fileType: stri
   if (needsRetry) {
     const refreshed = await refreshSessionSingleFlight();
     if (refreshed) {
-      result = await callOnce();
+      const nextToken = await getFreshAccessToken();
+      if (nextToken) {
+        token = nextToken;
+      }
+      result = await callOnce(token);
     }
   }
 
