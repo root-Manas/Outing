@@ -42,7 +42,7 @@ async function getFreshAccessToken(): Promise<string | null> {
 
 async function createSignedUploadUrl(payload: { fileName: string; fileType: string; folder: string }) {
   let token = await getFreshAccessToken();
-  if (!token) return { data: null as any, error: 'missing_auth_session' };
+  if (!token) return { data: null as any, error: 'missing_auth_session', status: 401 };
 
   const callOnce = async (accessToken: string) => {
     const response = await fetch(`${SUPABASE_URL}/functions/v1/generate-upload-url`, {
@@ -80,10 +80,10 @@ async function createSignedUploadUrl(payload: { fileName: string; fileType: stri
 
   if (!result.ok) {
     const errorText = String(result.body?.message || result.body?.error || `http_${result.status}`);
-    return { data: null, error: errorText };
+    return { data: null, error: errorText, status: result.status };
   }
 
-  return { data: result.body, error: null };
+  return { data: result.body, error: null, status: 200 };
 }
 
 /**
@@ -104,13 +104,21 @@ export async function uploadMedia(
     const fileType = fileMeta?.mimeType || inferredFileType;
 
     // 1. Get pre-signed URL from Edge Function
-    const { data, error } = await createSignedUploadUrl({ fileName, fileType, folder });
+    const { data, error, status } = await createSignedUploadUrl({ fileName, fileType, folder });
 
     if (error || !data) {
       const raw = error || 'Failed to generate upload URL';
       const lower = String(raw).toLowerCase();
       if (lower.includes('401') || lower.includes('unauthorized') || lower.includes('auth')) {
         return { success: false, url: '', error: 'Your session expired. Please sign in again.', debugError: raw };
+      }
+      if (status === 402 || lower.includes('402') || lower.includes('payment required') || lower.includes('quota')) {
+        return {
+          success: false,
+          url: '',
+          error: 'Uploads are temporarily blocked by backend billing/quota limits. Please check Supabase Edge Function usage/billing.',
+          debugError: raw,
+        };
       }
       return { success: false, url: '', error: 'We could not prepare your upload right now. Please try again.', debugError: raw };
     }
