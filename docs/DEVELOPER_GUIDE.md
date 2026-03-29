@@ -72,3 +72,23 @@ Actions:
 3. Branch promotion:
 - `dev` -> `staging` -> `main`
 - each branch deploys to its matching Supabase project and app env.
+
+## Mobile Build and Distribution
+1. EAS Build vs user availability:
+- `eas build` creates a new native binary (`.apk/.aab/.ipa`).
+- Users do not receive a new EAS build automatically inside an already installed app.
+- Distribution is via TestFlight/App Store (iOS) or Play/Internal distribution (Android).
+
+2. iOS user flow:
+- Testing: upload build to TestFlight and add testers in App Store Connect.
+- Production: submit approved build to App Store.
+- Users install/update through TestFlight or App Store.
+
+3. OTA updates (EAS Update):
+- OTA can update JS/assets without reinstalling.
+- OTA does not replace native code.
+- If `expo-updates` is not installed/configured, channel-based updates are inactive.
+
+4. Native module changes require rebuild:
+- Any new native dependency (for example `react-native-video`) requires a fresh iOS/Android build.
+- Hot reload is not enough for newly added native modules.
