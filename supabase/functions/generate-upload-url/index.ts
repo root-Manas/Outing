@@ -16,6 +16,7 @@ const SUPABASE_KEY =
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")
   ?? Deno.env.get("SUPABASE_ANON_KEY")
   ?? "";
+const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const ALLOWED_ORIGINS = (Deno.env.get("ALLOWED_ORIGINS") ?? "")
   .split(",")
   .map((value) => value.trim())
@@ -74,6 +75,8 @@ Deno.serve(async (req) => {
   }
 
   try {
+    const requestUrl = new URL(req.url);
+    const requestProjectUrl = `${requestUrl.protocol}//${requestUrl.host}`;
     if (req.method === "GET" || req.method === "HEAD") {
       const url = new URL(req.url);
       const key = url.searchParams.get("key") || "";
@@ -162,7 +165,9 @@ Deno.serve(async (req) => {
       });
     }
 
-    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+    const headerApiKey = req.headers.get("apikey") ?? "";
+    const effectiveApiKey = headerApiKey || SUPABASE_ANON_KEY || SUPABASE_KEY;
+    const supabase = createClient(requestProjectUrl, effectiveApiKey, {
       global: { headers: { Authorization: authHeader } },
       auth: { persistSession: false },
     });
