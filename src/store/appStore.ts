@@ -2580,11 +2580,9 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             .from('conversation_participants')
             .select('conversation_id, user_id')
             .in('conversation_id', conversationIds),
-          supabase
-            .from('messages')
-            .select('id, conversation_id, sender_id, text, created_at')
-            .in('conversation_id', conversationIds)
-            .order('created_at', { ascending: true }),
+          supabase.rpc('get_messages_for_conversations_v1', {
+            p_conversation_ids: conversationIds,
+          }),
         ]);
 
         if (conversationsError) throw conversationsError;
