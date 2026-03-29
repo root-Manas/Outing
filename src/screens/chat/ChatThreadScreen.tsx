@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, FlatList, TextInput, Pressable, Text, Modal, Keyboard, Platform } from 'react-native';
+import { View, FlatList, TextInput, Pressable, Text, Modal, Animated, Easing, Keyboard, Platform } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 
 import { Syne, Sans } from '../../components/Wordmark';
@@ -171,6 +171,17 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const [prefsVisible, setPrefsVisible] = useState(false);
   const [kbHeight, setKbHeight] = useState(0);
   const [deleteConfirm, setDeleteConfirm] = useState<DirectMessage | null>(null);
+  const [attachMenuVisible, setAttachMenuVisible] = useState(false);
+  const attachSlide = useRef(new Animated.Value(0)).current;
+
+  const toggleAttachMenu = useCallback(() => {
+    if (attachMenuVisible) {
+      Animated.timing(attachSlide, { toValue: 0, duration: 200, easing: Easing.out(Easing.ease), useNativeDriver: true }).start(() => setAttachMenuVisible(false));
+    } else {
+      setAttachMenuVisible(true);
+      Animated.spring(attachSlide, { toValue: 1, bounciness: 6, speed: 14, useNativeDriver: true }).start();
+    }
+  }, [attachMenuVisible, attachSlide]);
 
   useEffect(() => () => timersRef.current.forEach((tm) => clearTimeout(tm)), []);
 
@@ -182,7 +193,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     const hideSub = Keyboard.addListener(hideEvent, () => setKbHeight(0));
     return () => { showSub.remove(); hideSub.remove(); };
   }, []);
-
   // Resolve thread
   useEffect(() => {
     if (type === 'user') {
@@ -201,9 +211,9 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     if (activeType === 'direct' || activeType === 'group') markConversationRead(Number(activeId), activeType);
   }, [activeType, activeId, markConversationRead]);
 
-  // Fallback profile generator since we don't have Supabase linked for profiles yet
-  const getNumericUserId = useCallback((id: UserRef) => (
-    typeof id === 'number' ? id : stableUserIdFromUuid(id)
+  // Fallback profile generator
+  const getNumericUserId = useCallback((uid: UserRef) => (
+    typeof uid === 'number' ? uid : stableUserIdFromUuid(uid)
   ), []);
 
   const getPerson = useCallback((userId: UserRef) => {
@@ -274,8 +284,9 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
 
     setInput('');
     setReplyToId(null);
+    if (attachMenuVisible) toggleAttachMenu();
     scheduleReply();
-  }, [input, editMessageId, activeType, activeId, replyToId, editMessage, sendGroupMessage, sendDirectMessage, createDirectConversation, scheduleReply]);
+  }, [input, editMessageId, activeType, activeId, replyToId, editMessage, sendGroupMessage, sendDirectMessage, createDirectConversation, scheduleReply, attachMenuVisible, toggleAttachMenu]);
 
   const onDeleteMsg = useCallback((msg: DirectMessage) => {
     setDeleteConfirm(msg);
@@ -307,24 +318,25 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
 
   const keyExtractor = useCallback((m: DirectMessage) => String(m.id), []);
 
+  const hasInput = input.trim().length > 0;
+  const bottomPad = Platform.OS === 'ios' ? kbHeight : 0;
+
   return (
-    <View
-      style={{ flex: 1, backgroundColor: t.bg, paddingBottom: kbHeight }}
-    >
+    <View style={{ flex: 1, backgroundColor: t.bg, paddingBottom: bottomPad }}>
       {/* ── Header ─────────────────────────────────────────────── */}
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: t.border, gap: 8 }}>
-        <Pressable onPress={onBack} hitSlop={8} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 2, borderBottomColor: t.border, gap: 10 }}>
+        <Pressable onPress={onBack} hitSlop={10} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
           <View style={{ width: 10, height: 10, borderLeftWidth: 2.5, borderBottomWidth: 2.5, borderColor: t.text, transform: [{ rotate: '45deg' }] }} />
         </Pressable>
-        <ChatAvatar initials={activeInitials} size={36} online={isOnline} t={t} />
-        <View style={{ flex: 1 }}>
-          <Syne size={15} style={{ color: t.text }} numberOfLines={1}>{activeTitle}</Syne>
-          <Sans size={10} color={t.textDim}>
-            {activeType === 'group' ? `${activeGroup?.memberIds.length || 0} members` : isOnline ? 'Active now' : 'Offline'}
+        <ChatAvatar initials={activeInitials} size={40} online={isOnline} t={t} />
+        <Pressable onPress={() => setPrefsVisible(true)} style={{ flex: 1 }}>
+          <Syne size={16} style={{ color: t.text }} numberOfLines={1}>{activeTitle}</Syne>
+          <Sans size={10} color={isOnline ? '#22c55e' : t.textDim}>
+            {activeType === 'group' ? `${activeGroup?.memberIds.length || 0} members` : isOnline ? '● Active now' : 'Offline'}
           </Sans>
-        </View>
-        <Pressable onPress={() => setPrefsVisible(true)} style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
-          <Sans size={14} weight="700" color={t.text}>⋯</Sans>
+        </Pressable>
+        <Pressable onPress={() => setPrefsVisible(true)} style={{ width: 36, height: 36, backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
+          <Sans size={16} weight="700" color={t.text}>⋯</Sans>
         </Pressable>
       </View>
 
@@ -341,7 +353,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
 
       {/* ── Input Area ─────────────────────────────────────── */}
       {(activeType === 'direct' || activeType === 'user') && !canDM ? (
-        <View style={{ borderTopWidth: 1, borderTopColor: t.border, padding: 16, backgroundColor: t.bg }}>
+        <View style={{ borderTopWidth: 2, borderTopColor: t.border, padding: 16, backgroundColor: t.bg }}>
           <Sans size={12} color={t.textSub} style={{ marginBottom: 10, textAlign: 'center' }}>
             This account is private. Send a request or note.
           </Sans>
@@ -351,49 +363,150 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
           </View>
         </View>
       ) : (
-        <View style={{ borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg, paddingHorizontal: 10, paddingTop: 6, paddingBottom: 8 }}>
+        <View style={{ borderTopWidth: 2, borderTopColor: t.border, backgroundColor: t.bg }}>
           {/* Reply / Edit banner */}
           {replyTarget ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: t.surface, borderRadius: 12, padding: 8, marginBottom: 6, borderLeftWidth: 3, borderLeftColor: t.text }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: t.surface, padding: 10, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: t.border, borderLeftWidth: 3, borderLeftColor: t.accent }}>
               <View style={{ flex: 1 }}>
-                <Sans size={10} weight="700" color={t.text}>Replying to</Sans>
-                <Sans size={12} color={t.textSub} numberOfLines={1}>{replyTarget.deleted ? 'Deleted' : replyTarget.text}</Sans>
+                <Sans size={10} weight="700" color={t.accent}>↩ Replying</Sans>
+                <Sans size={12} color={t.textSub} numberOfLines={1}>{replyTarget.deleted ? 'Deleted message' : replyTarget.text}</Sans>
               </View>
-              <Pressable onPress={() => setReplyToId(null)} hitSlop={8} style={{ padding: 4 }}>
-                <Sans size={14} color={t.textDim}>✕</Sans>
+              <Pressable onPress={() => setReplyToId(null)} hitSlop={10} style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.border }}>
+                <Sans size={12} weight="700" color={t.textDim}>✕</Sans>
               </Pressable>
             </View>
           ) : null}
           {editMessageId ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: t.surface, borderRadius: 12, padding: 8, marginBottom: 6, borderLeftWidth: 3, borderLeftColor: '#f59e0b' }}>
-              <Sans size={11} weight="700" color={t.text} style={{ flex: 1 }}>Editing message</Sans>
-              <Pressable onPress={() => { setEditMessageId(null); setInput(''); }} hitSlop={8} style={{ padding: 4 }}>
-                <Sans size={14} color={t.textDim}>✕</Sans>
+            <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: t.surface, padding: 10, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: t.border, borderLeftWidth: 3, borderLeftColor: '#f59e0b' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, gap: 6 }}>
+                <Text style={{ fontSize: 14 }}>✏️</Text>
+                <Sans size={12} weight="700" color={t.text}>Editing message</Sans>
+              </View>
+              <Pressable onPress={() => { setEditMessageId(null); setInput(''); }} hitSlop={10} style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.border }}>
+                <Sans size={12} weight="700" color={t.textDim}>✕</Sans>
               </Pressable>
             </View>
           ) : null}
 
-          <TextInput
-            ref={inputRef}
-            value={input}
-            onChangeText={setInput}
-            onSubmitEditing={onSend}
-            placeholder="Message..."
-            placeholderTextColor={t.textDim}
-            returnKeyType="send"
-            blurOnSubmit={false}
-            style={{
-              backgroundColor: t.surface,
-              borderWidth: 1,
-              borderColor: t.border,
-              borderRadius: 22,
-              paddingHorizontal: 16,
+          {/* Attachment drawer */}
+          {attachMenuVisible ? (
+            <Animated.View style={{
+              flexDirection: 'row',
+              paddingHorizontal: 12,
               paddingVertical: 10,
-              fontFamily: 'DMSans_400Regular',
-              fontSize: 15,
-              color: t.text,
-            }}
-          />
+              gap: 8,
+              borderBottomWidth: 1,
+              borderBottomColor: t.border,
+              backgroundColor: t.surface,
+              opacity: attachSlide,
+              transform: [{ translateY: attachSlide.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) }],
+            }}>
+              {[
+                { icon: '🖼️', label: 'Photo', key: 'photo' },
+                { icon: '📷', label: 'Camera', key: 'camera' },
+                { icon: '📍', label: 'Location', key: 'location' },
+                { icon: '📎', label: 'File', key: 'file' },
+              ].map((item) => (
+                <Pressable
+                  key={item.key}
+                  onPress={() => { toggleAttachMenu(); /* TODO: handle each type */ }}
+                  style={{
+                    flex: 1,
+                    alignItems: 'center',
+                    paddingVertical: 10,
+                    backgroundColor: t.bg,
+                    borderWidth: 2,
+                    borderColor: t.border,
+                  }}
+                >
+                  <Text style={{ fontSize: 20, marginBottom: 4 }}>{item.icon}</Text>
+                  <Sans size={10} weight="700" color={t.textDim}>{item.label}</Sans>
+                </Pressable>
+              ))}
+            </Animated.View>
+          ) : null}
+
+          {/* Composer row */}
+          <View style={{ flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, paddingTop: 8, paddingBottom: 8, gap: 6 }}>
+            {/* + Attach button */}
+            <Pressable
+              onPress={toggleAttachMenu}
+              style={{
+                width: 38,
+                height: 38,
+                backgroundColor: attachMenuVisible ? t.text : t.surface,
+                borderWidth: 2,
+                borderColor: t.border,
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 1,
+              }}
+            >
+              <Text style={{ fontSize: 18, color: attachMenuVisible ? t.bg : t.text, transform: [{ rotate: attachMenuVisible ? '45deg' : '0deg' }] }}>+</Text>
+            </Pressable>
+
+            {/* Text input */}
+            <TextInput
+              ref={inputRef}
+              value={input}
+              onChangeText={(text) => {
+                // Enter key sends message (newline detected at end)
+                if (text.endsWith('\n')) {
+                  onSend();
+                  return;
+                }
+                setInput(text);
+                if (attachMenuVisible) toggleAttachMenu();
+              }}
+              onSubmitEditing={onSend}
+              placeholder="Message..."
+              placeholderTextColor={t.textDim}
+              returnKeyType="send"
+              blurOnSubmit={false}
+              multiline
+              maxLength={2000}
+              style={{
+                flex: 1,
+                backgroundColor: t.surface,
+                borderWidth: 2,
+                borderColor: t.border,
+                paddingHorizontal: 14,
+                paddingTop: 9,
+                paddingBottom: 9,
+                fontFamily: 'DMSans_400Regular',
+                fontSize: 15,
+                color: t.text,
+                maxHeight: 120,
+                minHeight: 38,
+              }}
+            />
+
+            {/* Send button */}
+            <Pressable
+              onPress={onSend}
+              disabled={!hasInput && !editMessageId}
+              style={{
+                width: 38,
+                height: 38,
+                backgroundColor: (hasInput || editMessageId) ? t.text : t.surface,
+                borderWidth: 2,
+                borderColor: t.border,
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 1,
+                opacity: (hasInput || editMessageId) ? 1 : 0.5,
+              }}
+            >
+              <View style={{
+                width: 0, height: 0,
+                borderLeftWidth: 7, borderRightWidth: 7, borderBottomWidth: 10,
+                borderLeftColor: 'transparent', borderRightColor: 'transparent',
+                borderBottomColor: (hasInput || editMessageId) ? t.bg : t.textDim,
+                transform: [{ rotate: '90deg' }],
+                marginLeft: 2,
+              }} />
+            </Pressable>
+          </View>
         </View>
       )}
 
@@ -419,7 +532,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
       {/* ── Note Modal ────────────────────────────────────── */}
       <Modal visible={noteVisible} transparent animationType="fade" onRequestClose={() => setNoteVisible(false)}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: 20 }}>
-          <View style={{ backgroundColor: t.bg, borderRadius: 20, overflow: 'hidden', padding: 20 }}>
+          <View style={{ backgroundColor: t.bg, borderWidth: 2, borderColor: t.border, overflow: 'hidden', padding: 20 }}>
             <Syne size={18} style={{ color: t.text, marginBottom: 6 }}>Send a Note</Syne>
             <Sans size={13} color={t.textSub} style={{ marginBottom: 16 }}>Introduce yourself with a thoughtful note.</Sans>
             <TextInput
@@ -428,7 +541,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
               multiline
               placeholder="Write your note..."
               placeholderTextColor={t.textDim}
-              style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, borderRadius: 12, minHeight: 100, textAlignVertical: 'top', padding: 14, color: t.text, fontFamily: 'DMSans_400Regular', marginBottom: 16 }}
+              style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, minHeight: 100, textAlignVertical: 'top', padding: 14, color: t.text, fontFamily: 'DMSans_400Regular', marginBottom: 16 }}
             />
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <NeoBtn full small onPress={() => setNoteVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
@@ -445,7 +558,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
       {/* ── Thread Settings ───────────────────────────────── */}
       <Modal visible={prefsVisible} transparent animationType="fade" onRequestClose={() => setPrefsVisible(false)}>
         <Pressable onPress={() => setPrefsVisible(false)} style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
-          <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 40 }}>
+          <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.bg, borderTopWidth: 2, borderTopColor: t.border, padding: 20, paddingBottom: 40 }}>
             <View style={{ height: 4, backgroundColor: t.border, width: 40, alignSelf: 'center', marginBottom: 20, borderRadius: 2 }} />
             <View style={{ alignItems: 'center', marginBottom: 24 }}>
               <ChatAvatar initials={activeInitials} size={60} online={isOnline} t={t} />
@@ -460,7 +573,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
                 { icon: '🔕', label: 'Mute' },
                 { icon: '📦', label: 'Archive', action: () => { setPrefsVisible(false); onBack(); } },
               ].map((item) => (
-                <Pressable key={item.label} onPress={item.action || (() => setPrefsVisible(false))} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 12, backgroundColor: t.surface }}>
+                <Pressable key={item.label} onPress={item.action || (() => setPrefsVisible(false))} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border }}>
                   <Text style={{ fontSize: 16 }}>{item.icon}</Text>
                   <Sans size={15} weight="600" color={t.text}>{item.label}</Sans>
                 </Pressable>
@@ -473,11 +586,11 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
       {/* ── Delete Confirm Modal ──────────────────────────── */}
       <Modal visible={!!deleteConfirm} transparent animationType="fade" onRequestClose={() => setDeleteConfirm(null)}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: 20 }}>
-          <View style={{ backgroundColor: t.bg, borderRadius: 20, overflow: 'hidden', padding: 20 }}>
+          <View style={{ backgroundColor: t.bg, borderWidth: 2, borderColor: t.border, overflow: 'hidden', padding: 20 }}>
             <Syne size={18} style={{ color: t.text, marginBottom: 6 }}>Delete message?</Syne>
             <Sans size={14} color={t.textDim} style={{ marginBottom: 20 }}>This action cannot be undone.</Sans>
             <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Pressable onPress={() => setDeleteConfirm(null)} style={{ flex: 1, paddingVertical: 12, alignItems: 'center', backgroundColor: t.surface, borderRadius: 10 }}>
+              <Pressable onPress={() => setDeleteConfirm(null)} style={{ flex: 1, paddingVertical: 12, alignItems: 'center', backgroundColor: t.surface, borderWidth: 1, borderColor: t.border }}>
                 <Sans size={14} weight="600" color={t.text}>Cancel</Sans>
               </Pressable>
               <Pressable
@@ -485,7 +598,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
                   if (activeType !== 'user' && deleteConfirm) deleteMessage(Number(activeId), activeType, deleteConfirm.id);
                   setDeleteConfirm(null);
                 }}
-                style={{ flex: 1, paddingVertical: 12, alignItems: 'center', backgroundColor: '#ef4444', borderRadius: 10 }}
+                style={{ flex: 1, paddingVertical: 12, alignItems: 'center', backgroundColor: '#ef4444' }}
               >
                 <Sans size={14} weight="700" color="#fff">Delete</Sans>
               </Pressable>
@@ -496,4 +609,3 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     </View>
   );
 }
-

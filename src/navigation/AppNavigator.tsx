@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { View, Text, Pressable, Modal } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, Pressable, Modal, Keyboard, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -27,6 +27,17 @@ function BottomTabBar({ state, navigation }: any) {
   const { t } = useTheme();
   const insets = useSafeAreaInsets();
   const [createOpen, setCreateOpen] = useState(false);
+  const [kbVisible, setKbVisible] = useState(false);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const s1 = Keyboard.addListener(showEvent, () => setKbVisible(true));
+    const s2 = Keyboard.addListener(hideEvent, () => setKbVisible(false));
+    return () => { s1.remove(); s2.remove(); };
+  }, []);
+
+  if (kbVisible) return null;
   const tabs = [
     { name: 'OutingsTab', label: 'OUTINGS' },
     { name: 'FeedTab', label: 'FEED' },

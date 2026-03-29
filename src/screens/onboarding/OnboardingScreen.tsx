@@ -6,9 +6,11 @@ import { ActivityBubblePicker } from '../../components/ActivityBubblePicker';
 import { NeoInput } from '../../components/NeoInput';
 import { Syne, Sans } from '../../components/Wordmark';
 import { SLabel } from '../../components/SLabel';
+import { PermissionGate } from '../../components/PermissionGate';
 import { useAppStore } from '../../store/appStore';
 import { Validation } from '../../services/validation';
-import { getResolvedCurrentLocation } from '../../services/locationService';
+import { getResolvedCurrentLocation, checkLocationPermissionSilent } from '../../services/locationService';
+import { requestLocationPermissionOS } from '../../services/permissionService';
 import { CountryCode, getCountries, getCountryCallingCode, parsePhoneNumberFromString } from 'libphonenumber-js/min';
 
 interface CountryOption {
@@ -104,12 +106,18 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
   const [countryDropdownOpen, setCountryDropdownOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [locationError, setLocationError] = useState<string | null>(null);
+  const [locationGateVisible, setLocationGateVisible] = useState(false);
+  const [locationGateSettings, setLocationGateSettings] = useState(false);
 
   const signUpWithEmailPassword = useAppStore((s) => s.signUpWithEmailPassword);
   const signInWithEmailPassword = useAppStore((s) => s.signInWithEmailPassword);
   const setUsername = useAppStore((s) => s.setUsername);
   const getProfile = useAppStore((s) => s.getProfile);
   const setOnboardingComplete = useAppStore((s) => s.setOnboardingComplete);
+  const shouldShowPermissionPrompt = useAppStore((s) => s.shouldShowPermissionPrompt);
+  const setPermissionGranted = useAppStore((s) => s.setPermissionGranted);
+  const setPermissionDenied = useAppStore((s) => s.setPermissionDenied);
+  const profileCity = useAppStore((s) => s.profile.city);
 
   const set = (k: string, v: any) => setForm((f) => ({ ...f, [k]: v }));
   const next = () => { setError(null); setStep((s) => s + 1); };
@@ -139,10 +147,10 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     setIsResolvingLocation(true);
     setLocationError(null);
     try {
-      const resolved = await getResolvedCurrentLocation();
+      const resolved = await getResolvedCurrentLocation(profileCity);
       setForm((prev) => ({
         ...prev,
-        city: resolved.city,
+        city: resolved.city || prev.city,
         latitude: resolved.latitude,
         longitude: resolved.longitude,
       }));
@@ -153,9 +161,46 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     }
   };
 
+  const handleLocationPermissionFlow = async () => {
+    // 1. Check if OS permission is already granted (silent)
+    const currentStatus = await checkLocationPermissionSilent();
+    if (currentStatus === 'granted') {
+      setPermissionGranted('location');
+      await fetchGpsLocation();
+      return;
+    }
+    // 2. Check if we should show our pre-prompt gate
+    if (shouldShowPermissionPrompt('location')) {
+      setLocationGateSettings(false);
+      setLocationGateVisible(true);
+      return;
+    }
+    // 3. Cooldown not expired — just let the user type manually
+  };
+
+  const handleLocationGateAllow = async () => {
+    setLocationGateVisible(false);
+    const result = await requestLocationPermissionOS();
+    if (result === 'granted') {
+      setPermissionGranted('location');
+      await fetchGpsLocation();
+    } else if (result === 'blocked') {
+      setPermissionDenied('location');
+      setLocationGateSettings(true);
+      setLocationGateVisible(true);
+    } else {
+      setPermissionDenied('location');
+    }
+  };
+
+  const handleLocationGateDeny = () => {
+    setLocationGateVisible(false);
+    setPermissionDenied('location');
+  };
+
   useEffect(() => {
     if (step === 4 && (!form.latitude || !form.longitude)) {
-      void fetchGpsLocation();
+      void handleLocationPermissionFlow();
     }
   }, [step, form.latitude, form.longitude]);
 
@@ -490,7 +535,7 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
         {locationError ? <Sans size={11} color={t.danger} style={{ marginTop: 6 }}>{locationError}</Sans> : null}
 
         <View style={{ height: 12 }} />
-        <NeoBtn full onPress={() => { void fetchGpsLocation(); }} disabled={isResolvingLocation}>
+        <NeoBtn full onPress={() => { void handleLocationPermissionFlow(); }} disabled={isResolvingLocation}>
           {isResolvingLocation ? 'Finding your location...' : 'Use Current Location'}
         </NeoBtn>
 
@@ -539,6 +584,13 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       {step > 0 && progressBar}
       {steps[step]()}
+      <PermissionGate
+        visible={locationGateVisible}
+        type="location"
+        settingsMode={locationGateSettings}
+        onAllow={handleLocationGateAllow}
+        onDeny={handleLocationGateDeny}
+      />
     </View>
   );
 }
