@@ -10,14 +10,21 @@ import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
 import { useAppStore } from '../store/appStore';
 import { CustomPrompt } from '../components/CustomPrompt';
 import { launchImageLibrary } from 'react-native-image-picker';
-import { uploadMedia } from '../services/uploadService';
-import { ensureMediaPermissionAndroid } from '../services/permissionService';
+import { enqueuePendingUpload, uploadMedia } from '../services/uploadService';
+import { checkMediaPermissionSilent, requestMediaPermissionOS } from '../services/permissionService';
+import { PermissionGate } from '../components/PermissionGate';
 
 export function EditProfileScreen({ navigation }: any) {
   const { t } = useTheme();
   const profile = useAppStore((s) => s.getProfile());
+  const sessionUserId = useAppStore((s) => s.session?.user?.id || '');
   const sessionEmail = useAppStore((s) => s.session?.user?.email || '');
   const updateProfile = useAppStore((s) => s.updateProfile);
+  const shouldShowPermissionPrompt = useAppStore((s) => s.shouldShowPermissionPrompt);
+  const setPermissionGranted = useAppStore((s) => s.setPermissionGranted);
+  const setPermissionDenied = useAppStore((s) => s.setPermissionDenied);
+  const [mediaGateVisible, setMediaGateVisible] = useState(false);
+  const [mediaGateSettings, setMediaGateSettings] = useState(false);
 
   const [form, setForm] = useState({
     name: profile.name,
@@ -86,12 +93,47 @@ export function EditProfileScreen({ navigation }: any) {
   };
 
   const pickAvatar = async () => {
-    const granted = await ensureMediaPermissionAndroid();
-    if (!granted) {
-      setPrompt({ visible: true, title: 'Permission needed', message: 'Please allow media access to update your profile image.' });
+    const currentStatus = await checkMediaPermissionSilent();
+    if (currentStatus === 'granted') {
+      setPermissionGranted('media');
+      await doPickAvatar();
       return;
     }
+    if (shouldShowPermissionPrompt('media')) {
+      setMediaGateSettings(false);
+      setMediaGateVisible(true);
+      return;
+    }
+    const result = await requestMediaPermissionOS();
+    if (result === 'granted') {
+      setPermissionGranted('media');
+      await doPickAvatar();
+    } else {
+      setPrompt({ visible: true, title: 'Permission needed', message: 'Please allow media access to update your profile image.' });
+    }
+  };
 
+  const handleMediaGateAllow = async () => {
+    setMediaGateVisible(false);
+    const result = await requestMediaPermissionOS();
+    if (result === 'granted') {
+      setPermissionGranted('media');
+      await doPickAvatar();
+    } else if (result === 'blocked') {
+      setPermissionDenied('media');
+      setMediaGateSettings(true);
+      setMediaGateVisible(true);
+    } else {
+      setPermissionDenied('media');
+    }
+  };
+
+  const handleMediaGateDeny = () => {
+    setMediaGateVisible(false);
+    setPermissionDenied('media');
+  };
+
+  const doPickAvatar = async () => {
     const CropPicker = getCropPicker();
     let uri = '';
     let fileName = '';
@@ -138,6 +180,21 @@ export function EditProfileScreen({ navigation }: any) {
     if (!upload.success || !upload.url) {
       if (__DEV__ && upload.debugError) {
         console.warn('Avatar upload debug:', upload.debugError);
+      }
+      if (sessionUserId && upload.code !== 'SESSION_EXPIRED') {
+        await enqueuePendingUpload({
+          target: 'avatar',
+          userId: sessionUserId,
+          uri,
+          fileName,
+          mimeType,
+        });
+        setPrompt({
+          visible: true,
+          title: 'Upload queued',
+          message: 'Avatar upload will retry automatically when the connection/service is healthy.',
+        });
+        return;
       }
       setPrompt({ visible: true, title: 'Upload failed', message: upload.error || 'Unable to upload your profile image. Please try again.' });
       return;
@@ -307,6 +364,14 @@ export function EditProfileScreen({ navigation }: any) {
           if (prompt.success) navigation.goBack();
         }}
         onClose={() => setPrompt((p) => ({ ...p, visible: false }))}
+      />
+
+      <PermissionGate
+        visible={mediaGateVisible}
+        type="media"
+        settingsMode={mediaGateSettings}
+        onAllow={handleMediaGateAllow}
+        onDeny={handleMediaGateDeny}
       />
     </View>
   );

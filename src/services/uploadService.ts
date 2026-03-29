@@ -7,6 +7,8 @@
 
 import { supabase } from './supabaseClient';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '@env';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getFreshAccessToken, refreshSessionSingleFlight } from './supabaseRequest';
 
 export interface UploadResult {
   success: boolean;
@@ -22,24 +24,100 @@ export interface UploadProgress {
   percent: number;
 }
 
-const SESSION_EXPIRY_BUFFER_MS = 2 * 60 * 1000;
+type PendingUploadTarget = 'avatar';
 
-async function getFreshAccessToken(): Promise<string | null> {
-  const auth = supabase.auth as any;
-  const { data: sessionData } = await auth.getSession();
-  let session = sessionData?.session ?? null;
-  if (!session) return null;
-
-  const expiresAtMs = typeof session.expires_at === 'number' ? session.expires_at * 1000 : 0;
-  if (!expiresAtMs || (expiresAtMs - Date.now()) <= SESSION_EXPIRY_BUFFER_MS) {
-    const { data: refreshData, error: refreshError } = await auth.refreshSession();
-    if (!refreshError && refreshData?.session?.access_token) {
-      session = refreshData.session;
-    }
-  }
-
-  return session?.access_token ?? null;
+interface PendingUploadItem {
+  id: string;
+  target: PendingUploadTarget;
+  userId: string;
+  uri: string;
+  fileName?: string;
+  mimeType?: string;
+  createdAt: number;
 }
+
+const PENDING_UPLOADS_KEY = '@outing.pending_uploads.v1';
+let pendingUploadFlushInFlight: Promise<void> | null = null;
+
+const loadPendingUploads = async (): Promise<PendingUploadItem[]> => {
+  try {
+    const raw = await AsyncStorage.getItem(PENDING_UPLOADS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+const savePendingUploads = async (items: PendingUploadItem[]) => {
+  try {
+    await AsyncStorage.setItem(PENDING_UPLOADS_KEY, JSON.stringify(items));
+  } catch {
+    // Non-blocking
+  }
+};
+
+export const enqueuePendingUpload = async (entry: {
+  target: PendingUploadTarget;
+  userId: string;
+  uri: string;
+  fileName?: string;
+  mimeType?: string;
+}) => {
+  const items = await loadPendingUploads();
+  items.push({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    target: entry.target,
+    userId: entry.userId,
+    uri: entry.uri,
+    fileName: entry.fileName,
+    mimeType: entry.mimeType,
+    createdAt: Date.now(),
+  });
+  await savePendingUploads(items);
+};
+
+export const flushPendingUploads = async (handlers: {
+  currentUserId?: string | null;
+  onAvatarUploaded: (url: string) => Promise<void> | void;
+}) => {
+  if (pendingUploadFlushInFlight) {
+    await pendingUploadFlushInFlight;
+    return;
+  }
+  pendingUploadFlushInFlight = (async () => {
+    const existing = await loadPendingUploads();
+    if (existing.length === 0) return;
+
+    const keep: PendingUploadItem[] = [];
+    for (const item of existing) {
+      if (handlers.currentUserId && item.userId !== handlers.currentUserId) {
+        keep.push(item);
+        continue;
+      }
+      const result = await uploadMedia(item.uri, undefined, 'avatars', {
+        fileName: item.fileName,
+        mimeType: item.mimeType,
+      });
+      if (result.success && result.url) {
+        if (item.target === 'avatar') {
+          await handlers.onAvatarUploaded(result.url);
+        }
+        continue;
+      }
+      // Keep retries for transient/service issues.
+      keep.push(item);
+    }
+    await savePendingUploads(keep.slice(-50));
+  })();
+
+  try {
+    await pendingUploadFlushInFlight;
+  } finally {
+    pendingUploadFlushInFlight = null;
+  }
+};
 
 async function createSignedUploadUrl(payload: { fileName: string; fileType: string; folder: string }) {
   let token = await getFreshAccessToken();
@@ -73,11 +151,13 @@ async function createSignedUploadUrl(payload: { fileName: string; fileType: stri
     );
 
   if (needsRetry) {
-    const auth = supabase.auth as any;
-    const { data: refreshData, error: refreshError } = await auth.refreshSession();
-    if (!refreshError && refreshData?.session?.access_token) {
-      token = refreshData.session.access_token as string;
-      result = await callOnce(token);
+    const refreshed = await refreshSessionSingleFlight();
+    if (refreshed) {
+      const nextToken = await getFreshAccessToken();
+      if (nextToken) {
+        token = nextToken;
+        result = await callOnce(token);
+      }
     }
   }
 

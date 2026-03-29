@@ -3,6 +3,7 @@ import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Activity } from '../data/catalog';
 import { supabase } from '../services/supabaseClient';
+import { ensureValidSession, isAuthSessionError, withAuthRetry } from '../services/supabaseRequest';
 import { CountryCode, parsePhoneNumberFromString } from 'libphonenumber-js/min';
 import { SUPABASE_URL } from '@env';
 
@@ -546,48 +547,6 @@ const logAuthEvent = (event: string, payload: Record<string, unknown>) => {
   }
 };
 
-const isAuthSessionError = (error: any): boolean => {
-  const status = Number(error?.status || error?.code || 0);
-  const message = String(error?.message || error?.error_description || '').toLowerCase();
-  if (status === 401) return true;
-  return (
-    message.includes('jwt')
-    || message.includes('unauthorized')
-    || message.includes('invalid token')
-    || message.includes('auth session')
-  );
-};
-
-let authRefreshInFlight: Promise<boolean> | null = null;
-
-const refreshAuthSessionSingleFlight = async (): Promise<boolean> => {
-  if (authRefreshInFlight) {
-    return authRefreshInFlight;
-  }
-  const auth = supabase.auth as any;
-  authRefreshInFlight = (async () => {
-    const { data: refreshData, error: refreshError } = await auth.refreshSession();
-    return !refreshError && !!refreshData?.session;
-  })();
-  try {
-    return await authRefreshInFlight;
-  } finally {
-    authRefreshInFlight = null;
-  }
-};
-
-const runWithAuthRetry = async <T = any>(operation: () => PromiseLike<{ data: T; error: any }>) => {
-  let result = await Promise.resolve(operation());
-  if (!result.error || !isAuthSessionError(result.error)) return result;
-
-  const refreshed = await refreshAuthSessionSingleFlight();
-  if (!refreshed) return result;
-  result = await Promise.resolve(operation());
-  return result;
-};
-
-
-
 export const useAppStore = create<AppState>()(persist((set, get) => ({
   currentUserId: 1,
   currentUserUid: null,
@@ -795,7 +754,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           const resolvedFirstName = patch.firstName ?? current.firstName ?? firstName;
           const resolvedLastName = patch.lastName ?? current.lastName ?? lastName;
 
-          const { error } = await runWithAuthRetry(() => supabase
+          const { error } = await withAuthRetry(() => supabase
             .from('profiles')
             .update({
               name: name || null,
@@ -1955,7 +1914,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     // Try to sync to Supabase
     if (sessionUserId) {
       try {
-        const { error } = await runWithAuthRetry(() => supabase.from('posts').insert({
+        const { error } = await withAuthRetry(() => supabase.from('posts').insert({
           user_id: sessionUserId,
           text: post.text,
           activity_id: post.activity,
@@ -2283,7 +2242,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     const sessionUserId = get().session?.user?.id;
     if (!sessionUserId) return;
 
-    let { data, error } = await runWithAuthRetry(() => supabase.rpc('get_feed_v1', {
+    let { data, error } = await withAuthRetry(() => supabase.rpc('get_feed_v1', {
       p_user_id: sessionUserId,
       p_lat: lat || null,
       p_lng: lng || null,
@@ -2549,11 +2508,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       }
       const sessionUid = data?.session?.user?.id as string | undefined;
       if (data?.session) {
-        const { error: userError } = await auth.getUser();
-        if (userError && isAuthSessionError(userError)) {
+        const valid = await ensureValidSession();
+        if (!valid.ok) {
           await auth.signOut().catch(() => null);
           get().resetStore();
-          logAuthEvent('refresh_invalid_session_reset', { reason: String(userError?.message || 'invalid_jwt') });
+          logAuthEvent('refresh_invalid_session_reset', { reason: valid.reason || 'invalid_jwt' });
           return { error: 'Session expired. Please sign in again.', errorCode: 'INVALID_CREDENTIALS' as const };
         }
       }

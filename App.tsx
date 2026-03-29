@@ -11,6 +11,7 @@ import { navigationRef, devControls } from './src/navigation/navigationRef';
 import { DevLogger } from './src/components/dev/DevLogger';
 import { useAppStore } from './src/store/appStore';
 import { supabase } from './src/services/supabaseClient';
+import { flushPendingUploads } from './src/services/uploadService';
 
 function getActiveRouteName(state: any): string {
   if (!state) return 'Unknown';
@@ -26,6 +27,8 @@ function AppContent() {
   const completeOnboarding = useAppStore((s) => s.completeOnboarding);
   const setOnboardingComplete = useAppStore((s) => s.setOnboardingComplete);
   const refreshSession = useAppStore((s) => s.refreshSession);
+  const updateProfile = useAppStore((s) => s.updateProfile);
+  const sessionUserId = useAppStore((s) => s.session?.user?.id || null);
   const ready = readyOverride || onboardingComplete;
   const prevRoute = useRef('');
 
@@ -68,6 +71,25 @@ function AppContent() {
       sub?.subscription?.unsubscribe?.();
     };
   }, [hydrated, refreshSession]);
+
+  useEffect(() => {
+    if (!hydrated || !sessionUserId) return;
+    void flushPendingUploads({
+      currentUserId: sessionUserId,
+      onAvatarUploaded: async (url) => {
+        updateProfile({ avatarUrl: url });
+      },
+    });
+    const timer = setInterval(() => {
+      void flushPendingUploads({
+        currentUserId: sessionUserId,
+        onAvatarUploaded: async (url) => {
+          updateProfile({ avatarUrl: url });
+        },
+      });
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [hydrated, sessionUserId, updateProfile]);
   
   if (__DEV__) {
     devControls.setReady = (value: boolean) => {
