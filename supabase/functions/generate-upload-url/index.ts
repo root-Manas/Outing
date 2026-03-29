@@ -164,6 +164,14 @@ Deno.serve(async (req) => {
         headers: { "Content-Type": "application/json", ...corsHeaders },
       });
     }
+    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (!token) {
+      log("warn", "auth_token_missing");
+      return new Response(JSON.stringify({ error: "Missing bearer token" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json", ...corsHeaders },
+      });
+    }
 
     const headerApiKey = req.headers.get("apikey") ?? "";
     const effectiveApiKey = headerApiKey || SUPABASE_ANON_KEY || SUPABASE_KEY;
@@ -171,7 +179,7 @@ Deno.serve(async (req) => {
       global: { headers: { Authorization: authHeader } },
       auth: { persistSession: false },
     });
-    const { data: authData, error: authError } = await supabase.auth.getUser();
+    const { data: authData, error: authError } = await supabase.auth.getUser(token);
     if (authError || !authData?.user?.id) {
       log("warn", "auth_invalid");
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
