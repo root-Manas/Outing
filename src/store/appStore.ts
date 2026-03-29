@@ -29,6 +29,7 @@ export type OutingVisibility = 'public' | 'private';
 export type JoinMode = 'instant' | 'host_review';
 export type ParticipantStatus = 'invited' | 'pending' | 'confirmed' | 'attended' | 'missed' | 'cancelled';
 export type ProfileVisibility = 'public' | 'private';
+export type UserRef = number | string;
 export type NotificationType =
   | 'follow'
   | 'follow_request'
@@ -198,6 +199,7 @@ interface CreateOutingPayload {
 
 interface ProfileSummary {
   id: number;
+  userUid?: string;
   name: string;
   firstName?: string;
   lastName?: string;
@@ -253,6 +255,7 @@ interface AuthResult {
 
 interface AppState {
   currentUserId: number;
+  currentUserUid?: string | null;
   session: any | null;
   onboardingComplete: boolean;
   profile: ProfileSummary;
@@ -390,9 +393,7 @@ interface AppState {
 
   resetStore: () => void;
 }
-
-
-
+const userRefKey = (ref: UserRef): string => String(ref);
 const unique = (list: number[]) => Array.from(new Set(list));
 const timeLabel = () => new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 const dateLabel = () => new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -425,7 +426,7 @@ const normalizeMediaUrl = (url?: string | null): string => {
   return url;
 };
 
-const stableUserIdFromUuid = (uuid?: string | null): number => {
+export const stableUserIdFromUuid = (uuid?: string | null): number => {
   if (!uuid) return 0;
   let hash = 0;
   for (let i = 0; i < uuid.length; i += 1) {
@@ -452,9 +453,25 @@ const parseOutingDescription = (description?: string | null): { location: string
   return { location: value, details: value };
 };
 
+const resolveUserRef = (state: Pick<AppState, 'currentUserId' | 'currentUserUid' | 'session'>, ref?: UserRef): number => {
+  if (typeof ref === 'string') {
+    if (state.currentUserUid && ref === state.currentUserUid) return state.currentUserId;
+    const sessionUid = state.session?.user?.id as string | undefined;
+    if (sessionUid && ref === sessionUid) return state.currentUserId;
+    return stableUserIdFromUuid(ref);
+  }
+  if (typeof ref === 'number') return ref;
+  return state.currentUserId;
+};
+
+const hasUserRef = (list: number[], ref: UserRef) => {
+  const key = userRefKey(ref);
+  return list.some((item) => userRefKey(item) === key);
+};
+
 const addUserToGroup = (groups: Group[], groupMembers: Record<number, number[]>, groupId: number, userId: number) => {
   const current = groupMembers[groupId] || [];
-  if (current.includes(userId)) {
+  if (hasUserRef(current, userId)) {
     return { groups, groupMembers };
   }
   const nextMembers = [...current, userId];
@@ -508,6 +525,7 @@ const logAuthEvent = (event: string, payload: Record<string, unknown>) => {
 
 export const useAppStore = create<AppState>()(persist((set, get) => ({
   currentUserId: 1,
+  currentUserUid: null,
   session: null,
   onboardingComplete: false,
   profile: {
@@ -973,13 +991,13 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   getOutingStatus: (outingId, userId) => {
     const state = get();
-    const uid = userId || state.currentUserId;
+    const uid = resolveUserRef(state, userId);
     return state.outingParticipants[outingId]?.[uid] || null;
   },
 
   isUserInvited: (outingId, userId) => {
     const state = get();
-    const uid = userId || state.currentUserId;
+    const uid = resolveUserRef(state, userId);
     const outing = state.outings.find((o) => o.id === outingId);
     if (!outing) return false;
     return outing.invitedUserIds.includes(uid);
@@ -987,7 +1005,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   canSeeOuting: (outingId, userId) => {
     const state = get();
-    const uid = userId || state.currentUserId;
+    const uid = resolveUserRef(state, userId);
     const outing = state.outings.find((o) => o.id === outingId);
     if (!outing) return false;
     if (outing.visibility === 'public') return true;
@@ -1006,7 +1024,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   rsvpOuting: (outingId, userId) => {
     const state = get();
-    const uid = userId || state.currentUserId;
+    const uid = resolveUserRef(state, userId);
     const sessionUserId = state.session?.user?.id as string | undefined;
     const outing = state.outings.find((o) => o.id === outingId);
     if (!outing) return 'blocked';
@@ -1088,7 +1106,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   acceptInvitation: (outingId, userId) => {
     const state = get();
-    const uid = userId || state.currentUserId;
+    const uid = resolveUserRef(state, userId);
     const sessionUserId = state.session?.user?.id as string | undefined;
     const outing = state.outings.find((o) => o.id === outingId);
     if (!outing) return 'blocked';
@@ -1140,10 +1158,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   approveOutingRequest: (outingId, requestUserId, hostId) => {
     const state = get();
-    const actingHost = hostId || state.currentUserId;
+    const actingHost = resolveUserRef(state, hostId);
+    const requestUid = resolveUserRef(state, requestUserId);
     const outing = state.outings.find((o) => o.id === outingId);
     if (!outing || outing.createdBy !== actingHost) return 'blocked';
-    const status = state.outingParticipants[outingId]?.[requestUserId];
+    const status = state.outingParticipants[outingId]?.[requestUid];
     if (status !== 'pending') return 'not_pending';
     if (outing.attendees >= outing.max) return 'full';
 
@@ -1153,11 +1172,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     let groupMembers = { ...state.groupMembers };
     const notifications = [...state.notifications];
 
-    outingParticipants[outingId][requestUserId] = 'confirmed';
+    outingParticipants[outingId][requestUid] = 'confirmed';
     const targetOuting = outings.find((o) => o.id === outingId);
     if (targetOuting) targetOuting.attendees += 1;
 
-    const grouped = addUserToGroup(groups, groupMembers, outing.groupId, requestUserId);
+    const grouped = addUserToGroup(groups, groupMembers, outing.groupId, requestUid);
     groups = grouped.groups;
     groupMembers = grouped.groupMembers;
 
@@ -1168,7 +1187,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       createdAt: dateLabel(),
       read: false,
       outingId: outingId,
-      userId: requestUserId,
+      userId: requestUid,
     });
 
     set({ outings, outingParticipants, groups, groupMembers, notifications });
@@ -1177,14 +1196,15 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   declineOutingRequest: (outingId, requestUserId, hostId) => {
     const state = get();
-    const actingHost = hostId || state.currentUserId;
+    const actingHost = resolveUserRef(state, hostId);
+    const requestUid = resolveUserRef(state, requestUserId);
     const outing = state.outings.find((o) => o.id === outingId);
     if (!outing || outing.createdBy !== actingHost) return 'blocked';
-    const status = state.outingParticipants[outingId]?.[requestUserId];
+    const status = state.outingParticipants[outingId]?.[requestUid];
     if (status !== 'pending') return 'not_pending';
 
     const outingParticipants = { ...state.outingParticipants, [outingId]: { ...(state.outingParticipants[outingId] || {}) } };
-    delete outingParticipants[outingId][requestUserId];
+    delete outingParticipants[outingId][requestUid];
 
     const notifications: NotificationItem[] = [
       {
@@ -1194,7 +1214,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         createdAt: dateLabel(),
         read: false,
         outingId: outingId,
-        userId: requestUserId,
+        userId: requestUid,
       },
       ...state.notifications,
     ];
@@ -1205,13 +1225,14 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   followUser: (targetId) => {
     const state = get();
-    if (targetId === state.currentUserId || state.blockedUsers.includes(targetId)) return 'already';
-    if (state.follows.includes(targetId)) return 'already';
-    if (state.followRequests.includes(targetId)) return 'already';
-    const visibility = state.profileVisibility[targetId] || 'public';
+    const targetUid = resolveUserRef(state, targetId);
+    if (targetUid === state.currentUserId || state.blockedUsers.includes(targetUid)) return 'already';
+    if (state.follows.includes(targetUid)) return 'already';
+    if (state.followRequests.includes(targetUid)) return 'already';
+    const visibility = state.profileVisibility[targetUid] || 'public';
     if (visibility === 'private') {
       set({
-        followRequests: [...state.followRequests, targetId],
+        followRequests: [...state.followRequests, targetUid],
         notifications: [
           {
             id: nextId(),
@@ -1219,7 +1240,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             message: 'Follow request sent.',
             createdAt: dateLabel(),
             read: false,
-            userId: targetId,
+            userId: targetUid,
           },
           ...state.notifications,
         ],
@@ -1227,7 +1248,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       return 'requested';
     }
     set({
-      follows: [...state.follows, targetId],
+      follows: [...state.follows, targetUid],
       notifications: [
         {
           id: nextId(),
@@ -1235,7 +1256,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           message: 'You followed a member.',
           createdAt: dateLabel(),
           read: false,
-          userId: targetId,
+          userId: targetUid,
         },
         ...state.notifications,
       ],
@@ -1245,12 +1266,13 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   requestChat: (targetId) => {
     const state = get();
-    if (targetId === state.currentUserId) return 'self';
-    if (state.blockedUsers.includes(targetId)) return 'blocked';
-    if ((state.profileVisibility[targetId] || 'public') === 'public') return 'not_required';
-    if (state.chatRequests.includes(targetId)) return 'already';
+    const targetUid = resolveUserRef(state, targetId);
+    if (targetUid === state.currentUserId) return 'self';
+    if (state.blockedUsers.includes(targetUid)) return 'blocked';
+    if ((state.profileVisibility[targetUid] || 'public') === 'public') return 'not_required';
+    if (state.chatRequests.includes(targetUid)) return 'already';
     set({
-      chatRequests: [...state.chatRequests, targetId],
+      chatRequests: [...state.chatRequests, targetUid],
       notifications: [
         {
           id: nextId(),
@@ -1258,7 +1280,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           message: 'Chat request sent.',
           createdAt: dateLabel(),
           read: false,
-          userId: targetId,
+          userId: targetUid,
         },
         ...state.notifications,
       ],
@@ -1268,15 +1290,16 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   sendNote: (targetId, noteText) => {
     const state = get();
-    if (targetId === state.currentUserId) return 'self';
-    if (state.blockedUsers.includes(targetId)) return 'blocked';
-    if ((state.profileVisibility[targetId] || 'public') === 'public') return 'not_required';
+    const targetUid = resolveUserRef(state, targetId);
+    if (targetUid === state.currentUserId) return 'self';
+    if (state.blockedUsers.includes(targetUid)) return 'blocked';
+    if ((state.profileVisibility[targetUid] || 'public') === 'public') return 'not_required';
     const content = noteText.trim();
     if (!content) return 'empty';
-    if (state.noteRequests.includes(targetId)) return 'already';
+    if (state.noteRequests.includes(targetUid)) return 'already';
     const preview = content.length > 72 ? `${content.slice(0, 69)}...` : content;
     set({
-      noteRequests: [...state.noteRequests, targetId],
+      noteRequests: [...state.noteRequests, targetUid],
       notifications: [
         {
           id: nextId(),
@@ -1284,7 +1307,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           message: `Note sent: "${preview}"`,
           createdAt: dateLabel(),
           read: false,
-          userId: targetId,
+          userId: targetUid,
         },
         ...state.notifications,
       ],
@@ -1294,43 +1317,48 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   canMessageUser: (targetId) => {
     const state = get();
-    if (state.blockedUsers.includes(targetId)) return false;
-    return (state.profileVisibility[targetId] || 'public') === 'public';
+    const targetUid = resolveUserRef(state, targetId);
+    if (state.blockedUsers.includes(targetUid)) return false;
+    return (state.profileVisibility[targetUid] || 'public') === 'public';
   },
 
   getFollowState: (targetId) => {
     const state = get();
-    if (state.follows.includes(targetId)) return 'following';
-    if (state.followRequests.includes(targetId)) return 'requested';
+    const targetUid = resolveUserRef(state, targetId);
+    if (state.follows.includes(targetUid)) return 'following';
+    if (state.followRequests.includes(targetUid)) return 'requested';
     return 'follow';
   },
 
   isFriend: (targetId) => {
     const state = get();
-    return state.follows.includes(targetId) && state.incomingFollows.includes(targetId);
+    const targetUid = resolveUserRef(state, targetId);
+    return state.follows.includes(targetUid) && state.incomingFollows.includes(targetUid);
   },
 
   openDirectConversation: (targetId, userId) => {
     const state = get();
-    const uid = userId || state.currentUserId;
+    const uid = resolveUserRef(state, userId);
+    const targetUid = resolveUserRef(state, targetId);
     if (uid !== state.currentUserId) return -1;
-    const existing = state.directConversations.find((conversation) => conversation.userId === targetId);
+    const existing = state.directConversations.find((conversation) => conversation.userId === targetUid);
     if (existing) return existing.id;
     return -1; // P0-013 Fix: Do not auto-create empty threads
   },
 
   createDirectConversation: (targetId, userId) => {
     const state = get();
-    const uid = userId || state.currentUserId;
+    const uid = resolveUserRef(state, userId);
+    const targetUid = resolveUserRef(state, targetId);
     if (uid !== state.currentUserId) return -1;
-    let existing = state.directConversations.find((c) => c.userId === targetId);
+    let existing = state.directConversations.find((c) => c.userId === targetUid);
     if (existing) return existing.id;
 
     const nextConversationId = Math.max(...state.directConversations.map((c) => c.id), 0) + 1;
     const updatedAt = nextUpdatedAt(Math.max(...state.directConversations.map((c) => c.updatedAt), 0));
     const newConversation: DirectConversation = {
       id: nextConversationId,
-      userId: targetId,
+      userId: targetUid,
       messages: [],
       updatedAt,
     };
@@ -2289,7 +2317,12 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         return { error: normalized.message, errorCode: normalized.code };
       }
       if (data?.session) {
-        set({ session: data.session });
+        const sessionUid = data.session.user?.id as string | undefined;
+        set({
+          session: data.session,
+          currentUserUid: sessionUid || null,
+          currentUserId: sessionUid ? stableUserIdFromUuid(sessionUid) : get().currentUserId,
+        });
         try {
           await get().syncBackendData();
         } catch (syncError: any) {
@@ -2357,7 +2390,12 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         logAuthEvent('refresh_failed', { code: normalized.code });
         return { error: normalized.message, errorCode: normalized.code };
       }
-      set({ session: data?.session || null });
+      const sessionUid = data?.session?.user?.id as string | undefined;
+      set({
+        session: data?.session || null,
+        currentUserUid: sessionUid || null,
+        currentUserId: sessionUid ? stableUserIdFromUuid(sessionUid) : get().currentUserId,
+      });
       if (data?.session) {
         await get().syncBackendData();
       }
@@ -2626,6 +2664,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   resetStore: () => {
     set({
       currentUserId: 1,
+      currentUserUid: null,
       session: null,
       onboardingComplete: false,
       profile: {
@@ -2686,6 +2725,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   storage: createJSONStorage(() => safeStorage),
   partialize: (state) => ({
     currentUserId: state.currentUserId,
+    currentUserUid: state.currentUserUid,
     onboardingComplete: state.onboardingComplete,
     profile: state.profile,
     follows: state.follows,

@@ -5,12 +5,12 @@ import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { Syne, Sans } from '../../components/Wordmark';
 import { ThreadRow, ChatAvatar } from '../../components/ChatComponents';
-import { useAppStore } from '../../store/appStore';
+import { useAppStore, UserRef, stableUserIdFromUuid } from '../../store/appStore';
 
 const threadKey = (type: 'direct' | 'group', id: number) => `${type}:${id}`;
 
 interface ChatListScreenProps {
-  onOpenThread: (type: 'direct' | 'group' | 'user', id: number) => void;
+  onOpenThread: (type: 'direct' | 'group' | 'user', id: UserRef) => void;
   navigation: any;
 }
 
@@ -42,13 +42,18 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
   }, [syncBackendData]);
 
   // Use a fallback generator for now since we don't have a backend returning profiles
-  const getPerson = useCallback((id: number) => {
-    if (id === currentUserId) {
+  const getNumericUserId = useCallback((id: UserRef) => (
+    typeof id === 'number' ? id : stableUserIdFromUuid(id)
+  ), []);
+
+  const getPerson = useCallback((id: UserRef) => {
+    const num = getNumericUserId(id);
+    if (String(id) === String(currentUserId)) {
       const p = useAppStore.getState().profile;
-      return { id: currentUserId, name: p.name || 'You', avatar: p.initials || 'ME' };
+      return { id, num, name: p.name || 'You', avatar: p.initials || 'ME' };
     }
-    return { id, name: `User ${id}`, avatar: '👥' };
-  }, [currentUserId]);
+    return { id, num, name: `User ${num}`, avatar: '👥' };
+  }, [currentUserId, getNumericUserId]);
 
   // Direct conversation rows
   const directRows = useMemo(() => directConversations.map((conv) => {
@@ -67,13 +72,13 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
       pinned: !!pinned[key],
       muted: !!muted[key],
       archived: !!archived[key],
-      online: person.id % 3 === 0, // Mock online status
+      online: person.num % 3 === 0, // Mock online status
     };
   }), [directConversations, pinned, muted, archived, getPerson]);
 
   // Group conversation rows
   const groupRows = useMemo(() => chatGroups
-    .filter((g) => g.memberIds.includes(currentUserId))
+    .filter((g) => g.memberIds.some((id) => String(id) === String(currentUserId)))
     .map((group) => {
       const lastMsg = group.messages[group.messages.length - 1];
       const key = threadKey('group', group.id);
@@ -271,7 +276,7 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
                 <View style={{ backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.border, overflow: 'hidden' }}>
                   {/* Requester info */}
                   <Pressable
-                    onPress={() => navigation.navigate('UserDetails', { userId: person.id })}
+                    onPress={() => navigation.navigate('UserDetails', { userId: person.num })}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }}
                   >
                     <ChatAvatar initials={person.avatar} size={48} t={t} />

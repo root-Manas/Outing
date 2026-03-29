@@ -12,13 +12,15 @@ import {
 import {
   DirectMessage,
   useAppStore,
+  UserRef,
+  stableUserIdFromUuid,
 } from '../../store/appStore';
 
 type ThreadType = 'direct' | 'group' | 'user';
 
 interface ChatThreadScreenProps {
   type: ThreadType;
-  id: number;
+  id: UserRef;
   onBack: () => void;
 }
 
@@ -184,9 +186,10 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   // Resolve thread
   useEffect(() => {
     if (type === 'user') {
-      const directId = openDirectConversation(id);
+      const targetUserId = typeof id === 'number' ? id : stableUserIdFromUuid(id);
+      const directId = openDirectConversation(targetUserId);
       if (directId > 0) { setActiveType('direct'); setActiveId(directId); }
-      else { setActiveType('user'); setActiveId(id); }
+      else { setActiveType('user'); setActiveId(targetUserId); }
     } else {
       setActiveType(type);
       setActiveId(id);
@@ -194,22 +197,27 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   }, [type, id, openDirectConversation]);
 
   useEffect(() => {
-    if (activeType === 'direct' || activeType === 'group') markConversationRead(activeId, activeType);
+    if (activeType === 'direct' || activeType === 'group') markConversationRead(Number(activeId), activeType);
   }, [activeType, activeId, markConversationRead]);
 
   // Fallback profile generator since we don't have Supabase linked for profiles yet
-  const getPerson = useCallback((userId: number) => {
-    if (userId === currentUserId) return { id: userId, name: 'You', avatar: 'YOU' };
-    return { id: userId, name: `User ${userId}`, avatar: '👤' };
-  }, [currentUserId]);
+  const getNumericUserId = useCallback((id: UserRef) => (
+    typeof id === 'number' ? id : stableUserIdFromUuid(id)
+  ), []);
 
-  const activeDirect = activeType === 'direct' ? directConversations.find((c) => c.id === activeId) : null;
-  const activeGroup = activeType === 'group' ? chatGroups.find((g) => g.id === activeId) : null;
+  const getPerson = useCallback((userId: UserRef) => {
+    const num = getNumericUserId(userId);
+    if (String(userId) === String(currentUserId)) return { id: userId, num, name: 'You', avatar: 'YOU' };
+    return { id: userId, num, name: `User ${num}`, avatar: '👤' };
+  }, [currentUserId, getNumericUserId]);
+
+  const activeDirect = activeType === 'direct' ? directConversations.find((c) => c.id === Number(activeId)) : null;
+  const activeGroup = activeType === 'group' ? chatGroups.find((g) => g.id === Number(activeId)) : null;
   const activeUser = activeType === 'user'
     ? getPerson(activeId)
     : (activeDirect ? getPerson(activeDirect.userId) : null);
 
-  const canDM = activeUser ? canMessageUser(activeUser.id) : true;
+  const canDM = activeUser ? canMessageUser(activeUser.num) : true;
   const messages = useMemo(
     () => (activeType === 'group' ? (activeGroup?.messages || []) : (activeDirect?.messages || [])),
     [activeDirect?.messages, activeGroup?.messages, activeType],
@@ -222,18 +230,18 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
 
   const activeTitle = activeType === 'group' ? (activeGroup?.name || 'Group Chat') : (activeUser?.name || 'Chat');
   const activeInitials = activeType === 'group' ? 'GRP' : (activeUser?.avatar || '??');
-  const isOnline = activeUser ? activeUser.id % 3 === 0 : false;
+  const isOnline = activeUser ? activeUser.num % 3 === 0 : false;
 
   const scheduleReply = useCallback(() => {
     if (activeType === 'user') return;
     const fromUserId = activeType === 'direct'
       ? (activeDirect?.userId || 0)
-      : (activeGroup?.memberIds.find((uid) => uid !== currentUserId) || 0);
+      : (activeGroup?.memberIds.find((uid) => String(uid) !== String(currentUserId)) || 0);
     if (!fromUserId) return;
     const name = getPerson(fromUserId).name;
     setTypingName(name);
     const timer = setTimeout(() => {
-      addIncomingMessage(activeId, activeType as 'direct' | 'group', fromUserId, cannedReplies[Math.floor(Math.random() * cannedReplies.length)]);
+      addIncomingMessage(Number(activeId), activeType as 'direct' | 'group', Number(fromUserId), cannedReplies[Math.floor(Math.random() * cannedReplies.length)]);
       setTypingName('');
     }, 1200);
     timersRef.current.push(timer);
@@ -243,7 +251,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     if (!input.trim() && !editMessageId) return;
 
     if (editMessageId && (activeType === 'direct' || activeType === 'group')) {
-      editMessage(activeId, activeType, editMessageId, input);
+      editMessage(Number(activeId), activeType, editMessageId, input);
       setInput('');
       setEditMessageId(null);
       return;
@@ -251,14 +259,14 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
 
     const options = { replyToId: replyToId || undefined };
     if (activeType === 'group') {
-      sendGroupMessage(activeId, input, undefined, options);
+      sendGroupMessage(Number(activeId), input, undefined, options);
     } else if (activeType === 'user') {
-      const convId = createDirectConversation(activeId);
+      const convId = createDirectConversation(Number(activeId));
       sendDirectMessage(convId, input, undefined, options);
       setActiveType('direct');
       setActiveId(convId);
     } else {
-      sendDirectMessage(activeId, input, undefined, options);
+      sendDirectMessage(Number(activeId), input, undefined, options);
     }
 
     setInput('');
@@ -273,7 +281,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const replyTarget = replyToId ? messageMap[replyToId] : undefined;
 
   const renderItem = useCallback(({ item: msg, index }: { item: DirectMessage; index: number }) => {
-    const mine = msg.fromUserId === currentUserId;
+    const mine = String(msg.fromUserId) === String(currentUserId);
     const sender = getPerson(msg.fromUserId);
     // In reversed (inverted) list, the "next" message visually above is index+1
     const nextMsg = reversed[index + 1];
@@ -335,7 +343,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
             This account is private. Send a request or note.
           </Sans>
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            <NeoBtn full small onPress={() => activeUser && requestChat(activeUser.id)} style={{ flex: 1 }}>Request</NeoBtn>
+            <NeoBtn full small onPress={() => activeUser && requestChat(activeUser.num)} style={{ flex: 1 }}>Request</NeoBtn>
             <NeoBtn full small invert onPress={() => setNoteVisible(true)} style={{ flex: 1 }}>Note</NeoBtn>
           </View>
         </View>
@@ -389,7 +397,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
       {/* ── Action Menu ───────────────────────────────────── */}
       <MessageActionMenu
         visible={!!actionMsg}
-        mine={actionMsg?.fromUserId === currentUserId}
+        mine={String(actionMsg?.fromUserId) === String(currentUserId)}
         deleted={actionMsg?.deleted}
         onClose={() => setActionMsg(null)}
         onReply={() => {
@@ -400,7 +408,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         }}
         onDelete={() => { if (actionMsg) onDeleteMsg(actionMsg); }}
         onReact={(emoji) => {
-          if (actionMsg && activeType !== 'user') toggleMessageReaction(activeId, activeType, actionMsg.id, emoji);
+          if (actionMsg && activeType !== 'user') toggleMessageReaction(Number(activeId), activeType, actionMsg.id, emoji);
         }}
         t={t}
       />
@@ -422,7 +430,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <NeoBtn full small onPress={() => setNoteVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
               <NeoBtn full small invert onPress={() => {
-                if (activeUser) sendNote(activeUser.id, noteText);
+                if (activeUser) sendNote(activeUser.num, noteText);
                 setNoteVisible(false);
                 setNoteText('');
               }} style={{ flex: 1 }}>Send</NeoBtn>
@@ -471,7 +479,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
               </Pressable>
               <Pressable
                 onPress={() => {
-                  if (activeType !== 'user' && deleteConfirm) deleteMessage(activeId, activeType, deleteConfirm.id);
+                  if (activeType !== 'user' && deleteConfirm) deleteMessage(Number(activeId), activeType, deleteConfirm.id);
                   setDeleteConfirm(null);
                 }}
                 style={{ flex: 1, paddingVertical: 12, alignItems: 'center', backgroundColor: '#ef4444', borderRadius: 10 }}

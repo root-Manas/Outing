@@ -1,5 +1,7 @@
-export function navigateToChatThread(navigation: any, userId: number) {
-  if (!navigation || typeof userId !== 'number') return;
+import { UserRef } from '../store/appStore';
+
+export function navigateToChatThread(navigation: any, userId: UserRef) {
+  if (!navigation || (typeof userId !== 'number' && typeof userId !== 'string')) return;
 
   // From stack screens, route into tab-navigator chat tab.
   if (typeof navigation.navigate === 'function') {
