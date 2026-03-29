@@ -2288,9 +2288,15 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       }
 
       if (data) {
-        const existingById = new Map(get().posts.map((post) => [post.id, post]));
+        const state = get();
+        const existingById = new Map(state.posts.map((post) => [post.id, post]));
+        const nextLikedPosts: Record<number, boolean> = { ...state.likedPosts };
         const mappedPosts: Post[] = data.map((p: any) => {
           const existing = existingById.get(p.id);
+          const likesCount = typeof p.likes_count === 'number' ? p.likes_count : existing?.likes ?? 0;
+          const commentsCount = typeof p.comments_count === 'number' ? p.comments_count : existing?.comments ?? 0;
+          const likedByUser = typeof p.liked_by_me === 'boolean' ? p.liked_by_me : existing?.likedByUser ?? !!state.likedPosts[p.id];
+          nextLikedPosts[p.id] = likedByUser;
           return {
             id: p.id,
             authorUserId: p.user_id,
@@ -2300,15 +2306,16 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             activity: p.activity_id,
             time: new Date(p.created_at).toLocaleDateString(),
             text: p.text,
-            likes: existing?.likes ?? 0,
-            comments: existing?.comments ?? 0,
+            likes: likesCount,
+            comments: commentsCount,
+            likedByUser,
             location: p.location_name,
             mediaUrl: normalizeMediaUrl(p.media_url),
             mediaKind: p.media_kind,
             outingId: p.outing_id,
           };
         });
-        set({ posts: mappedPosts });
+        set({ posts: mappedPosts, likedPosts: nextLikedPosts });
       }
       lastFeedFetchKey = key;
       lastFeedFetchAt = Date.now();
@@ -2371,7 +2378,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             date: o.start_time.split('T')[0],
             time: o.start_time.split('T')[1].substring(0, 5),
             location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || parsed.details || 'TBD',
-            attendees: 0,
+            attendees: typeof o.attendance_count === 'number' ? o.attendance_count : 0,
             max: o.max_attendees,
             visibility: 'public',
             joinMode: normalizedJoinMode,
@@ -2381,7 +2388,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             hostUserId: hostUserId || undefined,
           };
       });
-        set({ outings: [...mappedOutings, ...get().outings] }); // Merge with local for now
+        const merged = new Map<number, Outing>();
+        get().outings.forEach((outing) => merged.set(outing.id, outing));
+        mappedOutings.forEach((outing) => merged.set(outing.id, outing));
+        set({ outings: Array.from(merged.values()) });
       }
       lastNearbyFetchKey = key;
       lastNearbyFetchAt = Date.now();

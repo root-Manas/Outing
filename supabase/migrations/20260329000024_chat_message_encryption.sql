@@ -17,10 +17,9 @@ BEGIN
     RETURN NULL;
   END IF;
   RETURN 'enc:v1:' || encode(
-    pgp_sym_encrypt(
+    extensions.pgp_sym_encrypt(
       p_plaintext,
-      v_key,
-      'cipher-algo=aes256, compress-algo=1'
+      v_key
     ),
     'base64'
   );
@@ -46,7 +45,7 @@ BEGIN
     RETURN p_ciphertext;
   END IF;
 
-  RETURN pgp_sym_decrypt(
+  RETURN extensions.pgp_sym_decrypt(
     decode(substring(p_ciphertext FROM 8), 'base64'),
     v_key
   )::TEXT;
