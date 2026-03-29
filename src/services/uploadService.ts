@@ -68,6 +68,8 @@ async function createSignedUploadUrl(payload: { fileName: string; fileType: stri
       firstErrorText.toLowerCase().includes('invalid jwt')
       || firstErrorText.toLowerCase().includes('401')
       || firstErrorText.toLowerCase().includes('unauthorized')
+      || result.status === 402
+      || firstErrorText.toLowerCase().includes('402')
     );
 
   if (needsRetry) {
@@ -81,7 +83,9 @@ async function createSignedUploadUrl(payload: { fileName: string; fileType: stri
 
   if (!result.ok) {
     const errorText = String(result.body?.message || result.body?.error || `http_${result.status}`);
-    return { data: null, error: errorText, status: result.status };
+    const diagnostic = `status=${result.status}; body=${JSON.stringify(result.body || {})}`;
+    console.warn('[upload] signed-url failed', diagnostic);
+    return { data: null, error: `${errorText} (${diagnostic})`, status: result.status };
   }
 
   return { data: result.body, error: null, status: 200 };
