@@ -290,16 +290,15 @@ interface AppState {
 
   permissions: {
     locationGranted: boolean;
-    locationDenied: boolean;
-    locationLastAskedAt: number;
     mediaGranted: boolean;
-    mediaDenied: boolean;
-    mediaLastAskedAt: number;
+    cameraGranted: boolean;
+    notificationsGranted: boolean;
+    contactsGranted: boolean;
   };
 
-  setPermissionGranted: (type: 'location' | 'media') => void;
-  setPermissionDenied: (type: 'location' | 'media') => void;
-  shouldShowPermissionPrompt: (type: 'location' | 'media') => boolean;
+  setPermissionGranted: (type: 'location' | 'media' | 'camera' | 'notifications' | 'contacts') => void;
+  setPermissionDenied: (type: 'location' | 'media' | 'camera' | 'notifications' | 'contacts') => void;
+  shouldShowPermissionPrompt: (type: 'location' | 'media' | 'camera' | 'notifications' | 'contacts') => boolean;
 
   setOnboardingComplete: (value: boolean) => void;
   addCustomActivity: (activity: Activity) => void;
@@ -441,6 +440,7 @@ let lastChatSyncAt = 0;
 const MIN_CHAT_SYNC_INTERVAL_MS = 1000;
 let chatRealtimeChannel: any | null = null;
 let chatRealtimeSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let chatMessagesRpcAvailable: boolean | null = null;
 
 const normalizeMediaUrl = (url?: string | null): string => {
   if (!url) return '';
@@ -606,11 +606,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   permissions: {
     locationGranted: false,
-    locationDenied: false,
-    locationLastAskedAt: 0,
     mediaGranted: false,
-    mediaDenied: false,
-    mediaLastAskedAt: 0,
+    cameraGranted: false,
+    notificationsGranted: false,
+    contactsGranted: false,
   },
 
   setPermissionGranted: (type) => {
@@ -618,32 +617,17 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       permissions: {
         ...state.permissions,
         [`${type}Granted`]: true,
-        [`${type}Denied`]: false,
       },
     }));
   },
 
-  setPermissionDenied: (type) => {
-    set((state) => ({
-      permissions: {
-        ...state.permissions,
-        [`${type}Denied`]: true,
-        [`${type}LastAskedAt`]: Date.now(),
-      },
-    }));
+  setPermissionDenied: (_type) => {
+    // No-op: we don't persist denials, so the gate shows again next time
   },
 
   shouldShowPermissionPrompt: (type) => {
-    const COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
-    const perms = get().permissions;
-    if (type === 'location') {
-      if (perms.locationGranted) return false;
-      if (perms.locationDenied && (Date.now() - perms.locationLastAskedAt) < COOLDOWN_MS) return false;
-      return true;
-    }
-    if (perms.mediaGranted) return false;
-    if (perms.mediaDenied && (Date.now() - perms.mediaLastAskedAt) < COOLDOWN_MS) return false;
-    return true;
+    const perms = get().permissions as Record<string, any>;
+    return !perms[`${type}Granted`];
   },
 
   setOnboardingComplete: (value) => set({ onboardingComplete: value }),
@@ -2571,7 +2555,17 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           return;
         }
 
-        const [{ data: conversations, error: conversationsError }, { data: participants, error: participantsError }, { data: rpcMessages, error: rpcMessagesError }] = await Promise.all([
+        const messagesQuery = chatMessagesRpcAvailable === false
+          ? supabase
+            .from('messages')
+            .select('id, conversation_id, sender_id, text, created_at')
+            .in('conversation_id', conversationIds)
+            .order('created_at', { ascending: true })
+          : supabase.rpc('get_messages_for_conversations_v1', {
+            p_conversation_ids: conversationIds,
+          });
+
+        const [{ data: conversations, error: conversationsError }, { data: participants, error: participantsError }, { data: messageRows, error: messageRowsError }] = await Promise.all([
           supabase
             .from('conversations')
             .select('id, type, group_id, created_at')
@@ -2580,17 +2574,16 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             .from('conversation_participants')
             .select('conversation_id, user_id')
             .in('conversation_id', conversationIds),
-          supabase.rpc('get_messages_for_conversations_v1', {
-            p_conversation_ids: conversationIds,
-          }),
+          messagesQuery,
         ]);
 
         if (conversationsError) throw conversationsError;
         if (participantsError) throw participantsError;
 
-        let messages = rpcMessages as any[] | null;
-        if (rpcMessagesError) {
-          if ((rpcMessagesError as any).code === 'PGRST202') {
+        let messages = messageRows as any[] | null;
+        if (messageRowsError) {
+          if ((messageRowsError as any).code === 'PGRST202') {
+            chatMessagesRpcAvailable = false;
             const { data: legacyMessages, error: legacyMessagesError } = await supabase
               .from('messages')
               .select('id, conversation_id, sender_id, text, created_at')
@@ -2599,8 +2592,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             if (legacyMessagesError) throw legacyMessagesError;
             messages = legacyMessages || [];
           } else {
-            throw rpcMessagesError;
+            throw messageRowsError;
           }
+        } else if (chatMessagesRpcAvailable !== false) {
+          chatMessagesRpcAvailable = true;
         }
 
         const participantsByConversation = new Map<number, string[]>();
