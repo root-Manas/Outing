@@ -1475,7 +1475,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           const latest = get().directConversations.find((c) => c.id === conversationId);
           if (!latest) return;
 
-          let backendConversationId = latest.backendConversationId || null;
+          let backendConversationId = latest.backendConversationId || undefined;
           if (!backendConversationId && latest.targetUserUid) {
             const { data: rpcData, error: rpcError } = await supabase.rpc('get_or_create_direct_conversation_v1', {
               p_target_user_id: latest.targetUserUid,
@@ -2571,7 +2571,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           return;
         }
 
-        const [{ data: conversations, error: conversationsError }, { data: participants, error: participantsError }, { data: messages, error: messagesError }] = await Promise.all([
+        const [{ data: conversations, error: conversationsError }, { data: participants, error: participantsError }, { data: rpcMessages, error: rpcMessagesError }] = await Promise.all([
           supabase
             .from('conversations')
             .select('id, type, group_id, created_at')
@@ -2587,7 +2587,21 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
         if (conversationsError) throw conversationsError;
         if (participantsError) throw participantsError;
-        if (messagesError) throw messagesError;
+
+        let messages = rpcMessages as any[] | null;
+        if (rpcMessagesError) {
+          if ((rpcMessagesError as any).code === 'PGRST202') {
+            const { data: legacyMessages, error: legacyMessagesError } = await supabase
+              .from('messages')
+              .select('id, conversation_id, sender_id, text, created_at')
+              .in('conversation_id', conversationIds)
+              .order('created_at', { ascending: true });
+            if (legacyMessagesError) throw legacyMessagesError;
+            messages = legacyMessages || [];
+          } else {
+            throw rpcMessagesError;
+          }
+        }
 
         const participantsByConversation = new Map<number, string[]>();
         (participants || []).forEach((row: any) => {
