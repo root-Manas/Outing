@@ -34,6 +34,7 @@ export function MeScreen() {
   const { t, theme, toggle } = useTheme();
   const nav = useNavigation<any>();
   const profile = useAppStore((s) => s.getProfile());
+  const sessionUserId = useAppStore((s) => s.session?.user?.id);
   const follows = useAppStore((s) => s.follows);
   const posts = useAppStore((s) => s.posts);
   const savedPosts = useAppStore((s) => s.savedPosts);
@@ -64,7 +65,14 @@ export function MeScreen() {
   // Counts
   const followingCount = follows.length;
   const followerCount = incomingFollows.length;
-  const myPosts = useMemo(() => posts.filter((p) => p.user === profile.name), [posts, profile.name]);
+  const myPosts = useMemo(
+    () => posts.filter((p) => (
+      (sessionUserId && p.authorUserId === sessionUserId)
+      || p.user === profile.name
+      || p.user === 'You'
+    )),
+    [posts, profile.name, sessionUserId],
+  );
 
   // My outings = created + participating
   const myOutings = useMemo(() => outings.filter((o) => {

@@ -546,6 +546,46 @@ const logAuthEvent = (event: string, payload: Record<string, unknown>) => {
   }
 };
 
+const isAuthSessionError = (error: any): boolean => {
+  const status = Number(error?.status || error?.code || 0);
+  const message = String(error?.message || error?.error_description || '').toLowerCase();
+  if (status === 401) return true;
+  return (
+    message.includes('jwt')
+    || message.includes('unauthorized')
+    || message.includes('invalid token')
+    || message.includes('auth session')
+  );
+};
+
+let authRefreshInFlight: Promise<boolean> | null = null;
+
+const refreshAuthSessionSingleFlight = async (): Promise<boolean> => {
+  if (authRefreshInFlight) {
+    return authRefreshInFlight;
+  }
+  const auth = supabase.auth as any;
+  authRefreshInFlight = (async () => {
+    const { data: refreshData, error: refreshError } = await auth.refreshSession();
+    return !refreshError && !!refreshData?.session;
+  })();
+  try {
+    return await authRefreshInFlight;
+  } finally {
+    authRefreshInFlight = null;
+  }
+};
+
+const runWithAuthRetry = async <T = any>(operation: () => PromiseLike<{ data: T; error: any }>) => {
+  let result = await Promise.resolve(operation());
+  if (!result.error || !isAuthSessionError(result.error)) return result;
+
+  const refreshed = await refreshAuthSessionSingleFlight();
+  if (!refreshed) return result;
+  result = await Promise.resolve(operation());
+  return result;
+};
+
 
 
 export const useAppStore = create<AppState>()(persist((set, get) => ({
@@ -755,7 +795,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           const resolvedFirstName = patch.firstName ?? current.firstName ?? firstName;
           const resolvedLastName = patch.lastName ?? current.lastName ?? lastName;
 
-          const { error } = await supabase
+          const { error } = await runWithAuthRetry(() => supabase
             .from('profiles')
             .update({
               name: name || null,
@@ -769,7 +809,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
               gender: patch.gender ?? current.gender ?? null,
               avatar_url: patch.avatarUrl ?? current.avatarUrl ?? null,
             })
-            .eq('id', sessionUserId);
+            .eq('id', sessionUserId));
           if (error) throw error;
 
           if (patch.activities) {
@@ -1915,7 +1955,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     // Try to sync to Supabase
     if (sessionUserId) {
       try {
-        const { error } = await supabase.from('posts').insert({
+        const { error } = await runWithAuthRetry(() => supabase.from('posts').insert({
           user_id: sessionUserId,
           text: post.text,
           activity_id: post.activity,
@@ -1923,7 +1963,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           media_url: post.mediaUrl,
           media_kind: post.mediaKind,
           location_name: post.location,
-        });
+        }));
         if (error) throw error;
         await get().syncBackendData();
       } catch (e) {
@@ -2243,12 +2283,12 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     const sessionUserId = get().session?.user?.id;
     if (!sessionUserId) return;
 
-    let { data, error } = await supabase.rpc('get_feed_v1', {
+    let { data, error } = await runWithAuthRetry(() => supabase.rpc('get_feed_v1', {
       p_user_id: sessionUserId,
       p_lat: lat || null,
       p_lng: lng || null,
       p_radius_m: 20000,
-    });
+    }));
     if (error && (error as any).code === 'PGRST202') {
       const fallback = await supabase.rpc('get_feed', {
         p_user_id: sessionUserId,

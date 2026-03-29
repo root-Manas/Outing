@@ -10,6 +10,7 @@ import { DevTrigger } from './src/components/dev/DevTrigger';
 import { navigationRef, devControls } from './src/navigation/navigationRef';
 import { DevLogger } from './src/components/dev/DevLogger';
 import { useAppStore } from './src/store/appStore';
+import { supabase } from './src/services/supabaseClient';
 
 function getActiveRouteName(state: any): string {
   if (!state) return 'Unknown';
@@ -55,6 +56,17 @@ function AppContent() {
   useEffect(() => {
     if (!hydrated) return;
     void refreshSession();
+  }, [hydrated, refreshSession]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const auth = supabase.auth as any;
+    const { data: sub } = auth.onAuthStateChange(() => {
+      void refreshSession();
+    });
+    return () => {
+      sub?.subscription?.unsubscribe?.();
+    };
   }, [hydrated, refreshSession]);
   
   if (__DEV__) {
