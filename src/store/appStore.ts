@@ -2548,6 +2548,15 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         return { error: normalized.message, errorCode: normalized.code };
       }
       const sessionUid = data?.session?.user?.id as string | undefined;
+      if (data?.session) {
+        const { error: userError } = await auth.getUser();
+        if (userError && isAuthSessionError(userError)) {
+          await auth.signOut().catch(() => null);
+          get().resetStore();
+          logAuthEvent('refresh_invalid_session_reset', { reason: String(userError?.message || 'invalid_jwt') });
+          return { error: 'Session expired. Please sign in again.', errorCode: 'INVALID_CREDENTIALS' as const };
+        }
+      }
       set({
         session: data?.session || null,
         currentUserUid: sessionUid || null,
