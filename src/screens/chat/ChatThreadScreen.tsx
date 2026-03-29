@@ -186,10 +186,11 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   // Resolve thread
   useEffect(() => {
     if (type === 'user') {
+      const targetUserUid = typeof id === 'string' ? id : undefined;
       const targetUserId = typeof id === 'number' ? id : stableUserIdFromUuid(id);
-      const directId = openDirectConversation(targetUserId);
+      const directId = openDirectConversation(targetUserId, undefined, targetUserUid);
       if (directId > 0) { setActiveType('direct'); setActiveId(directId); }
-      else { setActiveType('user'); setActiveId(targetUserId); }
+      else { setActiveType('user'); setActiveId(id); }
     } else {
       setActiveType(type);
       setActiveId(id);
@@ -261,7 +262,9 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     if (activeType === 'group') {
       sendGroupMessage(Number(activeId), input, undefined, options);
     } else if (activeType === 'user') {
-      const convId = createDirectConversation(Number(activeId));
+      const targetUserUid = typeof activeId === 'string' ? activeId : undefined;
+      const targetUserId = typeof activeId === 'number' ? activeId : stableUserIdFromUuid(activeId);
+      const convId = createDirectConversation(targetUserId, undefined, targetUserUid);
       sendDirectMessage(convId, input, undefined, options);
       setActiveType('direct');
       setActiveId(convId);
