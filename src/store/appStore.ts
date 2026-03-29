@@ -2380,7 +2380,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || parsed.details || 'TBD',
             attendees: typeof o.attendance_count === 'number' ? o.attendance_count : 0,
             max: o.max_attendees,
-            visibility: 'public',
+            visibility: o.is_private ? 'private' : 'public',
             joinMode: normalizedJoinMode,
             invitedUserIds: [],
             outingDetails: parsed.details || parsed.location || '',
