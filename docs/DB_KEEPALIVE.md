@@ -21,8 +21,10 @@ The function also uses Supabase's server-side `SUPABASE_URL` and `SUPABASE_SERVI
 1. Create a free account at [UptimeRobot](https://uptimerobot.com/).
 2. Add a new **HTTP(s)** monitor.
 3. Set the URL to `https://<project-ref>.supabase.co/functions/v1/keepalive?token=<KEEPALIVE_TOKEN>`.
-4. Set the check interval to **60 minutes**. The free plan supports HTTP checks at five-minute intervals; 60 minutes is sufficient for this low-volume keepalive.
+4. Set the check interval to **3 hours** (8 database reads per day). Supabase says a few requests a day are usually enough to avoid inactivity pausing, but does not guarantee it. If the dashboard does not offer a 3-hour choice, create the HTTP monitor through the UptimeRobot API with `interval=10800` seconds. The free plan's 5-minute figure is its minimum check interval, not a requirement to poll that often.
 5. Save the monitor and confirm it reports HTTP 200 with `{"status":"ok"}`. Treat the full monitor URL as a secret because it contains the token.
+
+The no-sign-up AI quick setup flow creates a default 5-minute monitor. Use the dashboard or account API instead to set the requested 3-hour cadence.
 
 The request executes a real database query through the Edge Function. If the monitor reports 503, inspect the function logs in Supabase. If the project has already paused, resume it from the Supabase Dashboard before expecting the monitor to recover it.
 
