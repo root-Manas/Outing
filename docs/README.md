@@ -9,3 +9,7 @@
 - `DB_ACTUAL_SCHEMA.md` - generated snapshot of the live database schema (tables, columns, policies, indexes, RPC presence/missing).
 - `DB_LIVE_AUDIT_2026-03-30.md` - live audit findings from remote DB queries, including system-table guidance (`instance_id`, SSO state).
 - `DB_OVERHAUL_STATUS_2026-03-30.md` - implemented vs pending status for the database hardening roadmap.
+- `FRIDAY_GO_NO_GO_QA_MATRIX.md` - multi-user release QA matrix for chat, posts/comments, outing visibility, and profile discovery.
+- `QA_RUN_REPORT_2026-03-30.md` - automated QA run output for March 30, 2026 (pass/blockers).
+- `RELEASE_GATE_CHECKLIST.md` - pass/fail release gate with rollback steps.
+- `LOAD_TEST_PLAN.md` - lightweight load plan with concrete RPC targets.

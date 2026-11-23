@@ -9,7 +9,7 @@ import { sp } from '../../theme/tokens';
 
 import { CustomPrompt } from '../../components/CustomPrompt';
 import { stableUserIdFromUuid, useAppStore } from '../../store/appStore';
-import { navigateToChatThread } from '../../navigation/routeHelpers';
+import { isUuid, navigateToChatThread } from '../../navigation/routeHelpers';
 import { supabase } from '../../services/supabaseClient';
 
 interface RemoteProfile {
@@ -34,10 +34,11 @@ export function UserDetailsScreen({ navigation, route }: any) {
   const session = useAppStore((s) => s.session);
   const [remoteProfile, setRemoteProfile] = useState<RemoteProfile | null>(null);
   const [loadingRemote, setLoadingRemote] = useState(false);
+  const routeUid = isUuid(typeof userUid === 'string' ? userUid : null) ? userUid.trim() : '';
 
   useEffect(() => {
     let cancelled = false;
-    const uid = typeof userUid === 'string' ? userUid : '';
+    const uid = routeUid;
     if (!uid || uid === session?.user?.id) {
       setRemoteProfile(null);
       setLoadingRemote(false);
@@ -86,9 +87,8 @@ export function UserDetailsScreen({ navigation, route }: any) {
     return () => {
       cancelled = true;
     };
-  }, [session?.user?.id, userUid]);
+  }, [routeUid, session?.user?.id]);
 
-  const routeUid = typeof userUid === 'string' ? userUid : '';
   const derivedRemoteId = remoteProfile ? stableUserIdFromUuid(remoteProfile.id) : undefined;
   const resolvedUserId = typeof userId === 'number'
     ? userId
@@ -141,8 +141,16 @@ export function UserDetailsScreen({ navigation, route }: any) {
   }, [followState, isFriend, user.id]);
 
   const onPrimaryAction = () => {
+    if (!routeUid) {
+      setPrompt({
+        visible: true,
+        title: 'Cannot open chat',
+        message: 'This profile is missing a valid backend user id. Try searching the user again.',
+      });
+      return;
+    }
     if (canMessage) {
-      navigateToChatThread(navigation, routeUid || user.id);
+      navigateToChatThread(navigation, routeUid);
       return;
     }
     const result = requestChat(user.id);
@@ -178,10 +186,18 @@ export function UserDetailsScreen({ navigation, route }: any) {
       });
       return;
     }
-    navigateToChatThread(navigation, routeUid || user.id);
+    navigateToChatThread(navigation, routeUid);
   };
 
   const onSendNote = () => {
+    if (!routeUid) {
+      setPrompt({
+        visible: true,
+        title: 'Cannot send note',
+        message: 'This profile is missing a valid backend user id. Try searching the user again.',
+      });
+      return;
+    }
     const status = sendNote(user.id, noteText);
     if (status === 'sent') {
       setNoteVisible(false);

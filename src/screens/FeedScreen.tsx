@@ -45,6 +45,7 @@ export function FeedScreen({ route, navigation }: any) {
   const likePost = useAppStore((s) => s.likePost);
   const createPost = useAppStore((s) => s.createPost);
   const addComment = useAppStore((s) => s.addComment);
+  const fetchPostComments = useAppStore((s) => s.fetchPostComments);
   const toggleCommentVoteStore = useAppStore((s) => s.toggleCommentVote);
   const liked = useAppStore((s) => s.likedPosts);
   const commentsByPost = useAppStore((s) => s.commentsByPost);
@@ -78,6 +79,7 @@ export function FeedScreen({ route, navigation }: any) {
   const [commentDraft, setCommentDraft] = useState('');
   const [replyToCommentId, setReplyToCommentId] = useState<number | null>(null);
   const [commentSort, setCommentSort] = useState<CommentSort>('top');
+  const [isSubmittingComment, setIsSubmittingComment] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [mediaGateVisible, setMediaGateVisible] = useState(false);
   const [mediaGateSettings, setMediaGateSettings] = useState(false);
@@ -199,8 +201,12 @@ export function FeedScreen({ route, navigation }: any) {
       mediaKind: selectedMedia?.kind, mediaUrl: uploadedUrl, outingId: taggedOuting?.id,
     };
     
-    await createPost(nextPost);
+    const published = await createPost(nextPost);
     setIsPublishing(false);
+    if (!published) {
+      pushNotice('Could not publish the post. Your draft is still here.');
+      return;
+    }
     setComposeVisible(false);
     resetComposer();
     pushNotice('Published.');
@@ -345,14 +351,33 @@ export function FeedScreen({ route, navigation }: any) {
   };
 
   /* ── Comment logic ─────────────────────────────────── */
-  const openComments = (postId: number) => { setActivePostId(postId); setCommentDraft(''); setReplyToCommentId(null); setCommentSort('top'); setCommentVisible(true); };
-  const submitComment = () => {
+  const openComments = (postId: number) => {
+    setActivePostId(postId);
+    setCommentDraft('');
+    setReplyToCommentId(null);
+    setCommentSort('top');
+    setCommentVisible(true);
+    void fetchPostComments(postId);
+  };
+  const submitComment = async () => {
     if (!activePostId) return;
     const v = Validation.commentText(commentDraft);
     if (!v.isValid) { pushNotice(v.error!); return; }
-    addComment(activePostId, commentDraft.trim(), replyToCommentId);
-    setCommentDraft(''); setReplyToCommentId(null);
-    pushNotice('Comment added.');
+    setIsSubmittingComment(true);
+    try {
+      const added = await addComment(activePostId, commentDraft.trim(), replyToCommentId);
+      if (!added) {
+        pushNotice('Could not add your comment. Please retry.');
+        return;
+      }
+      setCommentDraft('');
+      setReplyToCommentId(null);
+      pushNotice('Comment added.');
+    } catch {
+      pushNotice('Could not add your comment. Please retry.');
+    } finally {
+      setIsSubmittingComment(false);
+    }
   };
 
   /* ── Consent ───────────────────────────────────────── */
@@ -434,9 +459,8 @@ export function FeedScreen({ route, navigation }: any) {
     const isLiked = liked[post.id];
     const saved = isPostSaved(post.id);
     const isOwnPost =
-      (session?.user?.id && post.authorUserId === session.user.id) ||
-      post.user === 'You' ||
-      post.user === profile.name;
+      (!!session?.user?.id && post.authorUserId === session.user.id) ||
+      post.user === 'You';
     const commentCount = Math.max(post.comments || 0, (commentsByPost[post.id] || []).length);
     const likeCount = Math.max(0, post.likes || 0);
     const authorScreenId = post.authorUserId ? stableUserIdFromUuid(post.authorUserId) : null;
@@ -830,7 +854,9 @@ export function FeedScreen({ route, navigation }: any) {
                 placeholderTextColor={t.textDim} maxLength={300} multiline
                 style={{ flex: 1, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface, color: t.text, fontFamily: 'DMSans_1', paddingHorizontal: 14, paddingVertical: 10, minHeight: 44 }}
               />
-              <NeoBtn small invert onPress={submitComment}>Send</NeoBtn>
+              <NeoBtn small invert disabled={isSubmittingComment || !commentDraft.trim()} onPress={submitComment}>
+                {isSubmittingComment ? 'Sending…' : 'Send'}
+              </NeoBtn>
             </View>
           </View>
         </View>

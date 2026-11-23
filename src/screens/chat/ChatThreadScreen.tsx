@@ -15,16 +15,25 @@ import {
   UserRef,
   stableUserIdFromUuid,
 } from '../../store/appStore';
+import { isUuid } from '../../navigation/routeHelpers';
 
 type ThreadType = 'direct' | 'group' | 'user';
+type RetryThreadType = Exclude<ThreadType, 'user'>;
+type MessageDeliveryState = 'sending' | 'failed' | 'sent' | 'read';
+
+const getOwnMessageDeliveryState = (msg: DirectMessage): MessageDeliveryState | null => {
+  if (msg.deleted) return null;
+  if (msg.syncStatus === 'sending') return 'sending';
+  if (msg.syncStatus === 'failed') return 'failed';
+  if (msg.read) return 'read';
+  return 'sent';
+};
 
 interface ChatThreadScreenProps {
   type: ThreadType;
   id: UserRef;
   onBack: () => void;
 }
-
-const cannedReplies = ['Nice, locked.', 'Perfect.', 'Got it.', 'Sounds good.', 'On my way!', 'See you there!'];
 
 /* ─── Bubble (inline, memoized) ──────────────────────────────────────────── */
 const Bubble = React.memo(function Bubble({
@@ -35,6 +44,7 @@ const Bubble = React.memo(function Bubble({
   avatarInitials,
   replyPreview,
   onLongPress,
+  onRetry,
   t,
 }: {
   msg: DirectMessage;
@@ -44,9 +54,11 @@ const Bubble = React.memo(function Bubble({
   avatarInitials: string;
   replyPreview?: { text: string; deleted?: boolean; sender?: string } | null;
   onLongPress: () => void;
+  onRetry?: () => void;
   t: any;
 }) {
   const reactions = Object.entries(msg.reactions || {}).filter(([, u]) => u.length > 0);
+  const deliveryState = mine ? getOwnMessageDeliveryState(msg) : null;
 
   return (
     <View style={{ marginBottom: showAvatar ? 8 : 2, paddingHorizontal: 10 }}>
@@ -117,7 +129,17 @@ const Bubble = React.memo(function Bubble({
             <Sans size={9} color={t.textDim}>
               {msg.time}{msg.edited ? ' · edited' : ''}
             </Sans>
-            {mine && !msg.deleted ? <Sans size={9} color={t.textDim}>Seen</Sans> : null}
+            {mine && !msg.deleted && deliveryState ? (
+              deliveryState === 'failed' ? (
+                <Pressable onPress={onRetry} hitSlop={6}>
+                  <Sans size={9} color="#ef4444">Failed · Tap to retry</Sans>
+                </Pressable>
+              ) : (
+                <Sans size={9} color={t.textDim}>
+                  {deliveryState === 'sending' ? 'Sending…' : deliveryState === 'read' ? 'Seen' : 'Sent'}
+                </Sans>
+              )
+            ) : null}
           </View>
 
           {/* Reactions */}
@@ -157,7 +179,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const editMessage = useAppStore((s) => s.editMessage);
   const deleteMessage = useAppStore((s) => s.deleteMessage);
   const toggleMessageReaction = useAppStore((s) => s.toggleMessageReaction);
-  const addIncomingMessage = useAppStore((s) => s.addIncomingMessage);
+  const retryMessage = useAppStore((s) => (s as { retryMessage: (threadId: number, type: RetryThreadType, messageId: number) => void }).retryMessage);
 
   const [activeType, setActiveType] = useState<ThreadType>(type);
   const [activeId, setActiveId] = useState(id);
@@ -173,6 +195,8 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const [deleteConfirm, setDeleteConfirm] = useState<DirectMessage | null>(null);
   const [attachMenuVisible, setAttachMenuVisible] = useState(false);
   const attachSlide = useRef(new Animated.Value(0)).current;
+  const validUserThreadUid = type === 'user' && typeof id === 'string' && isUuid(id) ? id.trim() : '';
+  const invalidUserThread = type === 'user' && !validUserThreadUid;
 
   const toggleAttachMenu = useCallback(() => {
     if (attachMenuVisible) {
@@ -196,16 +220,20 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   // Resolve thread
   useEffect(() => {
     if (type === 'user') {
-      const targetUserUid = typeof id === 'string' ? id : undefined;
-      const targetUserId = typeof id === 'number' ? id : stableUserIdFromUuid(id);
-      const directId = openDirectConversation(targetUserId, undefined, targetUserUid);
+      if (!validUserThreadUid) {
+        setActiveType('user');
+        setActiveId(id);
+        return;
+      }
+      const targetUserId = stableUserIdFromUuid(validUserThreadUid);
+      const directId = openDirectConversation(targetUserId, undefined, validUserThreadUid);
       if (directId > 0) { setActiveType('direct'); setActiveId(directId); }
-      else { setActiveType('user'); setActiveId(id); }
+      else { setActiveType('user'); setActiveId(validUserThreadUid); }
     } else {
       setActiveType(type);
       setActiveId(id);
     }
-  }, [type, id, openDirectConversation]);
+  }, [type, id, openDirectConversation, validUserThreadUid]);
 
   useEffect(() => {
     if (activeType === 'direct' || activeType === 'group') markConversationRead(Number(activeId), activeType);
@@ -213,22 +241,25 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
 
   // Fallback profile generator
   const getNumericUserId = useCallback((uid: UserRef) => (
-    typeof uid === 'number' ? uid : stableUserIdFromUuid(uid)
+    typeof uid === 'number' ? uid : (isUuid(uid) ? stableUserIdFromUuid(uid) : 0)
   ), []);
 
   const getPerson = useCallback((userId: UserRef) => {
     const num = getNumericUserId(userId);
+    if (typeof userId === 'string' && !isUuid(userId)) return { id: userId, num, name: 'Member', avatar: '👤' };
     if (String(userId) === String(currentUserId)) return { id: userId, num, name: 'You', avatar: 'YOU' };
     return { id: userId, num, name: `User ${num}`, avatar: '👤' };
   }, [currentUserId, getNumericUserId]);
 
   const activeDirect = activeType === 'direct' ? directConversations.find((c) => c.id === Number(activeId)) : null;
-  const activeGroup = activeType === 'group' ? chatGroups.find((g) => g.id === Number(activeId)) : null;
-  const activeUser = activeType === 'user'
-    ? getPerson(activeId)
+  const activeGroup = activeType === 'group'
+    ? chatGroups.find((g) => g.id === Number(activeId) || g.backendGroupId === Number(activeId) || g.backendConversationId === Number(activeId))
+    : null;
+  const activeUser = activeType === 'user' && validUserThreadUid
+    ? getPerson(validUserThreadUid)
     : (activeDirect ? getPerson(activeDirect.userId) : null);
 
-  const canDM = activeUser ? canMessageUser(activeUser.num) : true;
+  const canDM = invalidUserThread ? false : (activeUser ? canMessageUser(activeUser.num) : true);
   const messages = useMemo(
     () => (activeType === 'group' ? (activeGroup?.messages || []) : (activeDirect?.messages || [])),
     [activeDirect?.messages, activeGroup?.messages, activeType],
@@ -242,21 +273,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const activeTitle = activeType === 'group' ? (activeGroup?.name || 'Group Chat') : (activeUser?.name || 'Chat');
   const activeInitials = activeType === 'group' ? 'GRP' : (activeUser?.avatar || '??');
   const isOnline = activeUser ? activeUser.num % 3 === 0 : false;
-
-  const scheduleReply = useCallback(() => {
-    if (activeType === 'user') return;
-    const fromUserId = activeType === 'direct'
-      ? (activeDirect?.userId || 0)
-      : (activeGroup?.memberIds.find((uid) => String(uid) !== String(currentUserId)) || 0);
-    if (!fromUserId) return;
-    const name = getPerson(fromUserId).name;
-    setTypingName(name);
-    const timer = setTimeout(() => {
-      addIncomingMessage(Number(activeId), activeType as 'direct' | 'group', Number(fromUserId), cannedReplies[Math.floor(Math.random() * cannedReplies.length)]);
-      setTypingName('');
-    }, 1200);
-    timersRef.current.push(timer);
-  }, [activeType, activeId, activeDirect, activeGroup, currentUserId, addIncomingMessage, getPerson]);
+  const activeThreadType: RetryThreadType | null = activeType === 'direct' || activeType === 'group' ? activeType : null;
 
   const onSend = useCallback(() => {
     if (!input.trim() && !editMessageId) return;
@@ -272,9 +289,15 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     if (activeType === 'group') {
       sendGroupMessage(Number(activeId), input, undefined, options);
     } else if (activeType === 'user') {
-      const targetUserUid = typeof activeId === 'string' ? activeId : undefined;
-      const targetUserId = typeof activeId === 'number' ? activeId : stableUserIdFromUuid(activeId);
-      const convId = createDirectConversation(targetUserId, undefined, targetUserUid);
+      if (!validUserThreadUid) {
+        return;
+      }
+      const targetUserId = stableUserIdFromUuid(validUserThreadUid);
+      const convId = createDirectConversation(targetUserId, undefined, validUserThreadUid);
+      if (convId < 0) {
+        setTypingName('');
+        return;
+      }
       sendDirectMessage(convId, input, undefined, options);
       setActiveType('direct');
       setActiveId(convId);
@@ -285,8 +308,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     setInput('');
     setReplyToId(null);
     if (attachMenuVisible) toggleAttachMenu();
-    scheduleReply();
-  }, [input, editMessageId, activeType, activeId, replyToId, editMessage, sendGroupMessage, sendDirectMessage, createDirectConversation, scheduleReply, attachMenuVisible, toggleAttachMenu]);
+  }, [input, editMessageId, activeType, activeId, replyToId, editMessage, sendGroupMessage, sendDirectMessage, createDirectConversation, attachMenuVisible, toggleAttachMenu, validUserThreadUid]);
 
   const onDeleteMsg = useCallback((msg: DirectMessage) => {
     setDeleteConfirm(msg);
@@ -311,10 +333,11 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         avatarInitials={sender?.avatar || '?'}
         replyPreview={reply ? { text: reply.text, deleted: reply.deleted, sender: getPerson(reply.fromUserId).name } : null}
         onLongPress={() => setActionMsg(msg)}
+        onRetry={activeThreadType && (getOwnMessageDeliveryState(msg) === 'failed') ? () => retryMessage(Number(activeId), activeThreadType, msg.id) : undefined}
         t={t}
       />
     );
-  }, [currentUserId, reversed, messageMap, activeType, t, getPerson]);
+  }, [currentUserId, reversed, messageMap, activeType, t, getPerson, activeThreadType, retryMessage, activeId]);
 
   const keyExtractor = useCallback((m: DirectMessage) => String(m.id), []);
 
@@ -352,7 +375,13 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
       />
 
       {/* ── Input Area ─────────────────────────────────────── */}
-      {(activeType === 'direct' || activeType === 'user') && !canDM ? (
+      {invalidUserThread ? (
+        <View style={{ borderTopWidth: 2, borderTopColor: t.border, padding: 16, backgroundColor: t.bg }}>
+          <Sans size={12} color={t.textSub} style={{ textAlign: 'center' }}>
+            Direct chat requires a valid user UUID. Open the profile from search to start a conversation.
+          </Sans>
+        </View>
+      ) : (activeType === 'direct' || activeType === 'user') && !canDM ? (
         <View style={{ borderTopWidth: 2, borderTopColor: t.border, padding: 16, backgroundColor: t.bg }}>
           <Sans size={12} color={t.textSub} style={{ marginBottom: 10, textAlign: 'center' }}>
             This account is private. Send a request or note.

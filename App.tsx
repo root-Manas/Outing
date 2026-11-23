@@ -1,6 +1,6 @@
 import 'react-native-url-polyfill/auto';
 import React, { useEffect, useRef, useState } from 'react';
-import { StatusBar, View, ActivityIndicator } from 'react-native';
+import { StatusBar, View, ActivityIndicator, Text } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
@@ -10,10 +10,13 @@ import { DevTrigger } from './src/components/dev/DevTrigger';
 import { navigationRef, devControls } from './src/navigation/navigationRef';
 import { DevLogger } from './src/components/dev/DevLogger';
 import { useAppStore } from './src/store/appStore';
-import { supabase } from './src/services/supabaseClient';
+import { supabase, supabaseConfigError } from './src/services/supabaseClient';
 import { flushPendingUploads } from './src/services/uploadService';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { ErrorToast } from './src/components/ui/ErrorToast';
+import { APP_ENV } from '@env';
+
+const isProductionRuntime = APP_ENV === 'production';
 
 function getActiveRouteName(state: any): string {
   if (!state) return 'Unknown';
@@ -125,7 +128,9 @@ function AppContent() {
         onStateChange={(state) => {
           const current = getActiveRouteName(state);
           if (current !== prevRoute.current) {
-            DevLogger.logNavigation(prevRoute.current || 'Init', current);
+            if (!isProductionRuntime) {
+              DevLogger.logNavigation(prevRoute.current || 'Init', current);
+            }
             prevRoute.current = current;
           }
         }}
@@ -136,16 +141,40 @@ function AppContent() {
   );
 }
 
+function StartupConfigError() {
+  const { t, theme } = useTheme();
+
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top', 'bottom']}>
+      <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={t.bg} />
+      <View style={{ flex: 1, paddingHorizontal: 20, justifyContent: 'center' }}>
+        <Text style={{ color: t.text, fontSize: 22, fontWeight: '700', marginBottom: 12 }}>
+          App configuration error
+        </Text>
+        <Text style={{ color: t.textMute, fontSize: 15, lineHeight: 22 }}>
+          {supabaseConfigError || 'Required environment variables are missing.'}
+        </Text>
+      </View>
+    </SafeAreaView>
+  );
+}
+
 export default function App() {
+  const appTree = (
+    <ErrorBoundary>
+      <AppContent />
+      <ErrorToast />
+    </ErrorBoundary>
+  );
+
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <ErrorBoundary>
-        <DevTrigger>
-          <AppContent />
-          <ErrorToast />
-        </DevTrigger>
-        </ErrorBoundary>
+        {supabaseConfigError ? (
+          <StartupConfigError />
+        ) : (
+          isProductionRuntime ? appTree : <DevTrigger>{appTree}</DevTrigger>
+        )}
       </ThemeProvider>
     </SafeAreaProvider>
   );

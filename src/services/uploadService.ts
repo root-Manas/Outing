@@ -6,7 +6,7 @@
  */
 
 import { supabase } from './supabaseClient';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from '@env';
+import { SUPABASE_ANON_KEY } from '@env';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getFreshAccessToken, refreshSessionSingleFlight } from './supabaseRequest';
 

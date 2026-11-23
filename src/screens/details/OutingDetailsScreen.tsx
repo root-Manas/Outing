@@ -336,7 +336,14 @@ export function OutingDetailsScreen({ navigation, route }: any) {
               </View>
             </Pressable>
             {!isHost ? (
-              <NeoBtn small invert onPress={() => navigateToChatThread(navigation, outing.hostUserId || outing.createdBy)}>Contact</NeoBtn>
+              <NeoBtn
+                small
+                invert
+                disabled={!outing.hostUserId}
+                onPress={() => {
+                  if (outing.hostUserId) navigateToChatThread(navigation, outing.hostUserId);
+                }}
+              >Contact</NeoBtn>
             ) : null}
           </View>
         </View>

@@ -1,24 +1,59 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { View, Text } from 'react-native';
 import { ChatListScreen } from './chat/ChatListScreen';
 import { ChatThreadScreen } from './chat/ChatThreadScreen';
 import { UserRef, useAppStore } from '../store/appStore';
+import { isUuid } from '../navigation/routeHelpers';
+import { useTheme } from '../theme/ThemeContext';
 
 type ActiveThread = { type: 'direct' | 'group' | 'user'; id: UserRef } | null;
 
 export function ChatScreen({ route, navigation }: any) {
+  const { t } = useTheme();
   const userId = route?.params?.userId as UserRef | undefined;
+  const userUid = route?.params?.userUid as string | undefined;
   const groupId = route?.params?.groupId as number | undefined;
   const syncChatData = useAppStore((s) => s.syncChatData);
   const startChatRealtime = useAppStore((s) => s.startChatRealtime);
   const stopChatRealtime = useAppStore((s) => s.stopChatRealtime);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const routeUserUid = isUuid(userUid) ? userUid.trim() : '';
+  const routeUserId = typeof userId === 'string' ? userId : '';
+  const fallbackUserUid = isUuid(routeUserId) ? routeUserId.trim() : '';
 
   // If deeplinked with a userId or groupId, open thread directly
-  const initialThread: ActiveThread =
+  const initialThread: ActiveThread = useMemo(() => (
     typeof groupId === 'number' ? { type: 'group', id: groupId } :
-    (typeof userId === 'number' || typeof userId === 'string') ? { type: 'user', id: userId } :
-    null;
+    routeUserUid ? { type: 'user', id: routeUserUid } :
+    fallbackUserUid ? { type: 'user', id: fallbackUserUid } :
+    null
+  ), [fallbackUserUid, groupId, routeUserUid]);
 
   const [active, setActive] = useState<ActiveThread>(initialThread);
+
+  useEffect(() => {
+    if (initialThread) {
+      setActive(initialThread);
+      return;
+    }
+    if (typeof groupId === 'number' || typeof userId !== 'undefined' || typeof userUid !== 'undefined') {
+      setActive(null);
+    }
+  }, [groupId, initialThread, userId, userUid]);
+
+  useEffect(() => {
+    const hasDirectThreadParams = typeof groupId !== 'number' && (typeof userId !== 'undefined' || typeof userUid !== 'undefined');
+    if (hasDirectThreadParams && !initialThread) {
+      setNotice('Direct chat requires a valid user UUID. Open the profile from search to start a conversation.');
+    }
+  }, [groupId, initialThread, userId, userUid]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 3200);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   useEffect(() => {
     void syncChatData();
@@ -28,20 +63,29 @@ export function ChatScreen({ route, navigation }: any) {
     };
   }, [syncChatData, startChatRealtime, stopChatRealtime]);
 
-  if (active) {
-    return (
-      <ChatThreadScreen
-        type={active.type}
-        id={active.id}
-        onBack={() => setActive(null)}
-      />
-    );
-  }
-
   return (
-    <ChatListScreen
-      navigation={navigation}
-      onOpenThread={(type, id) => setActive({ type, id })}
-    />
+    <View style={{ flex: 1 }}>
+      {notice ? (
+        <View style={{ position: 'absolute', top: 12, left: 12, right: 12, zIndex: 50, backgroundColor: t.text, borderWidth: 2, borderColor: t.text, paddingHorizontal: 12, paddingVertical: 10 }}>
+          <Text style={{ color: t.bg, fontFamily: 'DMSans_400Regular', fontSize: 12, lineHeight: 17 }}>{notice}</Text>
+        </View>
+      ) : null}
+
+      {active ? (
+        <ChatThreadScreen
+          type={active.type}
+          id={active.id}
+          onBack={() => {
+            setActive(null);
+            navigation.setParams?.({ userId: undefined, userUid: undefined, groupId: undefined });
+          }}
+        />
+      ) : (
+        <ChatListScreen
+          navigation={navigation}
+          onOpenThread={(type, id) => setActive({ type, id })}
+        />
+      )}
+    </View>
   );
 }

@@ -69,6 +69,9 @@ jobs:
       - name: Deploy Edge Function (Dev)
         run: supabase functions deploy generate-upload-url
 
+      - name: Deploy Database Keepalive (Dev)
+        run: supabase functions deploy keepalive
+
   build-android-dev:
     name: Build Android (Dev)
     runs-on: ubuntu-latest

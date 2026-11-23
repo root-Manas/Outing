@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Image, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
@@ -14,9 +14,9 @@ export function PostDetailsScreen({ route, navigation }: any) {
   const commentsByPost = useAppStore((s) => s.commentsByPost);
   const likedPosts = useAppStore((s) => s.likedPosts);
   const session = useAppStore((s) => s.session);
-  const profile = useAppStore((s) => s.profile);
   const likePost = useAppStore((s) => s.likePost);
   const addComment = useAppStore((s) => s.addComment);
+  const fetchPostComments = useAppStore((s) => s.fetchPostComments);
   const updatePost = useAppStore((s) => s.updatePost);
   const toggleCommentVote = useAppStore((s) => s.toggleCommentVote);
   const commentVotes = useAppStore((s) => s.commentVotes);
@@ -25,8 +25,14 @@ export function PostDetailsScreen({ route, navigation }: any) {
   const [editVisible, setEditVisible] = useState(false);
   const [editDraft, setEditDraft] = useState('');
   const [editBusy, setEditBusy] = useState(false);
+  const [commentBusy, setCommentBusy] = useState(false);
 
   const post = useMemo(() => posts.find((p) => p.id === postId) || null, [posts, postId]);
+
+  useEffect(() => {
+    if (!post) return;
+    void fetchPostComments(post.id);
+  }, [fetchPostComments, post]);
 
   if (!post) {
     return (
@@ -45,9 +51,7 @@ export function PostDetailsScreen({ route, navigation }: any) {
   const liked = !!likedPosts[post.id];
   const sortedComments = [...comments].sort((a, b) => a.createdAt - b.createdAt);
   const isOwnPost =
-    (session?.user?.id && post.authorUserId === session.user.id) ||
-    post.user === 'You' ||
-    post.user === profile.name;
+    (!!session?.user?.id && post.authorUserId === session.user.id) || post.user === 'You';
 
   const openEdit = () => {
     setEditDraft(post.text || '');
@@ -179,16 +183,25 @@ export function PostDetailsScreen({ route, navigation }: any) {
                 style={{ flex: 1, borderWidth: 1, borderColor: t.border, backgroundColor: t.bg, color: t.text, fontFamily: 'DMSans_1', paddingHorizontal: 10, paddingVertical: 8, minHeight: 42 }}
               />
               <Pressable
-                onPress={() => {
+                disabled={commentBusy || !commentDraft.trim()}
+                onPress={async () => {
                   const trimmed = commentDraft.trim();
-                  if (!trimmed) return;
-                  addComment(post.id, trimmed, replyToCommentId);
-                  setCommentDraft('');
-                  setReplyToCommentId(null);
+                  if (!trimmed || commentBusy) return;
+                  setCommentBusy(true);
+                  try {
+                    const added = await addComment(post.id, trimmed, replyToCommentId);
+                    if (added) {
+                      setCommentDraft('');
+                      setReplyToCommentId(null);
+                      await fetchPostComments(post.id);
+                    }
+                  } finally {
+                    setCommentBusy(false);
+                  }
                 }}
                 style={{ alignSelf: 'flex-end', borderWidth: 1, borderColor: t.border, backgroundColor: t.text, paddingHorizontal: 12, paddingVertical: 10 }}
               >
-                <Sans size={12} weight="700" color={t.bg}>Send</Sans>
+                <Sans size={12} weight="700" color={t.bg}>{commentBusy ? 'Sending…' : 'Send'}</Sans>
               </Pressable>
             </View>
           </View>

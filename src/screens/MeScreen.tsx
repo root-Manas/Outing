@@ -68,7 +68,6 @@ export function MeScreen() {
   const myPosts = useMemo(
     () => posts.filter((p) => (
       (sessionUserId && p.authorUserId === sessionUserId)
-      || p.user === profile.name
       || p.user === 'You'
     )),
     [posts, profile.name, sessionUserId],

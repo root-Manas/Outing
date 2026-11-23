@@ -188,6 +188,26 @@ describe('appStore behavior', () => {
     expect(state.commentsByPost[501][0].text).toBe('Great post');
   });
 
+  it('adds comments locally when there is no authenticated session', async () => {
+    seedPost();
+
+    const result = await useAppStore.getState().addComment(501, 'Great post', null);
+
+    expect(result).toBe(true);
+    expect(useAppStore.getState().commentsByPost[501]).toHaveLength(1);
+    expect(useAppStore.getState().commentsByPost[501][0].text).toBe('Great post');
+  });
+
+  it('reports local post creation as successful when there is no backend session', async () => {
+    seedPost();
+    const post = { ...useAppStore.getState().posts[0], id: 502, text: 'Local draft' };
+
+    const result = await useAppStore.getState().createPost(post);
+
+    expect(result).toBe(true);
+    expect(useAppStore.getState().posts[0].id).toBe(502);
+  });
+
   it('tracks nested reply parent id for comments', () => {
     seedPost();
 
@@ -198,6 +218,22 @@ describe('appStore behavior', () => {
     const comments = useAppStore.getState().commentsByPost[501];
     expect(comments).toHaveLength(2);
     expect(comments[1].parentId).toBe(parentId);
+  });
+
+  it('marks incoming messages read without marking own messages as seen', () => {
+    const ownMessage = { id: 1, fromUserId: 1, text: 'Sent', time: '10:00', read: false };
+    const incomingMessage = { id: 2, fromUserId: 2, text: 'Received', time: '10:01', read: false };
+    useAppStore.setState({
+      directConversations: [{ id: 7, userId: 2, messages: [ownMessage, incomingMessage], updatedAt: 1 }],
+      currentUserId: 1,
+      session: null,
+    });
+
+    useAppStore.getState().markConversationRead(7, 'direct');
+
+    const messages = useAppStore.getState().directConversations[0].messages;
+    expect(messages[0].read).toBe(false);
+    expect(messages[1].read).toBe(true);
   });
 
   it('prevents editing posts by non-authors', async () => {
