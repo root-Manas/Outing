@@ -1,4 +1,5 @@
 # Supabase project configuration
+project_id = "outing"
 
 [functions.generate-upload-url]
 verify_jwt = false

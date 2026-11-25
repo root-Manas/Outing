@@ -41,6 +41,7 @@ export function CreateChatGroupScreen({ navigation }: any) {
     const run = async () => {
       const q = query.trim();
       if (q.length < 2) {
+        setLoadingPeople(false);
         setPeople([]);
         return;
       }

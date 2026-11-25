@@ -2,7 +2,6 @@ import React, { useEffect, useRef } from 'react';
 import { View, Modal, Pressable, Animated, Easing, Linking } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { Syne, Sans } from './Wordmark';
-import { NeoBtn } from './NeoBtn';
 import { sp } from '../theme/tokens';
 
 export type PermissionType = 'location' | 'media' | 'camera' | 'notifications' | 'contacts';

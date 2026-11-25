@@ -11,10 +11,8 @@ export type PermissionCheckResult = 'granted' | 'denied' | 'blocked';
 
 export async function checkLocationPermissionSilent(): Promise<PermissionCheckResult> {
   if (!isAndroid) return 'granted';
-  const status = await PermissionsAndroid.check(
-    PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-  );
-  return status ? 'granted' : 'denied';
+  const approximate = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION);
+  return approximate ? 'granted' : 'denied';
 }
 
 export async function checkMediaPermissionSilent(): Promise<PermissionCheckResult> {
@@ -74,10 +72,9 @@ function mapResult(status: string): PermissionCheckResult {
 
 export async function requestLocationPermissionOS(): Promise<PermissionCheckResult> {
   if (!isAndroid) return 'granted';
-  const status = await PermissionsAndroid.request(
-    PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-  );
-  return mapResult(status);
+  const { ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION } = PermissionsAndroid.PERMISSIONS;
+  const statuses = await PermissionsAndroid.requestMultiple([ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION]);
+  return mapResult(statuses[ACCESS_COARSE_LOCATION]);
 }
 
 export async function requestMediaPermissionOS(): Promise<PermissionCheckResult> {

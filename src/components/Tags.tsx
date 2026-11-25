@@ -1,12 +1,14 @@
+import { useActivityCatalog } from '../services/activityService';
 import React from 'react';
 import { View } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
-import { ACTIVITIES, skillInfo } from '../data/catalog';
+import { skillInfo } from '../data/catalog';
 import { Sans } from './Wordmark';
 
 export function ActTag({ id }: { id: string }) {
   const { t } = useTheme();
-  const activity = ACTIVITIES.find((item) => item.id === id);
+  const activityCatalog = useActivityCatalog([id]);
+  const activity = activityCatalog.find((item) => item.id === id);
 
   return (
     <View
@@ -23,7 +25,7 @@ export function ActTag({ id }: { id: string }) {
     >
       <Sans size={10}>{activity?.emoji || '•'}</Sans>
       <Sans size={10} weight="700" color={t.textSub}>
-        {activity?.label || id}
+        {activity?.label || (id?.startsWith('custom:') ? 'Custom activity' : id)}
       </Sans>
     </View>
   );

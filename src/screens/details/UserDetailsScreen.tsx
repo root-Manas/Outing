@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, ScrollView, Text, Pressable, TextInput, Modal } from 'react-native';
+import { View, ScrollView, Text, Pressable, TextInput, Modal, Linking, Image } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { Syne, Sans } from '../../components/Wordmark';
@@ -10,6 +10,7 @@ import { sp } from '../../theme/tokens';
 import { CustomPrompt } from '../../components/CustomPrompt';
 import { stableUserIdFromUuid, useAppStore } from '../../store/appStore';
 import { isUuid, navigateToChatThread } from '../../navigation/routeHelpers';
+import { applySocialAction } from '../../services/socialService';
 import { supabase } from '../../services/supabaseClient';
 
 interface RemoteProfile {
@@ -22,42 +23,44 @@ interface RemoteProfile {
   activities: string[];
 }
 
-const USER_PUBLIC_PROFILE_TTL_MS = 5 * 60 * 1000;
-const userPublicProfileCache = new Map<string, { at: number; value: RemoteProfile | null }>();
 const userPublicProfileInFlight = new Map<string, Promise<RemoteProfile | null>>();
 
 export function UserDetailsScreen({ navigation, route }: any) {
+  const viewerUid = useAppStore((state) => state.session?.user?.id);
+  const { userUid, userId } = route.params || {};
+  return <UserProfile key={JSON.stringify([viewerUid, userUid, userId])} navigation={navigation} route={route} viewerUid={viewerUid} />;
+}
+
+function UserProfile({ navigation, route, viewerUid }: any) {
   const { t } = useTheme();
   const { userId, userUid } = route.params || {};
   const profile = useAppStore((s) => s.profile);
   const currentUserId = useAppStore((s) => s.currentUserId);
-  const session = useAppStore((s) => s.session);
   const [remoteProfile, setRemoteProfile] = useState<RemoteProfile | null>(null);
-  const [loadingRemote, setLoadingRemote] = useState(false);
   const routeUid = isUuid(typeof userUid === 'string' ? userUid : null) ? userUid.trim() : '';
+
+  const [loadingRemote, setLoadingRemote] = useState(!!routeUid && routeUid !== viewerUid);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     const uid = routeUid;
-    if (!uid || uid === session?.user?.id) {
+    if (!uid || uid === viewerUid) {
       setRemoteProfile(null);
       setLoadingRemote(false);
       return;
     }
-    const cached = userPublicProfileCache.get(uid);
-    if (cached && Date.now() - cached.at < USER_PUBLIC_PROFILE_TTL_MS) {
-      setRemoteProfile(cached.value);
-      setLoadingRemote(false);
-      return;
-    }
-
+    const cacheKey = JSON.stringify([viewerUid, uid]);
     setLoadingRemote(true);
+    setLoadFailed(false);
     (async () => {
-      let request = userPublicProfileInFlight.get(uid);
+      let request = userPublicProfileInFlight.get(cacheKey);
       if (!request) {
         request = (async () => {
           const { data, error } = await supabase.rpc('get_user_profile_public_v1', { p_user_id: uid });
-          if (error || !Array.isArray(data) || data.length === 0) return null;
+          if (error) throw error;
+          if (!Array.isArray(data) || data.length === 0) return null;
           const row = data[0] as any;
           return {
             id: uid,
@@ -69,35 +72,31 @@ export function UserDetailsScreen({ navigation, route }: any) {
             activities: Array.isArray(row?.activities) ? row.activities : [],
           } as RemoteProfile;
         })();
-        userPublicProfileInFlight.set(uid, request);
+        userPublicProfileInFlight.set(cacheKey, request);
       }
-      const fetched = await request;
-      if (userPublicProfileInFlight.get(uid) === request) {
-        userPublicProfileInFlight.delete(uid);
+      try {
+        const fetched = await request;
+        if (cancelled) return;
+        setRemoteProfile(fetched);
+      } catch {
+        if (!cancelled) setLoadFailed(true);
+      } finally {
+        if (userPublicProfileInFlight.get(cacheKey) === request) {
+          userPublicProfileInFlight.delete(cacheKey);
+        }
+        if (!cancelled) setLoadingRemote(false);
       }
-      if (cancelled) return;
-      userPublicProfileCache.set(uid, { at: Date.now(), value: fetched });
-      if (userPublicProfileCache.size > 100) {
-        const firstKey = userPublicProfileCache.keys().next().value;
-        if (firstKey) userPublicProfileCache.delete(firstKey);
-      }
-      setRemoteProfile(fetched);
-      setLoadingRemote(false);
     })();
     return () => {
       cancelled = true;
     };
-  }, [routeUid, session?.user?.id]);
+  }, [routeUid, viewerUid, attempt]);
 
   const derivedRemoteId = remoteProfile ? stableUserIdFromUuid(remoteProfile.id) : undefined;
-  const resolvedUserId = typeof userId === 'number'
-    ? userId
-    : (derivedRemoteId || (routeUid ? stableUserIdFromUuid(routeUid) : currentUserId));
-  const isSelfByUuid = !!userUid && userUid === session?.user?.id;
-  const isSelfById = resolvedUserId === currentUserId;
-  const isSelf = isSelfByUuid || isSelfById;
+  const resolvedUserId = routeUid ? stableUserIdFromUuid(routeUid) : (typeof userId === 'number' ? userId : currentUserId);
+  const isSelf = routeUid ? routeUid === viewerUid : resolvedUserId === currentUserId;
   const user = isSelf
-    ? { id: currentUserId, name: profile.name || 'You', avatar: profile.initials || 'ME', activities: profile.activities || [], bio: profile.bio || 'This is you.', sessions: 0, skill: 'Intermediate', points: 0 }
+    ? { id: currentUserId, name: profile.name || 'You', avatar: profile.initials || 'ME', activities: profile.activities || [], bio: profile.bio || 'This is you.', sessions: profile.sessions, skill: profile.skill, points: profile.points }
     : remoteProfile
       ? {
           id: derivedRemoteId || resolvedUserId,
@@ -105,24 +104,22 @@ export function UserDetailsScreen({ navigation, route }: any) {
           avatar: (remoteProfile.name || remoteProfile.username || 'U').slice(0, 2).toUpperCase(),
           activities: remoteProfile.activities || [],
           bio: remoteProfile.bio,
-          sessions: 0,
+          sessions: null,
           skill: remoteProfile.city ? `Based in ${remoteProfile.city}` : 'Member',
-          points: 100,
+          points: null,
         }
-      : { id: resolvedUserId, name: `Member ${String(resolvedUserId).slice(0, 4)}`, avatar: '👥', activities: ['running'], bio: 'Discovering the world of sports.', sessions: 0, skill: 'Beginner', points: 100 };
+      : { id: resolvedUserId, name: `Member ${String(resolvedUserId).slice(0, 4)}`, avatar: '👥', activities: [], bio: '', sessions: null, skill: 'Member', points: null };
 
   const profileVisibility = useAppStore((s) => s.profileVisibility[user.id] || 'public');
   const canMessageUser = useAppStore((s) => s.canMessageUser);
   const requestChat = useAppStore((s) => s.requestChat);
   const sendNote = useAppStore((s) => s.sendNote);
-  const getFollowState = useAppStore((s) => s.getFollowState);
-  const followUser = useAppStore((s) => s.followUser);
+  const followState = useAppStore(s => s.getFollowState(user.id));
+  const blocked = useAppStore(s => s.blockedUsers.includes(user.id));
+  const [changing, setChanging] = useState(false);
   const isFriend = useAppStore((s) => s.isFriend);
-  const blockUser = useAppStore((s) => s.blockUser);
   const muteUser = useAppStore((s) => s.muteUser);
-  const reportUser = useAppStore((s) => s.reportUser);
 
-  const followState = getFollowState(user.id);
   const canMessage = canMessageUser(user.id);
   const [noteVisible, setNoteVisible] = useState(false);
   const [menuVisible, setMenuVisible] = useState(false);
@@ -251,13 +248,25 @@ export function UserDetailsScreen({ navigation, route }: any) {
     });
   };
 
+  if (routeUid && !isSelf && !remoteProfile) {
+    return (
+      <View style={{ flex: 1, backgroundColor: t.bg }}>
+        <Header back onBack={() => navigation.goBack()} title="Profile" />
+        <View style={{ alignItems: 'center', padding: sp.lg, gap: sp.md }}>
+          <Sans size={14} color={t.textSub}>{loadingRemote ? 'Loading profile...' : loadFailed ? 'Could not load this profile.' : 'Profile unavailable.'}</Sans>
+          {loadFailed && !loadingRemote ? <NeoBtn small onPress={() => setAttempt((value) => value + 1)}>Retry</NeoBtn> : null}
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header
         back
         onBack={() => navigation.goBack()}
         title="Profile"
-        right={
+        right={!isSelf &&
           <Pressable onPress={() => setMenuVisible(true)} style={{ padding: 8 }}>
             <Text style={{ fontSize: 16, color: t.text }}>⋯</Text>
           </Pressable>
@@ -267,14 +276,16 @@ export function UserDetailsScreen({ navigation, route }: any) {
       <ScrollView contentContainerStyle={{ paddingBottom: 100 }}>
         <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border, alignItems: 'center' }}>
           <View style={{ width: 90, height: 90, borderRadius: 45, backgroundColor: t.surfaceHigh, borderWidth: 3, borderColor: t.border, alignItems: 'center', justifyContent: 'center', marginBottom: sp.md, shadowColor: t.shadow, shadowOffset: { width: 2, height: 2 }, shadowOpacity: 1, shadowRadius: 0, elevation: 2 }}>
-            <Syne size={32} style={{ color: t.text }}>{user.avatar}</Syne>
+              {(remoteProfile?.avatarUrl || (isSelf && profile.avatarUrl)) ? (
+              <Image source={{ uri: remoteProfile?.avatarUrl || profile.avatarUrl }} style={{ width: '100%', height: '100%', borderRadius: 42 }} />
+            ) : <Syne size={32} style={{ color: t.text }}>{user.avatar}</Syne>}
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
             <Syne size={24} style={{ color: t.text }}>{user.name}</Syne>
 
           </View>
           <Sans size={14} color={t.textMute}>
-            {loadingRemote ? 'Loading profile...' : `${user.sessions} sessions · ${user.skill}`}
+            {user.skill}
           </Sans>
           <View style={{ marginTop: 8, backgroundColor: profileVisibility === 'public' ? t.surface : t.text, paddingHorizontal: 8, paddingVertical: 4, borderWidth: 1, borderColor: profileVisibility === 'public' ? t.border : t.text }}>
             <Sans size={10} weight="700" color={profileVisibility === 'public' ? t.textSub : t.bg}>
@@ -285,11 +296,11 @@ export function UserDetailsScreen({ navigation, route }: any) {
 
         <View style={{ flexDirection: 'row', paddingVertical: sp.md, borderBottomWidth: 1, borderBottomColor: t.border }}>
           <View style={{ flex: 1, alignItems: 'center', borderRightWidth: 1, borderRightColor: t.border }}>
-            <Syne size={18} style={{ color: t.text, marginBottom: 2 }}>{user.sessions}</Syne>
+            <Syne size={18} style={{ color: t.text, marginBottom: 2 }}>{user.sessions ?? '—'}</Syne>
             <Sans size={11} color={t.textDim} style={{ textTransform: 'uppercase' }}>Sessions</Sans>
           </View>
           <View style={{ flex: 1, alignItems: 'center', borderRightWidth: 1, borderRightColor: t.border }}>
-            <Syne size={18} style={{ color: t.text, marginBottom: 2 }}>{user.points}</Syne>
+            <Syne size={18} style={{ color: t.text, marginBottom: 2 }}>{user.points ?? '—'}</Syne>
             <Sans size={11} color={t.textDim} style={{ textTransform: 'uppercase' }}>Points</Sans>
           </View>
           <View style={{ flex: 1, alignItems: 'center' }}>
@@ -302,24 +313,24 @@ export function UserDetailsScreen({ navigation, route }: any) {
           <NeoBtn
             full
             small
-            onPress={() => {
-              const status = followUser(user.id);
-              setPrompt({
-                visible: true,
-                title: status === 'requested' ? 'Follow request sent' : status === 'followed' ? 'Now following' : 'No change',
-                message: status === 'already' ? 'Your relationship is already up to date.' : `Action completed for ${user.name}.`,
-              });
+            disabled={changing || isSelf || !routeUid || blocked}
+            onPress={async () => {
+              setChanging(true);
+              const action = followState === 'following' ? 'unfollow' : 'follow';
+              const saved = await applySocialAction(viewerUid, routeUid, action);
+              setChanging(false);
+              if (!saved) setPrompt({ visible: true, title: 'Update failed', message: 'Your follow status could not be changed.' });
             }}
             style={{ flex: 1 }}
           >
             {followState === 'following' ? 'Following' : followState === 'requested' ? 'Requested' : 'Follow'}
           </NeoBtn>
-          <NeoBtn invert small onPress={onPrimaryAction} style={{ flex: 1 }}>
-            {canMessage ? 'Message' : 'Request to Chat'}
+          <NeoBtn invert small disabled={isSelf || blocked || !routeUid} onPress={onPrimaryAction} style={{ flex: 1 }}>
+            {blocked ? 'Blocked' : canMessage ? 'Message' : 'Request to Chat'}
           </NeoBtn>
         </View>
 
-        {!canMessage ? (
+        {!canMessage && !blocked && !isSelf ? (
           <View style={{ paddingHorizontal: sp.lg, paddingBottom: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
             <Pressable onPress={() => setNoteVisible(true)} style={{ borderWidth: 2, borderColor: t.border, backgroundColor: t.surface, paddingVertical: 11, alignItems: 'center' }}>
               <Sans size={12} weight="700" color={t.text}>Send a Note</Sans>
@@ -384,28 +395,28 @@ export function UserDetailsScreen({ navigation, route }: any) {
               <Sans size={13} weight="700" color={t.text}>Mute</Sans>
             </Pressable>
             <Pressable
-              onPress={() => {
-                const status = blockUser(user.id);
+              disabled={changing || !routeUid}
+              onPress={async () => {
+                setChanging(true);
+                const saved = await applySocialAction(viewerUid, routeUid, blocked ? 'unblock' : 'block');
+                setChanging(false);
                 setMenuVisible(false);
-                setPrompt({
-                  visible: true,
-                  title: status === 'already' ? 'Already blocked' : 'User blocked',
-                  message: 'You can unblock this user later from your safety settings.',
-                });
+                if (!saved) setPrompt({ visible: true, title: 'Update failed', message: 'Your block settings could not be changed.' });
               }}
               style={{ borderWidth: 2, borderColor: t.border, paddingVertical: 12, backgroundColor: t.surface, alignItems: 'center' }}
             >
-              <Sans size={13} weight="700" color={t.text}>Block</Sans>
+              <Sans size={13} weight="700" color={t.text}>{blocked ? 'Unblock' : 'Block'}</Sans>
             </Pressable>
             <Pressable
-              onPress={() => {
-                reportUser(user.id);
+              onPress={async () => {
                 setMenuVisible(false);
-                setPrompt({
-                  visible: true,
-                  title: 'User reported',
-                  message: 'The report has been sent for moderation review.',
-                });
+                try {
+                  const subject = encodeURIComponent(`Report member ${user.name}`);
+                  const body = encodeURIComponent(`Member: ${routeUid || user.id}\nWhat happened?\n`);
+                  await Linking.openURL(`mailto:support@outing.app?subject=${subject}&body=${body}`);
+                } catch {
+                  setPrompt({ visible: true, title: 'Could not open email', message: 'Contact support@outing.app to report this member.' });
+                }
               }}
               style={{ borderWidth: 2, borderColor: t.danger, paddingVertical: 12, backgroundColor: t.surface, alignItems: 'center' }}
             >

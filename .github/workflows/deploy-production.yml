@@ -117,6 +117,14 @@ jobs:
         run: |
           echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/app/release.keystore
 
+      - name: Configure Firebase device registration
+        env:
+          FIREBASE_CONFIG: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$FIREBASE_CONFIG" ]; then
+            printf '%s' "$FIREBASE_CONFIG" > android/app/google-services.json
+          fi
+
       - name: Ensure Gradle wrapper is executable
         run: chmod +x android/gradlew
 

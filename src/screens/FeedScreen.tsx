@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { Alert, FlatList, Image, LayoutAnimation, Modal, Pressable, ScrollView, Share, Text, TextInput, View, ViewToken } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
-import { ACTIVITIES } from '../data/catalog';
+import { useActivityCatalog } from '../services/activityService';
 import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
 import { NeoBtn } from '../components/NeoBtn';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { ActTag } from '../components/Tags';
 import { useAppStore, FeedComment, Post, stableUserIdFromUuid } from '../store/appStore';
+import { joinOuting, useOutingInvitations } from '../services/outingAttendance';
 import { uploadMedia } from '../services/uploadService';
 import { Validation } from '../services/validation';
 import { launchImageLibrary } from 'react-native-image-picker';
@@ -15,6 +16,7 @@ import { ComposerMediaKind, ComposerMode, getComposerValidationError } from './f
 import { checkMediaPermissionSilent, requestMediaPermissionOS } from '../services/permissionService';
 import { PermissionGate } from '../components/PermissionGate';
 import Video from 'react-native-video';
+import { useIsFocused } from '@react-navigation/native';
 
 type CommentSort = 'top' | 'new';
 
@@ -38,7 +40,9 @@ const formatCommentTime = (ts: number) => {
 /*  CRED-style Feed Screen                                                */
 /* ═══════════════════════════════════════════════════════════════════════ */
 export function FeedScreen({ route, navigation }: any) {
+  const activityCatalog = useActivityCatalog();
   const { t } = useTheme();
+  const isFocused = useIsFocused();
 
   /* ── Store ─────────────────────────────────────────── */
   const posts = useAppStore((s) => s.posts);
@@ -56,13 +60,13 @@ export function FeedScreen({ route, navigation }: any) {
   const outingParticipants = useAppStore((s) => s.outingParticipants);
   const profileCity = useAppStore((s) => s.profile.city);
   const outings = useAppStore((s) => s.outings);
-  const canSeeOuting = useAppStore((s) => s.canSeeOuting);
+  const invitations = useOutingInvitations();
   const rsvpOuting = useAppStore((s) => s.rsvpOuting);
   const getOutingStatus = useAppStore((s) => s.getOutingStatus);
   const isUserInvited = useAppStore((s) => s.isUserInvited);
   const acceptInvitation = useAppStore((s) => s.acceptInvitation);
   const toggleSavedPost = useAppStore((s) => s.toggleSavedPost);
-  const isPostSaved = useAppStore((s) => s.isPostSaved);
+  const savedPosts = useAppStore((s) => s.savedPosts);
 
   /* ── Local state ───────────────────────────────────── */
   const [composeVisible, setComposeVisible] = useState(false);
@@ -117,8 +121,12 @@ export function FeedScreen({ route, navigation }: any) {
   }, []);
 
   const visibleOutings = useMemo(
-    () => outings.filter((o) => canSeeOuting(o.id, currentUserId)),
-    [canSeeOuting, currentUserId, outings],
+    () => outings.filter((outing) => (
+      outing.visibility === 'public' || outing.createdBy === currentUserId ||
+      outingParticipants[outing.id]?.[currentUserId] === 'confirmed' ||
+      (session?.user?.id ? invitations.has(outing.id) : outing.invitedUserIds.includes(currentUserId))
+    )),
+    [currentUserId, invitations, outingParticipants, outings, session?.user?.id],
   );
 
   const outingOptions = useMemo(
@@ -180,15 +188,9 @@ export function FeedScreen({ route, navigation }: any) {
         if (__DEV__ && result.debugError) {
           console.warn('Post upload debug:', result.debugError);
         }
-        if (result.code === 'UPLOAD_QUOTA_BLOCKED' && draft.trim()) {
-          uploadedUrl = undefined;
-          setSelectedMedia(null);
-          pushNotice('Media upload is blocked right now. Posted as text-only.');
-        } else {
-          pushNotice(result.error || 'We could not upload your media right now.');
-          setIsPublishing(false);
-          return;
-        }
+        pushNotice(result.error || 'We could not upload your media right now.');
+        setIsPublishing(false);
+        return;
       }
     }
 
@@ -382,21 +384,37 @@ export function FeedScreen({ route, navigation }: any) {
 
   /* ── Consent ───────────────────────────────────────── */
   const openConsent = (outingId: number) => { setPendingOutingId(outingId); setConsentChecked(false); setConsentVisible(true); };
-  const confirmAction = () => {
-    if (!pendingOutingId || !consentChecked) return;
-    const invited = isUserInvited(pendingOutingId, currentUserId);
-    const result = invited ? acceptInvitation(pendingOutingId, currentUserId) : rsvpOuting(pendingOutingId, currentUserId);
-    setConsentVisible(false); setPendingOutingId(null);
-    if (result === 'confirmed') pushNotice('You\'re in!');
-    if (result === 'pending') pushNotice('Request sent.');
-    if (result === 'full') pushNotice('This outing is full.');
-    if (result === 'blocked') pushNotice('Invite-only outing.');
-    if (result === 'already') pushNotice('Already registered.');
+  const [joining, setJoining] = useState(false);
+  const confirmAction = async () => {
+    if (!pendingOutingId || !consentChecked || joining) return;
+    setJoining(true);
+    try {
+      const result = session?.user?.id
+        ? await joinOuting(pendingOutingId)
+        : isUserInvited(pendingOutingId, currentUserId)
+          ? acceptInvitation(pendingOutingId, currentUserId)
+          : rsvpOuting(pendingOutingId, currentUserId);
+      setConsentVisible(false);
+      setPendingOutingId(null);
+      pushNotice({
+        confirmed: "You're in!",
+        pending: 'Request sent.',
+        full: 'This outing is full.',
+        blocked: 'Invite-only outing.',
+        already: 'Already registered.',
+      }[result]);
+    } catch {
+      setConsentVisible(false);
+      pushNotice('Could not update your RSVP. Please retry.');
+    } finally {
+      setJoining(false);
+    }
   };
 
   const getCtaLabel = (outingId: number) => {
     const status = getOutingStatus(outingId, currentUserId);
     if (status === 'confirmed') return '✓ Joined';
+    if (session?.user?.id ? invitations.has(outingId) : isUserInvited(outingId, currentUserId)) return 'Accept invite';
     if (status === 'pending') return '⌚ Requested';
     const o = outings.find((x) => x.id === outingId);
     return o?.joinMode === 'host_review' ? 'Request' : 'Join';
@@ -457,7 +475,7 @@ export function FeedScreen({ route, navigation }: any) {
 
   const renderPostItem = ({ item: post }: { item: Post }) => {
     const isLiked = liked[post.id];
-    const saved = isPostSaved(post.id);
+    const saved = savedPosts.includes(post.id);
     const isOwnPost =
       (!!session?.user?.id && post.authorUserId === session.user.id) ||
       post.user === 'You';
@@ -466,7 +484,7 @@ export function FeedScreen({ route, navigation }: any) {
     const authorScreenId = post.authorUserId ? stableUserIdFromUuid(post.authorUserId) : null;
     const taggedOuting = post.outingId ? visibleOutings.find((o) => o.id === post.outingId) || null : null;
     const muted = videoMutedByPost[post.id] !== false;
-    const playing = activeVideoPostId === post.id;
+    const playing = isFocused && activeVideoPostId === post.id;
 
     return (
       <View style={{ marginBottom: 20, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface }}>
@@ -551,7 +569,7 @@ export function FeedScreen({ route, navigation }: any) {
         {taggedOuting ? (() => {
           const ctaLabel = getCtaLabel(taggedOuting.id);
           const disabled = ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested';
-          const pCount = Object.keys(outingParticipants[taggedOuting.id] || {}).length;
+          const pCount = taggedOuting.attendees;
           return (
             <View style={{ borderTopWidth: 1, borderTopColor: t.border }}>
               <Pressable
@@ -756,8 +774,8 @@ export function FeedScreen({ route, navigation }: any) {
                 <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1, marginBottom: 8 }}>ACTIVITY</Sans>
                 {selectedActivity ? (
                   <Pressable onPress={() => setSelectedActivity('')} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: t.text, backgroundColor: t.text, paddingHorizontal: 12, paddingVertical: 7, alignSelf: 'flex-start' }}>
-                    <Text style={{ fontSize: 13 }}>{ACTIVITIES.find(a => a.id === selectedActivity)?.emoji}</Text>
-                    <Sans size={12} weight="700" color={t.bg}>{ACTIVITIES.find(a => a.id === selectedActivity)?.label}</Sans>
+                    <Text style={{ fontSize: 13 }}>{activityCatalog.find(a => a.id === selectedActivity)?.emoji}</Text>
+                    <Sans size={12} weight="700" color={t.bg}>{activityCatalog.find(a => a.id === selectedActivity)?.label}</Sans>
                     <Sans size={11} color={t.bg} style={{ opacity: 0.6 }}> ✕</Sans>
                   </Pressable>
                 ) : (
@@ -865,7 +883,7 @@ export function FeedScreen({ route, navigation }: any) {
       {/* ═══════════════════════════════════════════════════════════════ */}
       {/*  CONSENT MODAL                                                 */}
       {/* ═══════════════════════════════════════════════════════════════ */}
-      <Modal visible={consentVisible} transparent animationType="fade" onRequestClose={() => setConsentVisible(false)}>
+      <Modal visible={consentVisible} transparent animationType="fade" onRequestClose={() => { if (!joining) setConsentVisible(false); }}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: 20 }}>
           <View style={{ backgroundColor: t.bg, borderWidth: 2, borderColor: t.border }}>
             <View style={{ padding: 20, borderBottomWidth: 1, borderBottomColor: t.border }}>
@@ -880,8 +898,8 @@ export function FeedScreen({ route, navigation }: any) {
                 <Sans size={13} color={t.textSub} style={{ flex: 1, lineHeight: 20 }}>I agree to the group guidelines and participation terms.</Sans>
               </Pressable>
               <View style={{ flexDirection: 'row', gap: 8 }}>
-                <NeoBtn full small onPress={() => setConsentVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
-                <NeoBtn full small invert onPress={confirmAction} disabled={!consentChecked} style={{ flex: 1 }}>Confirm</NeoBtn>
+                <NeoBtn full small disabled={joining} onPress={() => setConsentVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
+                <NeoBtn full small invert onPress={confirmAction} disabled={!consentChecked || joining} style={{ flex: 1 }}>Confirm</NeoBtn>
               </View>
             </View>
           </View>

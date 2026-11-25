@@ -83,6 +83,10 @@ describe('Validation service', () => {
       expect(result.error).toBe('Invalid date or time format.');
     });
 
+    it('rejects a calendar date that rolls over to another month', () => {
+      expect(Validation.outingDate('2099-02-30', '12:00').isValid).toBe(false);
+    });
+
     it('rejects past date', () => {
       const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
       const date = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
@@ -96,6 +100,8 @@ describe('Validation service', () => {
     it('enforces attendee limits', () => {
       expect(Validation.maxAttendees(1).error).toBe('Outings need at least 2 people.');
       expect(Validation.maxAttendees(1001).error).toBe('Max attendees cannot exceed 1000.');
+      expect(Validation.maxAttendees(NaN).isValid).toBe(false);
+      expect(Validation.maxAttendees(2.5).isValid).toBe(false);
       expect(Validation.maxAttendees(20).isValid).toBe(true);
     });
   });

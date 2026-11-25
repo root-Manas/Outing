@@ -1,5 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Image, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Image, Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
+import Video from 'react-native-video';
+import { useIsFocused } from '@react-navigation/native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { Syne, Sans } from '../../components/Wordmark';
@@ -8,6 +10,8 @@ import { useAppStore } from '../../store/appStore';
 
 export function PostDetailsScreen({ route, navigation }: any) {
   const { t } = useTheme();
+  const isFocused = useIsFocused();
+  const commentInput = useRef<TextInput>(null);
   const postId = route?.params?.postId as number;
   const posts = useAppStore((s) => s.posts);
   const outings = useAppStore((s) => s.outings);
@@ -29,10 +33,10 @@ export function PostDetailsScreen({ route, navigation }: any) {
 
   const post = useMemo(() => posts.find((p) => p.id === postId) || null, [posts, postId]);
 
+  const loadedPostId = post?.id;
   useEffect(() => {
-    if (!post) return;
-    void fetchPostComments(post.id);
-  }, [fetchPostComments, post]);
+    if (loadedPostId !== undefined) void fetchPostComments(loadedPostId);
+  }, [fetchPostComments, loadedPostId]);
 
   if (!post) {
     return (
@@ -105,13 +109,10 @@ export function PostDetailsScreen({ route, navigation }: any) {
           ) : null}
 
           {post.mediaUrl ? (
-            post.mediaKind === 'image' ? (
-              <Image source={{ uri: post.mediaUrl }} style={{ width: '100%', height: 280, backgroundColor: t.surfaceHigh }} resizeMode="cover" />
+            post.mediaKind === 'video' ? (
+              <Video source={{ uri: post.mediaUrl }} controls paused={!isFocused} resizeMode="contain" style={{ width: '100%', height: 280, backgroundColor: t.surfaceHigh }} />
             ) : (
-              <View style={{ backgroundColor: t.surfaceHigh, paddingVertical: 46, alignItems: 'center', borderTopWidth: 1, borderTopColor: t.border }}>
-                <Text style={{ fontSize: 34, marginBottom: 8 }}>▶</Text>
-                <Sans size={12} color={t.textDim}>Video attached</Sans>
-              </View>
+              <Image source={{ uri: post.mediaUrl }} style={{ width: '100%', height: 280, backgroundColor: t.surfaceHigh }} resizeMode="cover" />
             )
           ) : null}
 
@@ -128,7 +129,7 @@ export function PostDetailsScreen({ route, navigation }: any) {
               <Sans size={12} weight={liked ? '700' : '500'} color={liked ? t.accent : t.textDim}>{liked ? '♥' : '♡'} {post.likes}</Sans>
             </Pressable>
             <View style={{ width: 1, backgroundColor: t.border }} />
-            <Pressable onPress={() => {}} style={{ flex: 1, alignItems: 'center', paddingVertical: 12 }}>
+            <Pressable onPress={() => commentInput.current?.focus()} style={{ flex: 1, alignItems: 'center', paddingVertical: 12 }}>
               <Sans size={12} color={t.textDim}>💬 {comments.length}</Sans>
             </Pressable>
           </View>
@@ -175,6 +176,7 @@ export function PostDetailsScreen({ route, navigation }: any) {
             ) : null}
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <TextInput
+                ref={commentInput}
                 value={commentDraft}
                 onChangeText={setCommentDraft}
                 placeholder="Write a comment..."
@@ -193,7 +195,6 @@ export function PostDetailsScreen({ route, navigation }: any) {
                     if (added) {
                       setCommentDraft('');
                       setReplyToCommentId(null);
-                      await fetchPostComments(post.id);
                     }
                   } finally {
                     setCommentBusy(false);

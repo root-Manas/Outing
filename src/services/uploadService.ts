@@ -1,10 +1,3 @@
-/**
- * Upload Service (Prototype Stub)
- *
- * Simulates media upload with a 2-second delay.
- * Replace the innards with Firebase Storage / AWS S3 when ready.
- */
-
 import { supabase } from './supabaseClient';
 import { SUPABASE_ANON_KEY } from '@env';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -40,80 +33,57 @@ const PENDING_UPLOADS_KEY = '@outing.pending_uploads.v1';
 let pendingUploadFlushInFlight: Promise<void> | null = null;
 
 const loadPendingUploads = async (): Promise<PendingUploadItem[]> => {
-  try {
-    const raw = await AsyncStorage.getItem(PENDING_UPLOADS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  const raw = await AsyncStorage.getItem(PENDING_UPLOADS_KEY);
+  if (!raw) return [];
+  const parsed = JSON.parse(raw);
+  if (!Array.isArray(parsed)) throw new Error('Invalid pending upload queue');
+  return parsed;
 };
 
-const savePendingUploads = async (items: PendingUploadItem[]) => {
-  try {
-    await AsyncStorage.setItem(PENDING_UPLOADS_KEY, JSON.stringify(items));
-  } catch {
-    // Non-blocking
-  }
-};
+const savePendingUploads = (items: PendingUploadItem[]) =>
+  AsyncStorage.setItem(PENDING_UPLOADS_KEY, JSON.stringify(items));
 
-export const enqueuePendingUpload = async (entry: {
-  target: PendingUploadTarget;
-  userId: string;
-  uri: string;
-  fileName?: string;
-  mimeType?: string;
-}) => {
-  const items = await loadPendingUploads();
-  items.push({
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    target: entry.target,
-    userId: entry.userId,
-    uri: entry.uri,
-    fileName: entry.fileName,
-    mimeType: entry.mimeType,
-    createdAt: Date.now(),
-  });
-  await savePendingUploads(items);
+// Serialize short storage mutations while allowing uploads to run outside the queue.
+let queueWrite: Promise<void> = Promise.resolve();
+function mutateQueue(change: (items: PendingUploadItem[]) => PendingUploadItem[] | Promise<PendingUploadItem[]>) {
+  const write = queueWrite.then(async () => savePendingUploads(await change(await loadPendingUploads())));
+  queueWrite = write.catch(() => {});
+  return write;
+}
+
+export const discardQueuedAvatar = (owner: string) =>
+  mutateQueue(items => items.filter(item => item.userId !== owner || item.target !== 'avatar'));
+
+export const enqueuePendingUpload = async (entry: Omit<PendingUploadItem, 'id' | 'createdAt'>) => {
+  const item = { ...entry, id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, createdAt: Date.now() };
+  await mutateQueue(items => [...items.filter(prior => prior.userId !== item.userId || prior.target !== item.target), item]);
 };
 
 export const flushPendingUploads = async (handlers: {
-  currentUserId?: string | null;
-  onAvatarUploaded: (url: string) => Promise<void> | void;
+  currentUserId: string;
+  onAvatarUploaded: (url: string) => Promise<boolean>;
 }) => {
-  if (pendingUploadFlushInFlight) {
-    await pendingUploadFlushInFlight;
-    return;
-  }
+  if (!handlers.currentUserId || pendingUploadFlushInFlight) return;
   pendingUploadFlushInFlight = (async () => {
-    const existing = await loadPendingUploads();
-    if (existing.length === 0) return;
-
-    const keep: PendingUploadItem[] = [];
-    for (const item of existing) {
-      if (handlers.currentUserId && item.userId !== handlers.currentUserId) {
-        keep.push(item);
-        continue;
-      }
-      const result = await uploadMedia(item.uri, undefined, 'avatars', {
-        fileName: item.fileName,
-        mimeType: item.mimeType,
+    await queueWrite;
+    const items = await loadPendingUploads();
+    for (const item of items) {
+      if (item.userId !== handlers.currentUserId) continue;
+      const result = await uploadMedia(item.uri, undefined, 'avatars', item);
+      // Retain failed items and preserve order so older photos cannot overwrite later ones.
+      if (!result.success || !result.url) break;
+      await mutateQueue(async current => {
+        if (!current.some(candidate => candidate.id === item.id)) return current;
+        if (!await handlers.onAvatarUploaded(result.url)) return current;
+        return current.filter(candidate => candidate.id !== item.id);
       });
-      if (result.success && result.url) {
-        if (item.target === 'avatar') {
-          await handlers.onAvatarUploaded(result.url);
-        }
-        continue;
-      }
-      // Keep retries for transient/service issues.
-      keep.push(item);
     }
-    await savePendingUploads(keep.slice(-50));
   })();
 
   try {
     await pendingUploadFlushInFlight;
+  } catch {
+    // Storage failures are retried on the next flush.
   } finally {
     pendingUploadFlushInFlight = null;
   }
@@ -153,8 +123,6 @@ async function createSignedUploadUrl(payload: { fileName: string; fileType: stri
       || firstErrorText.toLowerCase().includes('401')
       || firstErrorText.toLowerCase().includes('unauthorized')
       || result.status === 401
-      || result.status === 402
-      || firstErrorText.toLowerCase().includes('402')
     );
 
   if (needsRetry) {
@@ -277,11 +245,4 @@ export async function uploadMedia(
     }
     return { success: false, url: '', error: 'We could not upload your media right now. Please try again.', debugError: raw, code: 'UPLOAD_UNKNOWN' };
   }
-}
-
-/**
- * Cancels are a no-op in the stub. In production, abort the fetch controller.
- */
-export function cancelUpload(): void {
-  // no-op in prototype
 }

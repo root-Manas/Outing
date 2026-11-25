@@ -5,21 +5,23 @@ import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { NeoBtn } from '../components/NeoBtn';
 import { sp } from '../theme/tokens';
-import { ACTIVITIES } from '../data/catalog';
+import { useActivityCatalog } from '../services/activityService';
 import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
 import { useAppStore } from '../store/appStore';
+import { Validation } from '../services/validation';
+import { saveProfileEdits } from '../services/profileService';
 import { CustomPrompt } from '../components/CustomPrompt';
 import { launchImageLibrary } from 'react-native-image-picker';
-import { enqueuePendingUpload, uploadMedia } from '../services/uploadService';
+import { discardQueuedAvatar, enqueuePendingUpload, uploadMedia } from '../services/uploadService';
 import { checkMediaPermissionSilent, requestMediaPermissionOS } from '../services/permissionService';
 import { PermissionGate } from '../components/PermissionGate';
 
 export function EditProfileScreen({ navigation }: any) {
+  const activityCatalog = useActivityCatalog();
   const { t } = useTheme();
   const profile = useAppStore((s) => s.getProfile());
   const sessionUserId = useAppStore((s) => s.session?.user?.id || '');
   const sessionEmail = useAppStore((s) => s.session?.user?.email || '');
-  const updateProfile = useAppStore((s) => s.updateProfile);
   const shouldShowPermissionPrompt = useAppStore((s) => s.shouldShowPermissionPrompt);
   const setPermissionGranted = useAppStore((s) => s.setPermissionGranted);
   const setPermissionDenied = useAppStore((s) => s.setPermissionDenied);
@@ -60,15 +62,26 @@ export function EditProfileScreen({ navigation }: any) {
     }));
   };
 
-  const save = () => {
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    if (saving) return;
     if (!form.name.trim()) {
       setPrompt({ visible: true, title: 'Name required', message: 'Please enter your name.' });
       return;
     }
 
-    updateProfile({
+    const invalid = [Validation.name(form.name), Validation.city(form.city),
+      Validation.age(form.age)].find(result => !result.isValid);
+    if (invalid) {
+      setPrompt({ visible: true, title: 'Check profile details', message: invalid.error || 'Check your entries.' });
+      return;
+    }
+    setSaving(true);
+    const [firstName, ...rest] = form.name.trim().split(/\s+/);
+    const saved = await saveProfileEdits(sessionUserId, {
+      firstName,
+      lastName: rest.join(' '),
       name: form.name.trim(),
-      avatarUrl: form.avatarUrl || undefined,
       mobile: form.mobile.trim(),
       age: form.age ? Number(form.age) : undefined,
       gender: form.gender,
@@ -79,11 +92,16 @@ export function EditProfileScreen({ navigation }: any) {
         .join('')
         .toUpperCase()
         .slice(0, 2),
-      city: form.city.trim() || 'Pune',
+      city: form.city.trim(),
       bio: form.bio.trim(),
       activities: form.activities,
     });
 
+    setSaving(false);
+    if (!saved) {
+      setPrompt({ visible: true, title: 'Save failed', message: 'Your changes could not be saved. Please try again.' });
+      return;
+    }
     setPrompt({
       visible: true,
       title: 'Profile Updated',
@@ -172,23 +190,36 @@ export function EditProfileScreen({ navigation }: any) {
     if (!uri) return;
 
     setUploadingAvatar(true);
+    try {
+      await discardQueuedAvatar(sessionUserId);
+    } catch {
+      setUploadingAvatar(false);
+      setPrompt({ visible: true, title: 'Upload unavailable', message: 'Please try updating your photo again.' });
+      return;
+    }
     const upload = await uploadMedia(uri, undefined, 'avatars', {
       fileName,
       mimeType,
     });
-    setUploadingAvatar(false);
     if (!upload.success || !upload.url) {
       if (__DEV__ && upload.debugError) {
         console.warn('Avatar upload debug:', upload.debugError);
       }
       if (sessionUserId && upload.code !== 'SESSION_EXPIRED') {
-        await enqueuePendingUpload({
-          target: 'avatar',
-          userId: sessionUserId,
-          uri,
-          fileName,
-          mimeType,
-        });
+        try {
+          await enqueuePendingUpload({
+            target: 'avatar',
+            userId: sessionUserId,
+            uri,
+            fileName,
+            mimeType,
+          });
+        } catch {
+          setPrompt({ visible: true, title: 'Upload failed', message: 'Your photo could not be queued. Please try again.' });
+          setUploadingAvatar(false);
+          return;
+        }
+        setUploadingAvatar(false);
         setPrompt({
           visible: true,
           title: 'Upload queued',
@@ -196,12 +227,18 @@ export function EditProfileScreen({ navigation }: any) {
         });
         return;
       }
+      setUploadingAvatar(false);
       setPrompt({ visible: true, title: 'Upload failed', message: upload.error || 'Unable to upload your profile image. Please try again.' });
       return;
     }
 
     // Persist avatar immediately so it survives navigation/restart even before tapping Save.
-    updateProfile({ avatarUrl: upload.url });
+    const saved = await saveProfileEdits(sessionUserId, { avatarUrl: upload.url });
+    setUploadingAvatar(false);
+    if (!saved) {
+      setPrompt({ visible: true, title: 'Save failed', message: 'Your profile photo could not be updated. Please try again.' });
+      return;
+    }
     setForm((prev) => ({ ...prev, avatarUrl: upload.url }));
   };
 
@@ -320,7 +357,7 @@ export function EditProfileScreen({ navigation }: any) {
         <Syne size={13} style={{ color: t.textMute, letterSpacing: 1.5, marginBottom: 8 }}>ACTIVITIES</Syne>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
           {form.activities.slice(0, 8).map((id) => {
-            const a = ACTIVITIES.find((act) => act.id === id);
+            const a = activityCatalog.find((act) => act.id === id);
             return a ? (
               <View key={id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: t.text }}>
                 <Text style={{ fontSize: 12 }}>{a.emoji}</Text>
@@ -351,7 +388,7 @@ export function EditProfileScreen({ navigation }: any) {
           showAddCustom
         />
 
-        <NeoBtn full onPress={save}>Save Changes</NeoBtn>
+        <NeoBtn full disabled={saving || uploadingAvatar} onPress={save}>{saving ? 'Saving...' : 'Save Changes'}</NeoBtn>
       </ScrollView>
 
       <CustomPrompt

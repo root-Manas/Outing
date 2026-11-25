@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { View, Text, ScrollView, Pressable, Animated } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { NeoBtn } from '../../components/NeoBtn';
@@ -8,6 +8,7 @@ import { Syne, Sans } from '../../components/Wordmark';
 import { SLabel } from '../../components/SLabel';
 import { PermissionGate } from '../../components/PermissionGate';
 import { useAppStore } from '../../store/appStore';
+import { saveProfileEdits } from '../../services/profileService';
 import { Validation } from '../../services/validation';
 import { getResolvedCurrentLocation, checkLocationPermissionSilent } from '../../services/locationService';
 import { requestLocationPermissionOS } from '../../services/permissionService';
@@ -85,7 +86,7 @@ function AllSetScreen({ onDone }: { onDone: () => void }) {
 /*  Flow A (new user): Splash → Name → Signup → Identity → Contact → Act  */
 /*  Flow B (returning): Splash → Login → done                             */
 /* ═══════════════════════════════════════════════════════════════════════ */
-export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
+export function OnboardingScreen() {
   const { t } = useTheme();
   const [step, setStep] = useState(0);
   const [, setMode] = useState<'signup' | 'login'>('signup');
@@ -143,7 +144,7 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     return null;
   };
 
-  const fetchGpsLocation = async () => {
+  const fetchGpsLocation = useCallback(async () => {
     setIsResolvingLocation(true);
     setLocationError(null);
     try {
@@ -159,9 +160,9 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     } finally {
       setIsResolvingLocation(false);
     }
-  };
+  }, [profileCity]);
 
-  const handleLocationPermissionFlow = async () => {
+  const handleLocationPermissionFlow = useCallback(async () => {
     // 1. Check if OS permission is already granted (silent)
     const currentStatus = await checkLocationPermissionSilent();
     if (currentStatus === 'granted') {
@@ -176,7 +177,7 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
       return;
     }
     // 3. Cooldown not expired — just let the user type manually
-  };
+  }, [fetchGpsLocation, setPermissionGranted, shouldShowPermissionPrompt]);
 
   const handleLocationGateAllow = async () => {
     setLocationGateVisible(false);
@@ -199,10 +200,10 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
   };
 
   useEffect(() => {
-    if (step === 4 && (!form.latitude || !form.longitude)) {
+    if (step === 4 && (form.latitude == null || form.longitude == null)) {
       void handleLocationPermissionFlow();
     }
-  }, [step, form.latitude, form.longitude]);
+  }, [step, form.latitude, form.longitude, handleLocationPermissionFlow]);
 
   /* ── Auth handlers ─────────────────────────────── */
   const handleSignUp = async () => {
@@ -239,9 +240,13 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
       return;
     }
 
-    const { error: signInErr } = await signInWithEmailPassword(form.email, form.password);
+    const { error: signInErr, errorCode } = await signInWithEmailPassword(form.email, form.password);
     setIsSending(false);
-    if (signInErr) { setError(signInErr); return; }
+    if (signInErr) {
+      if (errorCode === 'EMAIL_NOT_CONFIRMED') setStep(99);
+      setError(signInErr);
+      return;
+    }
     next();
   };
 
@@ -292,7 +297,26 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     next();
   };
 
-  if (allSet) return <AllSetScreen onDone={() => onDone(form)} />;
+  const finish = useCallback(() => setOnboardingComplete(true), [setOnboardingComplete]);
+  const saveInterests = async () => {
+    const owner = useAppStore.getState().session?.user?.id;
+    if (!owner || isSending) return;
+    setError(null);
+    setIsSending(true);
+    const saved = await saveProfileEdits(owner, {
+      name: [form.firstName, form.lastName].join(' ').trim(),
+      firstName: form.firstName, lastName: form.lastName, username: form.username.toLowerCase(),
+      initials: (form.firstName.charAt(0) + form.lastName.charAt(0)).toUpperCase(),
+      mobile: parsedSignupPhone?.number || form.mobile, age: Number(form.age), gender: form.gender,
+      email: form.email, city: form.city.trim(), latitude: form.latitude, longitude: form.longitude,
+      activities: form.activities, discover: form.discover, radius: form.radius,
+    });
+    setIsSending(false);
+    if (saved) setAllSet(true);
+    else setError('Your profile could not be saved. Check your connection and try again.');
+  };
+
+  if (allSet) return <AllSetScreen onDone={finish} />;
 
   /* ── Error banner ──────────────────────────────── */
   const errorBanner = error ? (
@@ -559,7 +583,8 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     <View style={{ flex: 1 }}>
       <ActivityBubblePicker selected={form.activities} onToggle={(id) => toggleAct(id)} title="What moves you?" />
       <View style={{ paddingHorizontal: 20, paddingBottom: 20, backgroundColor: t.bg }}>
-        <NeoBtn full onPress={() => setAllSet(true)} disabled={form.activities.length === 0}>
+        {errorBanner}
+        <NeoBtn full onPress={saveInterests} disabled={isSending || form.activities.length === 0}>
           {form.activities.length > 0 ? 'Explore Outing →' : 'Select at least one'}
         </NeoBtn>
       </View>

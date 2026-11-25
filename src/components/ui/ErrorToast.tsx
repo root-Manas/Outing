@@ -1,17 +1,27 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Animated, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/ThemeContext';
 import { useAppStore } from '../../store/appStore';
 
 export const ErrorToast = () => {
-  const { t, theme } = useTheme();
+  const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const errors = useAppStore(s => s.errors);
   const removeError = useAppStore(s => s.removeError);
 
   const [slideAnim] = useState(new Animated.Value(-100));
   const currentError = errors.length > 0 ? errors[0] : null;
+
+  const handleDismiss = useCallback((id: string) => {
+    Animated.timing(slideAnim, {
+      toValue: -150,
+      duration: 300,
+      useNativeDriver: true,
+    }).start(() => {
+      removeError(id);
+    });
+  }, [removeError, slideAnim]);
 
   useEffect(() => {
     if (currentError) {
@@ -34,19 +44,9 @@ export const ErrorToast = () => {
         useNativeDriver: true,
       }).start();
     }
-  }, [currentError, slideAnim]);
+  }, [currentError, handleDismiss, slideAnim]);
 
-  const handleDismiss = (id: string) => {
-    Animated.timing(slideAnim, {
-      toValue: -150,
-      duration: 300,
-      useNativeDriver: true,
-    }).start(() => {
-      removeError(id);
-    });
-  };
-
-  if (!currentError && slideAnim.constructor.name === '_Value' && (slideAnim as any)._value <= -149) {
+  if (!currentError) {
     return null;
   }
 

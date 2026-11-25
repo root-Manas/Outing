@@ -1,5 +1,7 @@
 # Docs Index
 
+- [Active app and release status](CURRENT_STATE.md) covers the current code paths, archived prototype and outstanding release checks.
+
 - `API_REFERENCE.md` - authoritative API contracts (Auth, RPC, Edge Function, DB write contracts), payloads, and error semantics.
 - `FLOW_AUDIT.md` - CTA-by-CTA backend parity status and request reduction findings.
 - `DEVELOPER_GUIDE.md` - architecture, security posture, scale and query optimization strategy, and operational runbook.

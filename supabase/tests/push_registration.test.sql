@@ -1,0 +1,25 @@
+BEGIN;
+CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
+SET LOCAL search_path = public, extensions, pg_temp;
+SELECT plan(5);
+CREATE TEMP TABLE push_fixture AS SELECT gen_random_uuid() AS owner_id, gen_random_uuid() AS session_id, gen_random_uuid() AS installation;
+INSERT INTO auth.users(id,raw_user_meta_data) SELECT owner_id,'{}'::jsonb FROM push_fixture;
+INSERT INTO auth.sessions(id,user_id,created_at,updated_at) SELECT session_id,owner_id,now(),now() FROM push_fixture;
+GRANT SELECT ON push_fixture TO authenticated;
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub',owner_id,'session_id',session_id,'role','authenticated')::text,true) FROM push_fixture;
+  PERFORM public.register_my_push_installation_v1(owner_id,installation,'android','fcm','push-fixture-first') FROM push_fixture;
+END $$;
+SELECT is((SELECT count(*)::int FROM public.user_devices WHERE push_token='push-fixture-first'),1,'authenticated device can register');
+DO $$ BEGIN PERFORM public.register_my_push_installation_v1(owner_id,installation,'android','fcm','push-fixture-rotated') FROM push_fixture; END $$;
+SELECT is((SELECT count(*)::int FROM public.user_devices WHERE push_token='push-fixture-first'),0,'token rotation retires the old token');
+SELECT is((SELECT count(*)::int FROM public.user_devices WHERE push_token='push-fixture-rotated'),1,'token rotation retains the installation');
+DO $$ BEGIN PERFORM public.register_my_push_installation_v1(owner_id,installation,'android',NULL,NULL) FROM push_fixture; END $$;
+SELECT is((SELECT count(*)::int FROM public.user_devices WHERE push_token='push-fixture-rotated'),0,'disabling push removes the registration');
+DO $$ BEGIN PERFORM public.register_my_push_installation_v1(owner_id,installation,'ios','apns-sandbox','push-fixture-ios') FROM push_fixture; END $$;
+RESET ROLE;
+DELETE FROM auth.sessions WHERE id=(SELECT session_id FROM push_fixture);
+SELECT is((SELECT count(*)::int FROM public.user_devices WHERE push_token='push-fixture-ios'),0,'revoking the session removes its device registration');
+SELECT * FROM finish();
+ROLLBACK;

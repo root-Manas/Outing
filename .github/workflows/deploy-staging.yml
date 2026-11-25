@@ -35,6 +35,18 @@ jobs:
       - name: Run tests
         run: pnpm run test --ci
 
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.84.4
+
+      - name: Verify migration replay and database contracts on a disposable database
+        run: |
+          supabase start
+          supabase test db
+
+      - if: always()
+        run: supabase stop --no-backup
+
   deploy-supabase-staging:
     name: Deploy DB + Edge Function (Staging)
     runs-on: ubuntu-latest
@@ -110,6 +122,14 @@ jobs:
         run: |
           echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/app/staging.keystore
 
+      - name: Configure Firebase device registration
+        env:
+          FIREBASE_CONFIG: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$FIREBASE_CONFIG" ]; then
+            printf '%s' "$FIREBASE_CONFIG" > android/app/google-services.json
+          fi
+
       - name: Ensure Gradle wrapper is executable
         run: chmod +x android/gradlew
 
@@ -177,6 +197,7 @@ jobs:
       - name: Build iOS
         working-directory: ios
         run: |
+          set -o pipefail
           xcodebuild -workspace Outing.xcworkspace \
             -scheme Outing \
             -configuration Release \

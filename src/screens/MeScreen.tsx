@@ -1,11 +1,15 @@
+import { useActivityCatalog } from '../services/activityService';
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, ScrollView, Pressable, Text, Share, Image, RefreshControl } from 'react-native';
+import { View, ScrollView, Pressable, Text, Share, Image, RefreshControl, Modal } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
-import { skillInfo, ACTIVITIES } from '../data/catalog';
+import { skillInfo } from '../data/catalog';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { SkillTag } from '../components/Tags';
-import { useAppStore } from '../store/appStore';
+import { pushEnabled, setPushEnabled } from '../services/pushRegistration';
+import { supabase } from '../services/supabaseClient';
+import { applySocialAction, refreshRelationships } from '../services/socialService';
+import { stableUserIdFromUuid, useAppStore } from '../store/appStore';
 import { CustomPrompt } from '../components/CustomPrompt';
 import { useNavigation } from '@react-navigation/native';
 
@@ -63,6 +67,62 @@ export function MeScreen() {
   const progressPct = Math.min(100, Math.round(((profile.points - cur.min) / (nextLevel - cur.min)) * 100));
 
   // Counts
+  const [privacy, setPrivacy] = useState<{ hidden: boolean } | null>(null);
+  const [privacyBusy, setPrivacyBusy] = useState(false);
+  const showPrivacy = async () => {
+    if (!sessionUserId || privacyBusy) return;
+    setPrivacyBusy(true);
+    try {
+      const { data, error } = await supabase.from('user_settings').select('profile_private')
+        .eq('user_id', sessionUserId).maybeSingle();
+      if (error) throw error;
+      if (sessionUserId === useAppStore.getState().session?.user?.id) setPrivacy({ hidden: !!data?.profile_private });
+    } catch {
+      setPrompt({ visible: true, title: 'Privacy', message: 'Could not load your privacy setting. Please retry.' });
+    } finally { setPrivacyBusy(false); }
+  };
+  const changePrivacy = async () => {
+    if (!privacy || !sessionUserId || privacyBusy) return;
+    setPrivacyBusy(true);
+    try {
+      const { error } = await supabase.from('user_settings').upsert({ user_id: sessionUserId, profile_private: !privacy.hidden });
+      if (error) throw error;
+      setPrivacy(null);
+    } catch {
+      setPrivacy(null);
+      setPrompt({ visible: true, title: 'Privacy', message: 'Your privacy setting could not be changed.' });
+    } finally { setPrivacyBusy(false); }
+  };
+  const blocked = useAppStore(s => s.blockedUsers);
+  const [blockedList, setBlockedList] = useState<{ targets: string[] } | null>(null);
+  const [pushPreference, setPushPreference] = useState<boolean | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+  const openPushSettings = async () => {
+    if (!sessionUserId || pushBusy) return;
+    try { setPushPreference(await pushEnabled(sessionUserId)); }
+    catch { setPrompt({ visible: true, title: 'Device notifications', message: 'Could not read your device settings.' }); }
+  };
+  const changePush = async () => {
+    if (!sessionUserId || pushPreference === null || pushBusy) return;
+    setPushBusy(true);
+    try {
+      await setPushEnabled(sessionUserId, !pushPreference);
+      setPushPreference(null);
+    } catch (error) {
+      setPushPreference(null);
+      setPrompt({ visible: true, title: 'Device notifications', message: error instanceof Error ? error.message : 'Registration failed. Please try again.' });
+    } finally { setPushBusy(false); }
+  };
+  const showBlocked = async () => {
+    if (!sessionUserId) return;
+    try {
+      const targets = await refreshRelationships(sessionUserId);
+      if (!targets) throw new Error();
+      setBlockedList({ targets });
+    } catch {
+      setPrompt({ visible: true, title: 'Blocked members', message: 'Could not load blocked members. Please try again.' });
+    }
+  };
   const followingCount = follows.length;
   const followerCount = incomingFollows.length;
   const myPosts = useMemo(
@@ -70,7 +130,7 @@ export function MeScreen() {
       (sessionUserId && p.authorUserId === sessionUserId)
       || p.user === 'You'
     )),
-    [posts, profile.name, sessionUserId],
+    [posts, sessionUserId],
   );
 
   // My outings = created + participating
@@ -83,12 +143,13 @@ export function MeScreen() {
   const mySavedPosts = useMemo(() => posts.filter((p) => savedPosts.includes(p.id)), [posts, savedPosts]);
 
   // Activities
+  const activityCatalog = useActivityCatalog([...profile.activities, ...outings.map(outing => outing.activity)]);
   const profileActivities = useMemo(() => {
     return profile.activities.slice(0, 6).map((id) => {
-      const act = ACTIVITIES.find((a) => a.id === id);
+      const act = activityCatalog.find((a) => a.id === id);
       return act ? { emoji: act.emoji, label: act.label } : { emoji: '✨', label: id };
     });
-  }, [profile.activities]);
+  }, [profile.activities, activityCatalog]);
 
   // Navigation helpers (MeScreen is inside tab, stack screens need parent navigator)
   const go = (screen: string, params?: any) => {
@@ -238,7 +299,7 @@ export function MeScreen() {
           {myOutings.length > 0 ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
               {myOutings.slice(0, 6).map((outing) => {
-                const act = ACTIVITIES.find((a) => a.id === outing.activity);
+                const act = activityCatalog.find((a) => a.id === outing.activity);
                 const pCount = Object.keys(outingParticipants[outing.id] || {}).length;
                 return (
                   <Pressable
@@ -354,8 +415,10 @@ export function MeScreen() {
             <SettingsRow icon="📋" label="My Outings" onPress={() => go('MyOutings')} t={t} />
             <SettingsRow icon="🔔" label="Notifications" onPress={() => go('Notifications')} t={t} />
 
-            <SettingsRow icon="🔒" label="Privacy" onPress={() => setPrompt({ visible: true, title: 'Privacy', message: 'Control who can see your profile, message you, and find you in search. Full privacy controls coming in the next update.' })} t={t} />
-            <SettingsRow icon="🛡️" label="Blocked Users" onPress={() => setPrompt({ visible: true, title: 'Blocked Users', message: 'You haven\'t blocked anyone yet. Long-press on a user\'s profile to block them.' })} t={t} />
+            <SettingsRow icon="📲" label="Device notifications" onPress={openPushSettings} t={t} />
+
+            <SettingsRow icon="🔒" label="Privacy" onPress={showPrivacy} t={t} />
+            <SettingsRow icon="🛡️" label="Blocked Users" onPress={showBlocked} t={t} />
 
             {/* Social */}
             <SettingsRow icon="📨" label="Invite Friends" onPress={async () => {
@@ -379,6 +442,38 @@ export function MeScreen() {
 
       </ScrollView>
 
+      <Modal visible={!!blockedList} onRequestClose={() => setBlockedList(null)} animationType="slide">
+        <View style={{ flex: 1, backgroundColor: t.bg }}>
+          <Header title="Blocked members" back onBack={() => setBlockedList(null)} showNotification={false} />
+          <ScrollView contentContainerStyle={{ padding: 20 }}>
+            {blocked.length === 0 && <Sans size={14} color={t.textDim}>No blocked members.</Sans>}
+            {blocked.map(id => {
+              const uid = blockedList?.targets.find(target => stableUserIdFromUuid(target) === id);
+              return <SettingsRow key={id} t={t} icon="👤" label={`Unblock member ${uid ? uid.slice(0, 8) : id}`} onPress={async () => {
+                if (uid && sessionUserId) {
+                  if (!await applySocialAction(sessionUserId, uid, 'unblock')) {
+                    setBlockedList(null);
+                    setPrompt({ visible: true, title: 'Update failed', message: 'Could not unblock this member.' });
+                  }
+                } else {
+                  useAppStore.setState(state => ({ blockedUsers: state.blockedUsers.filter(member => member !== id) }));
+                }
+              }} />;
+            })}
+          </ScrollView>
+        </View>
+      </Modal>
+
+      <CustomPrompt visible={pushPreference !== null} title="Device notifications"
+        message={pushPreference ? 'This account is enrolled for push notifications on this device.' : 'Allow push notifications for this account on this device?'}
+        primaryAction={pushBusy ? 'Saving...' : pushPreference ? 'Disable' : 'Enable'} secondaryAction="Close"
+        onPrimary={changePush} onSecondary={() => setPushPreference(null)} onClose={() => setPushPreference(null)} />
+
+      <CustomPrompt visible={!!privacy} title="Profile visibility"
+        message={privacy?.hidden ? 'Your profile is hidden from other members in people search and profile lookups.' : 'Other members can find and open your profile.'}
+        primaryAction={privacyBusy ? 'Saving...' : privacy?.hidden ? 'Show my profile' : 'Hide my profile'}
+        secondaryAction="Close" onPrimary={changePrivacy} onSecondary={() => setPrivacy(null)} onClose={() => setPrivacy(null)} />
+
       <CustomPrompt
         visible={prompt.visible}
         title={prompt.title}
@@ -387,7 +482,15 @@ export function MeScreen() {
         secondaryAction={prompt.title === 'Sign out?' ? 'Cancel' : undefined}
         onPrimary={async () => {
           if (prompt.title === 'Sign out?') {
-            await signOut();
+            // Supabase also removes session-linked registrations when sign-out revokes the session.
+            if (sessionUserId && await pushEnabled(sessionUserId).catch(() => false)) {
+              await setPushEnabled(sessionUserId, false).catch(() => {});
+            }
+            const result = await signOut();
+            if (result.error) {
+              setPrompt({ visible: true, title: 'Sign out failed', message: result.error });
+              return;
+            }
           }
           setPrompt((p) => ({ ...p, visible: false }));
         }}

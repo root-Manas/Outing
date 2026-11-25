@@ -1,8 +1,9 @@
+import { useActivityCatalog } from '../services/activityService';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, ScrollView, Pressable, Text, Modal, RefreshControl } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { sp } from '../theme/tokens';
-import { ACTIVITIES, DAY_NAMES, MONTH_NAMES, MONTH_SHORT, addDays, fmt } from '../data/catalog';
+import { DAY_NAMES, MONTH_NAMES, MONTH_SHORT, addDays, fmt } from '../data/catalog';
 import { NeoCard } from '../components/NeoCard';
 import { NeoBtn } from '../components/NeoBtn';
 import { Header } from '../components/Header';
@@ -10,16 +11,22 @@ import { Syne, Sans } from '../components/Wordmark';
 import { FadeInUp } from '../components/FadeInUp';
 import { useAppStore } from '../store/appStore';
 
-const today = new Date();
+import { joinOuting, useOutingInvitations } from '../services/outingAttendance';
+import { useOutingClock } from '../services/useOutingClock';
 
 export function OutingsScreen({ navigation }: any) {
   const { t } = useTheme();
+  const now = useOutingClock();
+  const signedIn = useAppStore(s => !!s.session?.user?.id);
+  const invitations = useOutingInvitations();
+  const today = new Date(now);
   const days = Array.from({ length: 90 }, (_, i) => addDays(today, i));
   const [viewMode, setViewMode] = useState<'all' | 'for_you' | 'by_date'>('all');
   const [selDate, setSelDate] = useState(fmt(today));
 
   const currentUserId = useAppStore((s) => s.currentUserId);
   const outings = useAppStore((s) => s.outings);
+  const activityCatalog = useActivityCatalog(outings.map(item => item.activity));
   const outingParticipants = useAppStore((s) => s.outingParticipants);
   const canSeeOuting = useAppStore((s) => s.canSeeOuting);
   const getOutingStatus = useAppStore((s) => s.getOutingStatus);
@@ -81,7 +88,7 @@ export function OutingsScreen({ navigation }: any) {
   }, [currentUserId, follows, groupMembers, groups]);
 
   const visibleOutings = useMemo(() => {
-    const scoped = outings.filter((outing) => canSeeOuting(outing.id, currentUserId));
+    const scoped = outings.filter((outing) => new Date(`${outing.date}T${outing.time}`).getTime() >= now && (invitations.has(outing.id) || canSeeOuting(outing.id, currentUserId)));
     if (viewMode === 'all') {
       return scoped.sort((a, b) => `${a.date}-${a.time}`.localeCompare(`${b.date}-${b.time}`));
     }
@@ -94,10 +101,10 @@ export function OutingsScreen({ navigation }: any) {
     return scoped
       .filter((outing) => outing.date === selDate)
       .sort((a, b) => a.time.localeCompare(b.time));
-  }, [canSeeOuting, currentUserId, outings, scoreOuting, selDate, viewMode]);
+  }, [canSeeOuting, currentUserId, outings, scoreOuting, selDate, viewMode, now, invitations]);
 
   const fmtFullDate = (d: string) => {
-    const dt = new Date(d);
+    const dt = new Date(`${d}T00:00`);
     return `${DAY_NAMES[dt.getDay()]}, ${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]} ${dt.getFullYear()}`;
   };
 
@@ -107,17 +114,23 @@ export function OutingsScreen({ navigation }: any) {
     setConsentVisible(true);
   };
 
-  const confirmAction = () => {
+  const confirmAction = async () => {
     if (!pendingOutingId || !consentChecked) return;
     const invited = isUserInvited(pendingOutingId, currentUserId);
-    const result = invited ? acceptInvitation(pendingOutingId, currentUserId) : rsvpOuting(pendingOutingId, currentUserId);
     setConsentVisible(false);
+    let result;
+    try {
+      result = signedIn ? await joinOuting(pendingOutingId) : invited ? acceptInvitation(pendingOutingId, currentUserId) : rsvpOuting(pendingOutingId, currentUserId);
+    } catch {
+      setNotice('Could not save your RSVP. Please try again.');
+      return;
+    }
     setPendingOutingId(null);
 
     if (result === 'confirmed') setNotice('Your place is confirmed. You are in!');
     if (result === 'pending') setNotice('Request sent. Waiting for host approval.');
     if (result === 'full') setNotice('This outing is currently full.');
-    if (result === 'blocked') setNotice('This outing is private and available only to invited members.');
+    if (result === 'blocked') setNotice('This outing is no longer available to join.');
     if (result === 'already') setNotice('You are already registered.');
   };
 
@@ -126,7 +139,7 @@ export function OutingsScreen({ navigation }: any) {
     if (status === 'confirmed') return '✓ Joined';
     if (status === 'pending') return '⌚ Requested';
     const outing = outings.find((item) => item.id === outingId);
-    if (!outing) return 'Join';
+    if (!outing || invitations.has(outing.id)) return 'Join';
     return outing.joinMode === 'host_review' ? 'Request to Join' : 'Join';
   };
 
@@ -148,7 +161,7 @@ export function OutingsScreen({ navigation }: any) {
                 {days.map((d) => {
                   const key = fmt(d);
                   const active = key === selDate;
-                  const hasOutings = outings.some((outing) => outing.date === key && canSeeOuting(outing.id, currentUserId));
+                  const hasOutings = outings.some((outing) => outing.date === key && new Date(`${outing.date}T${outing.time}`).getTime() >= now && (invitations.has(outing.id) || canSeeOuting(outing.id, currentUserId)));
                   return (
                     <Pressable
                       key={key}
@@ -213,13 +226,13 @@ export function OutingsScreen({ navigation }: any) {
             </NeoCard>
           ) : (
             visibleOutings.map((outing, index) => {
-              const act = ACTIVITIES.find((activity) => activity.id === outing.activity);
+              const act = activityCatalog.find((activity) => activity.id === outing.activity);
               const hr = parseInt(outing.time.split(':')[0], 10);
               const mn = outing.time.split(':')[1];
               const ampm = hr >= 12 ? 'PM' : 'AM';
               const hr12 = hr > 12 ? hr - 12 : hr === 0 ? 12 : hr;
               
-              const d = new Date(outing.date);
+              const d = new Date(`${outing.date}T${outing.time}`);
               const mth = MONTH_SHORT[d.getMonth()];
               const dt = d.getDate();
 

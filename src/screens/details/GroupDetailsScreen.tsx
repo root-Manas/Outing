@@ -1,11 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { View, ScrollView, Text, Pressable, Modal, Linking } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { Syne, Sans } from '../../components/Wordmark';
 import { NeoBtn } from '../../components/NeoBtn';
 import { sp } from '../../theme/tokens';
-import { ACTIVITIES } from '../../data/catalog';
+import { useActivityCatalog } from '../../services/activityService';
 import { useAppStore } from '../../store/appStore';
 
 export function GroupDetailsScreen({ navigation, route }: any) {
@@ -21,7 +21,8 @@ export function GroupDetailsScreen({ navigation, route }: any) {
   const [membersVisible, setMembersVisible] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const act = useMemo(() => ACTIVITIES.find((a) => a.id === group?.activity), [group?.activity]);
+  const activityCatalog = useActivityCatalog(group ? [group.activity] : []);
+  const act = activityCatalog.find(item => item.id === group?.activity);
   const memberIds = group ? getGroupMembers(group.id) : [];
   // In a real app, this would fetch profiles from supabase
   const members = memberIds.map((id) => ({

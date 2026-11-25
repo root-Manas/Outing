@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState, useRef } from 'react';
+import { useActivityCatalog } from '../../services/activityService';
+import React, { useEffect, useState, useRef } from 'react';
 import { View, ScrollView, Pressable, Text, Modal, Share, TextInput, Animated, Easing, Linking } from 'react-native';
 import Svg, { Defs, Pattern, Path, Rect } from 'react-native-svg';
 import { useTheme } from '../../theme/ThemeContext';
@@ -7,7 +8,12 @@ import { navigateToChatThread } from '../../navigation/routeHelpers';
 import { Syne, Sans } from '../../components/Wordmark';
 import { NeoBtn } from '../../components/NeoBtn';
 import { sp } from '../../theme/tokens';
-import { ACTIVITIES, MONTH_SHORT } from '../../data/catalog';
+import { MONTH_SHORT } from '../../data/catalog';
+import { Validation } from '../../services/validation';
+import { useFocusEffect } from '@react-navigation/native';
+import { supabase } from '../../services/supabaseClient';
+import { joinOuting, useOutingInvitations } from '../../services/outingAttendance';
+import { useOutingClock } from '../../services/useOutingClock';
 import { useAppStore } from '../../store/appStore';
 
 const AbstractMap = () => {
@@ -15,7 +21,7 @@ const AbstractMap = () => {
   const pulseAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    Animated.loop(
+    const animation = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, {
           toValue: 1,
@@ -29,7 +35,9 @@ const AbstractMap = () => {
           useNativeDriver: true,
         })
       ])
-    ).start();
+    );
+    animation.start();
+    return () => animation.stop();
   }, [pulseAnim]);
 
   return (
@@ -63,6 +71,9 @@ const AbstractMap = () => {
 
 export function OutingDetailsScreen({ navigation, route }: any) {
   const { t } = useTheme();
+  const now = useOutingClock();
+  const invitations = useOutingInvitations();
+  const sessionUid = useAppStore(s => s.session?.user?.id);
   const { outingId } = route.params || {};
 
   const currentUserId = useAppStore((s) => s.currentUserId);
@@ -82,7 +93,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const [consentVisible, setConsentVisible] = useState(false);
   const [consentChecked, setConsentChecked] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [hostActionBusyId, setHostActionBusyId] = useState<number | null>(null);
+  const [hostActionBusyId, setHostActionBusyId] = useState<string | number | null>(null);
 
   const [attendeesVisible, setAttendeesVisible] = useState(false);
   const [reportVisible, setReportVisible] = useState(false);
@@ -99,11 +110,31 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const [editVisibility, setEditVisibility] = useState<'public' | 'private'>('public');
   const [editJoinMode, setEditJoinMode] = useState<'instant' | 'host_review'>('instant');
 
-  const activity = useMemo(() => ACTIVITIES.find((item) => item.id === outing?.activity), [outing?.activity]);
+  const activityCatalog = useActivityCatalog(outing ? [outing.activity] : []);
+  const activity = activityCatalog.find(item => item.id === outing?.activity);
   const status = outing ? getOutingStatus(outing.id, currentUserId) : null;
-  const invited = outing ? isUserInvited(outing.id, currentUserId) : false;
-  const pendingRequests = outing ? getPendingOutingRequests(outing.id) : [];
+  const invited = outing ? (invitations.has(outing.id) || isUserInvited(outing.id, currentUserId)) : false;
   const isHost = outing ? (outing.createdBy === currentUserId || (!!outing.hostUserId && outing.hostUserId === currentUserUid)) : false;
+
+  const [pendingRows, setPendingRows] = useState<{user_id: string; display_name: string}[]>([]);
+  const [requestsError, setRequestsError] = useState(false);
+  useFocusEffect(React.useCallback(() => {
+    let active = true;
+    setPendingRows([]);
+    setRequestsError(false);
+    if (sessionUid && isHost && outingId) {
+      void (async () => {
+        try {
+          const { data, error } = await supabase.rpc('get_outing_requests_v1', { p_outing: outingId });
+          if (error) throw error;
+          if (active) setPendingRows(data || []);
+        } catch {
+          if (active) setRequestsError(true);
+        }
+      })();
+    }
+    return () => { active = false; };
+  }, [outingId, isHost, sessionUid]));
 
   const participantMap = outing ? (outingParticipants[outing.id] || {}) : {};
   const confirmedIds = Object.entries(participantMap)
@@ -151,44 +182,70 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     );
   }
 
+  const start = new Date(`${outing.date}T${outing.time}`);
+  const hasStarted = start.getTime() < now;
   const ctaLabel = (() => {
+    if (hasStarted) return 'Outing has started';
     if (status === 'confirmed') return '✓ Joined';
     if (status === 'pending') return '⌚ Requested';
     if (invited) return 'Join';
     return outing.joinMode === 'host_review' ? 'Request to Join' : 'Join';
   })();
 
-  const confirm = () => {
+  const confirm = async () => {
     if (!consentChecked) return;
-    const result = invited ? acceptInvitation(outing.id, currentUserId) : rsvpOuting(outing.id, currentUserId);
+    if (start.getTime() <= Date.now()) {
+      setConsentVisible(false);
+      setNotice('This outing has already started.');
+      return;
+    }
     setConsentVisible(false);
+    let result;
+    try {
+      result = sessionUid ? await joinOuting(outing.id) : invited ? acceptInvitation(outing.id, currentUserId) : rsvpOuting(outing.id, currentUserId);
+    } catch {
+      setNotice('Could not save your RSVP. Please try again.');
+      return;
+    }
 
     if (result === 'confirmed') setNotice('Your place is confirmed. You are in!');
     if (result === 'pending') setNotice('Request sent. Waiting for host approval.');
     if (result === 'full') setNotice('This outing is currently full.');
-    if (result === 'blocked') setNotice('This outing is visible only to invited members.');
+    if (result === 'blocked') setNotice('This outing is no longer available to join.');
     if (result === 'already') setNotice('You are already registered.');
   };
 
-  const approve = (requestUserId: number) => {
-    if (!outing) return;
-    setHostActionBusyId(requestUserId);
-    const result = approveOutingRequest(outing.id, requestUserId, currentUserId);
-    if (result === 'confirmed') setNotice('Request approved and member added.');
-    if (result === 'full') setNotice('Cannot approve. Capacity is full.');
-    if (result === 'not_pending') setNotice('Request is no longer pending.');
-    if (result === 'blocked') setNotice('Host permissions required.');
-    setHostActionBusyId(null);
-  };
+  const pendingRequests = sessionUid
+    ? pendingRows.map(row => ({ id: row.user_id, name: row.display_name }))
+    : getPendingOutingRequests(outing.id).map(id => getFallbackPerson(id));
 
-  const decline = (requestUserId: number) => {
-    if (!outing) return;
-    setHostActionBusyId(requestUserId);
-    const result = declineOutingRequest(outing.id, requestUserId, currentUserId);
-    if (result === 'declined') setNotice('Request declined.');
-    if (result === 'not_pending') setNotice('Request is no longer pending.');
-    if (result === 'blocked') setNotice('Host permissions required.');
-    setHostActionBusyId(null);
+  const reviewRequest = async (member: string | number, approve: boolean) => {
+    setHostActionBusyId(member);
+    try {
+      let result;
+      if (typeof member === 'string') {
+        const { data, error } = await supabase.rpc('change_outing_attendance_v1', {
+          p_outing: outing.id, p_member: member, p_approve: approve,
+        });
+        if (error) throw error;
+        result = data;
+        if (result === 'confirmed' || result === 'declined' || result === 'not_pending') {
+          setPendingRows(rows => rows.filter(row => row.user_id !== member));
+        }
+        await useAppStore.getState().syncBackendData({ force: true }).catch(() => undefined);
+      } else {
+        result = approve ? approveOutingRequest(outing.id, member, currentUserId) : declineOutingRequest(outing.id, member, currentUserId);
+      }
+      if (result === 'confirmed') setNotice('Request approved and member added.');
+      if (result === 'declined') setNotice('Request declined.');
+      if (result === 'full') setNotice('Cannot approve. Capacity is full.');
+      if (result === 'not_pending') setNotice('Request is no longer pending.');
+      if (result === 'blocked') setNotice('This request can no longer be changed.');
+    } catch {
+      setNotice('Could not update this request. Please try again.');
+    } finally {
+      setHostActionBusyId(null);
+    }
   };
 
   const onShare = async () => {
@@ -201,15 +258,18 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     }
   };
 
-  const submitReport = () => {
-    if (!reportReason) {
-      setNotice('Select a reason to report.');
-      return;
+  const submitReport = async () => {
+    if (!reportReason) return;
+    const subject = encodeURIComponent(`Outing report #${outing.id}: ${reportReason}`);
+    const body = encodeURIComponent([outing.title, reportReason, reportInput].join('\n\n'));
+    try {
+      await Linking.openURL(`mailto:support@outing.app?subject=${subject}&body=${body}`);
+      setReportVisible(false);
+      setNotice('Send the report from your email app.');
+    } catch {
+      setReportVisible(false);
+      setNotice('Could not open email. Contact support@outing.app.');
     }
-    setReportVisible(false);
-    setNotice('Feedback submitted to moderation team.');
-    setReportReason(null);
-    setReportInput('');
   };
 
   const onOrganizerPress = () => {
@@ -231,30 +291,39 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     const location = editLocation.trim();
     const details = editDetails.trim();
     const max = Number(editMax);
-    if (!title || !editDate || !editTime || !location || !details) {
+    if (!title || !editDate || !editTime || !location) {
       setNotice('Please complete all required fields.');
       return;
     }
-    if (!Number.isFinite(max) || max < 2) {
-      setNotice('Capacity should be at least 2.');
+    const invalidField = [Validation.outingTitle(title), Validation.outingDate(editDate, editTime), Validation.maxAttendees(max)].find(result => !result.isValid);
+    if (invalidField?.error) {
+      setNotice(invalidField.error);
+      return;
+    }
+    if (!Number.isInteger(max) || max < outing.attendees) {
+      setNotice('Capacity must be a whole number and cover all attendees.');
       return;
     }
     setEditBusy(true);
-    const result = await updateOuting(outing.id, {
-      title,
-      activity: outing.activity,
-      date: editDate,
-      time: editTime,
-      location,
-      outingDetails: details,
-      visibility: editVisibility,
-      joinMode: editJoinMode,
-      max,
-    });
-    setEditBusy(false);
-    if (result.error) {
-      setNotice(result.error);
+    try {
+      if (sessionUid) {
+        const { error } = await supabase.rpc('edit_outing_v1', {
+          p_outing: outing.id, p_title: title, p_start_time: new Date(`${editDate}T${editTime}`).toISOString(),
+          p_location: location, p_details: details, p_private: editVisibility === 'private',
+          p_join_mode: editJoinMode, p_capacity: max,
+        });
+        if (error) throw error;
+        await useAppStore.getState().syncBackendData({ force: true }).catch(() => undefined);
+      } else {
+        const result = await updateOuting(outing.id, { title, activity: outing.activity, date: editDate,
+          time: editTime, location, outingDetails: details, visibility: editVisibility, joinMode: editJoinMode, max });
+        if (result.error) throw new Error(result.error);
+      }
+    } catch (error) {
+      setNotice((error as { message?: string })?.message || 'Could not update outing.');
       return;
+    } finally {
+      setEditBusy(false);
     }
     setEditVisible(false);
     setNotice('Outing updated.');
@@ -283,9 +352,9 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           <View style={{ flexDirection: 'row', gap: sp.md, alignItems: 'flex-end' }}>
             <View style={{ width: 70, height: 80, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center', borderRadius: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 10, elevation: 4 }}>
               <Sans size={12} weight="700" color={t.accent} style={{ textTransform: 'uppercase', marginBottom: 2 }}>
-                {MONTH_SHORT[new Date(outing.date).getMonth()]}
+                {MONTH_SHORT[start.getMonth()]}
               </Sans>
-              <Syne size={28} style={{ color: t.text }}>{new Date(outing.date).getDate()}</Syne>
+              <Syne size={28} style={{ color: t.text }}>{start.getDate()}</Syne>
             </View>
 
             <View style={{ flex: 1 }}>
@@ -331,8 +400,8 @@ export function OutingDetailsScreen({ navigation, route }: any) {
                 <Sans size={20}>{getFallbackPerson(outing.createdBy).avatar}</Sans>
               </View>
               <View>
-                <Syne size={16} style={{ color: t.text }}>{getFallbackPerson(outing.createdBy).name}</Syne>
-                <Sans size={12} weight="600" color={t.accent}>Verified Host</Sans>
+                <Syne size={16} style={{ color: t.text }}>{outing.host || getFallbackPerson(outing.createdBy).name}</Syne>
+                <Sans size={12} weight="600" color={t.accent}>Host</Sans>
               </View>
             </Pressable>
             {!isHost ? (
@@ -387,10 +456,10 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
             <Syne size={15} style={{ color: t.text, marginBottom: sp.md }}>Join Requests</Syne>
             {pendingRequests.length === 0 ? (
-              <Sans size={13} color={t.textDim}>No pending requests.</Sans>
+              <Sans size={13} color={t.textDim}>{requestsError ? 'Could not load requests.' : 'No pending requests.'}</Sans>
             ) : (
-              pendingRequests.map((uid) => {
-                const person = getFallbackPerson(uid);
+              pendingRequests.map((person) => {
+                const uid = person.id;
                 const busy = hostActionBusyId === uid;
                 return (
                   <View key={uid} style={{ borderWidth: 1, borderColor: t.border, borderRadius: 8, padding: 12, marginBottom: 8 }}>
@@ -399,8 +468,8 @@ export function OutingDetailsScreen({ navigation, route }: any) {
                       <Sans size={12} color={t.textDim}>Pending</Sans>
                     </View>
                     <View style={{ flexDirection: 'row', gap: 8 }}>
-                      <NeoBtn small full onPress={() => approve(uid)} disabled={busy} style={{ flex: 1 }}>Approve</NeoBtn>
-                      <NeoBtn small full invert onPress={() => decline(uid)} disabled={busy} style={{ flex: 1 }}>Decline</NeoBtn>
+                      <NeoBtn small full onPress={() => reviewRequest(uid, true)} disabled={busy} style={{ flex: 1 }}>Approve</NeoBtn>
+                      <NeoBtn small full invert onPress={() => reviewRequest(uid, false)} disabled={busy} style={{ flex: 1 }}>Decline</NeoBtn>
                     </View>
                   </View>
                 );
@@ -426,8 +495,8 @@ export function OutingDetailsScreen({ navigation, route }: any) {
         <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: sp.lg, borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg }}>
           <NeoBtn
             full
-            disabled={ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested'}
-            onPress={() => setConsentVisible(true)}
+            disabled={hasStarted || ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested'}
+            onPress={() => { setConsentChecked(false); setConsentVisible(true); }}
           >
             {ctaLabel}
           </NeoBtn>
@@ -522,7 +591,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
 
             <View style={{ flexDirection: 'row', gap: sp.sm }}>
               <NeoBtn full small onPress={() => setReportVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
-              <NeoBtn full small invert onPress={submitReport} style={{ flex: 1 }}>Submit</NeoBtn>
+              <NeoBtn full small invert onPress={submitReport} disabled={!reportReason} style={{ flex: 1 }}>Open email</NeoBtn>
             </View>
           </View>
         </View>
@@ -561,6 +630,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
                 </View>
               </View>
 
+              {notice ? <Sans size={13} color={t.danger}>{notice}</Sans> : null}
               <NeoBtn full onPress={() => void onSaveEdit()} disabled={editBusy} style={{ marginTop: 10 }}>
                 {editBusy ? 'Saving...' : 'Save Changes'}
               </NeoBtn>

@@ -1,6 +1,7 @@
 import { supabase } from './supabaseClient';
+import type { AuthError, Session } from '@supabase/supabase-js';
 
-let refreshInFlight: Promise<boolean> | null = null;
+let refreshInFlight: Promise<{ data: { session: Session | null }; error: AuthError | null }> | null = null;
 
 export const isAuthSessionError = (error: any): boolean => {
   const status = Number(error?.status || error?.code || 0);
@@ -14,18 +15,19 @@ export const isAuthSessionError = (error: any): boolean => {
   );
 };
 
-export const refreshSessionSingleFlight = async (): Promise<boolean> => {
+const refreshSessionResult = async () => {
   if (refreshInFlight) return refreshInFlight;
-  const auth = supabase.auth as any;
-  refreshInFlight = (async () => {
-    const { data, error } = await auth.refreshSession();
-    return !error && !!data?.session;
-  })();
+  refreshInFlight = supabase.auth.refreshSession();
   try {
     return await refreshInFlight;
   } finally {
     refreshInFlight = null;
   }
+};
+
+export const refreshSessionSingleFlight = async (): Promise<boolean> => {
+  const { data, error } = await refreshSessionResult();
+  return !error && !!data?.session;
 };
 
 export const withAuthRetry = async <T = any>(
@@ -58,19 +60,33 @@ export const getFreshAccessToken = async (): Promise<string | null> => {
   return session?.access_token ?? null;
 };
 
-export const ensureValidSession = async (): Promise<{ ok: boolean; reason?: string }> => {
-  const auth = supabase.auth as any;
-  const { data } = await auth.getSession();
-  if (!data?.session) return { ok: false, reason: 'missing_session' };
+type SessionCheck = { ok: true; session: Session } | { ok: false; reason: string; invalid: boolean };
+
+const sessionFailure = (error: AuthError): SessionCheck => ({
+  ok: false,
+  reason: error.message,
+  invalid: isAuthSessionError(error)
+    || error.code === 'refresh_token_not_found'
+    || error.code === 'refresh_token_already_used'
+    || error.code === 'session_not_found'
+    || error.code === 'user_not_found',
+});
+
+export const ensureValidSession = async (): Promise<SessionCheck> => {
+  const auth = supabase.auth;
+  const { data, error: sessionError } = await auth.getSession();
+  if (sessionError) return sessionFailure(sessionError);
+  if (!data?.session) return { ok: false, reason: 'missing_session', invalid: true };
 
   const { error } = await auth.getUser();
-  if (!error) return { ok: true };
-  if (!isAuthSessionError(error)) return { ok: false, reason: String(error?.message || 'session_check_failed') };
+  if (!error) return { ok: true, session: data.session };
+  if (!isAuthSessionError(error)) return sessionFailure(error);
 
-  const refreshed = await refreshSessionSingleFlight();
-  if (!refreshed) return { ok: false, reason: String(error?.message || 'invalid_jwt') };
+  const refreshed = await refreshSessionResult();
+  if (refreshed.error) return sessionFailure(refreshed.error);
+  if (!refreshed.data.session) return { ok: false, reason: 'missing_session', invalid: true };
 
   const after = await auth.getUser();
-  if (after.error) return { ok: false, reason: String(after.error?.message || 'invalid_jwt_after_refresh') };
-  return { ok: true };
+  if (after.error) return sessionFailure(after.error);
+  return { ok: true, session: refreshed.data.session };
 };

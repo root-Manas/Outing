@@ -4,10 +4,12 @@ import { useTheme } from '../theme/ThemeContext';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { NeoBtn } from '../components/NeoBtn';
-import { ACTIVITIES } from '../data/catalog';
+import { resolveActivityIds, useActivityCatalog } from '../services/activityService';
 import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
 import { CustomPrompt } from '../components/CustomPrompt';
 import { useAppStore } from '../store/appStore';
+import { supabase } from '../services/supabaseClient';
+import { usePeopleSearch } from '../services/usePeopleSearch';
 import { Validation } from '../services/validation';
 
 type AccessType = 'public_open' | 'public_review' | 'private';
@@ -70,29 +72,22 @@ function DateTimeSelector({ date, onChange, t, minDate }: { date: Date; onChange
     return day < now.getDate();
   };
   const minHour = (y === now.getFullYear() && mo === now.getMonth() && d === now.getDate()) ? now.getHours() : 0;
-  const minMinute = (h === now.getHours() && d === now.getDate() && mo === now.getMonth() && y === now.getFullYear()) ? Math.ceil(now.getMinutes() / 15) * 15 : 0;
 
   const set = (field: string, val: number) => {
     const next = new Date(date);
     if (field === 'mo') {
       const targetYear = val < now.getMonth() ? now.getFullYear() + 1 : now.getFullYear();
-      next.setFullYear(targetYear); next.setMonth(val);
-      if (next.getDate() !== d) next.setDate(buildDays(targetYear, val).length);
+      next.setFullYear(targetYear, val, Math.min(d, buildDays(targetYear, val).length));
     }
     if (field === 'd') next.setDate(val);
     if (field === 'h') next.setHours(val);
     if (field === 'mi') next.setMinutes(val);
-    onChange(next < now ? (() => { const c = new Date(now); c.setSeconds(0, 0); return c; })() : next);
+    const earliest = new Date(Math.ceil((now.getTime() + 1) / 900000) * 900000);
+    onChange(next <= now ? earliest : next);
   };
 
   const stepHour = (delta: number) => set('h', Math.min(23, Math.max(minHour, h + delta)));
-  const stepMinute = (delta: number) => {
-    let next = mi + delta * 15;
-    if (next > 45) { stepHour(1); next = 0; }
-    else if (next < 0) { if (h > minHour) { stepHour(-1); next = 45; } else { next = minMinute; } }
-    else if (next < minMinute) { next = minMinute; }
-    set('mi', Math.round(next / 15) * 15);
-  };
+  const stepMinute = (delta: number) => set('mi', mi + delta * 15);
 
   const cell = (active: boolean, disabled: boolean): any => ({
     paddingHorizontal: 10, paddingVertical: 8, marginRight: 4,
@@ -166,16 +161,15 @@ function DateTimeSelector({ date, onChange, t, minDate }: { date: Date; onChange
 /*  Create Outing Screen — Stepped Flow                                  */
 /* ═══════════════════════════════════════════════════════════════════════ */
 export function CreateOutingScreen({ navigation }: any) {
+  const activityCatalog = useActivityCatalog();
   const { t } = useTheme();
   const groups = useAppStore(s => s.groups);
   const groupMembers = useAppStore(s => s.groupMembers);
   const currentUserId = useAppStore(s => s.currentUserId);
-  const follows = useAppStore(s => s.follows);
-  const createOuting = useAppStore(s => s.createOuting);
-
-  const friends = useMemo(() => follows.map(id => ({ id, name: `Friend ${id}`, avatar: '👥', bio: 'Ready to play.' })), [follows]);
-  const allPeople = useMemo(() => Array.from({ length: 5 }).map((_, i) => ({ id: 100 + i, name: `User ${100 + i}`, avatar: '👤', bio: 'Ready to play.' })), []);
-
+  const currentUserUid = useAppStore(s => s.session?.user?.id);
+  const createLocalOuting = useAppStore(s => s.createOuting);
+  const syncBackendData = useAppStore(s => s.syncBackendData);
+  const myGroups = groups.filter(g => groupMembers[g.id]?.includes(currentUserId));
   const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1); tomorrow.setHours(9, 0, 0, 0);
 
   const [step, setStep] = useState<Step>('details');
@@ -184,25 +178,19 @@ export function CreateOutingScreen({ navigation }: any) {
   const [activityPickerVisible, setActivityPickerVisible] = useState(false);
   const [access, setAccess] = useState<AccessType>('public_open');
   const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([]);
-  const [invitedUsers, setInvitedUsers] = useState<number[]>([]);
+  const [invitedUsers, setInvitedUsers] = useState<string[]>([]);
   const [userSearch, setUserSearch] = useState('');
   const [prompt, setPrompt] = useState<{ visible: boolean; title: string; message: string; success?: boolean; outingId?: number }>({ visible: false, title: '', message: '' });
 
   const toggleGroup = (id: number) => setSelectedGroupIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
-  const toggleUser = (id: number) => setInvitedUsers(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
+  const toggleUser = (id: string) => setInvitedUsers(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
 
-  const filteredPeople = useMemo(() => {
-    const q = userSearch.trim().toLowerCase();
-    return q ? allPeople.filter(p => p.name.toLowerCase().includes(q)) : friends;
-  }, [userSearch, allPeople, friends]);
-
-  const groupMemberInviteIds = useMemo(() => {
-    const ids = new Set<number>();
-    selectedGroupIds.forEach(gId => (groupMembers[gId] || []).forEach(uid => { if (uid !== currentUserId) ids.add(uid); }));
-    return [...ids];
-  }, [selectedGroupIds, groupMembers, currentUserId]);
-
-  const allInviteIds = useMemo(() => [...new Set([...groupMemberInviteIds, ...invitedUsers])], [groupMemberInviteIds, invitedUsers]);
+  const { peopleResults, peopleLoading, peopleError } = usePeopleSearch(userSearch, currentUserUid);
+  const filteredPeople = peopleResults.filter(person => person.id !== currentUserUid);
+  const [publishing, setPublishing] = useState(false);
+  const publishLock = React.useRef(false);
+  const [requestId] = useState(() => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
+  const hasInvites = invitedUsers.length > 0 || selectedGroupIds.length > 0;
   const validCapacity = useMemo(() => { const n = parseInt(form.capacity, 10); return isNaN(n) ? 0 : n; }, [form.capacity]);
 
   const showInviteBlock = access === 'public_review' || access === 'private';
@@ -222,6 +210,7 @@ export function CreateOutingScreen({ navigation }: any) {
     if (step === 'details') {
       const vTitle = Validation.outingTitle(form.title);
       if (!vTitle.isValid) return vTitle.error;
+      if (!form.activity) return 'Choose an activity.';
       if (!form.location.trim()) return 'Please add a location.';
     }
     if (step === 'when') {
@@ -235,7 +224,7 @@ export function CreateOutingScreen({ navigation }: any) {
       if (!vCap.isValid) return vCap.error;
     }
     if (step === 'invite') {
-      if (mustInvite && allInviteIds.length === 0) return 'Private outings need at least one invitee.';
+      if (mustInvite && !hasInvites) return 'Private outings need at least one invitee.';
     }
     return null;
   };
@@ -252,20 +241,54 @@ export function CreateOutingScreen({ navigation }: any) {
     else navigation.goBack();
   };
 
-  const submit = () => {
-    const { outingId } = createOuting({
-      title: form.title.trim(), activity: form.activity, date: fmtDate(dateTime), time: fmtTime(dateTime),
-      location: form.location.trim(), outingDetails: form.outingDetails.trim() || 'Details will be shared shortly.',
-      visibility: access === 'private' ? 'private' : 'public', joinMode: access === 'public_open' ? 'instant' : 'host_review',
-      max: validCapacity, newGroupName: form.groupName.trim() || `${form.title.trim()} Crew`,
-      invitedUserIds: access === 'public_open' ? [] : allInviteIds,
-    });
-    const inv = allInviteIds.length > 0 ? ` ${allInviteIds.length} invite(s) sent.` : '';
-    const msg = access === 'public_open' ? 'Your outing is live. Anyone in the area can spot it and claim a seat.' : access === 'public_review' ? `Discoverable but curated — you approve every attendee.${inv}` : `An exclusive invite-only gathering.${inv}`;
-    setPrompt({ visible: true, title: 'You\'re live 🎉', message: msg, success: true, outingId });
+  const submit = async () => {
+    if (publishLock.current) return;
+    publishLock.current = true;
+    setPublishing(true);
+    try {
+      if (__DEV__ && !currentUserUid) {
+        const groupInvitees = selectedGroupIds.flatMap(id => groupMembers[id] || []);
+        const { outingId } = createLocalOuting({
+          title: form.title.trim(), activity: form.activity, date: fmtDate(dateTime), time: fmtTime(dateTime),
+          location: form.location.trim(), outingDetails: form.outingDetails.trim(), max: validCapacity,
+          visibility: access === 'private' ? 'private' : 'public', joinMode: access === 'public_open' ? 'instant' : 'host_review',
+          newGroupName: form.groupName.trim() || `${form.title.trim()} Crew`,
+          invitedUserIds: [...new Set(groupInvitees.filter(id => id !== currentUserId))],
+        });
+        setPrompt({ visible: true, success: true, outingId, title: 'Outing created', message: 'Saved on this development device.' });
+        return;
+      }
+      const [activity] = await resolveActivityIds(currentUserUid, [form.activity]);
+      const { data, error } = await supabase.rpc('create_outing_v1', {
+        p_request_id: requestId,
+        p_title: form.title.trim(),
+        p_activity: activity,
+        p_group_name: form.groupName.trim() || `${form.title.trim()} Crew`,
+        p_location: form.location.trim(),
+        p_details: form.outingDetails.trim(),
+        p_start_time: dateTime.toISOString(),
+        p_capacity: validCapacity,
+        p_private: access === 'private',
+        p_join_mode: access === 'public_open' ? 'instant' : 'host_review',
+        p_people: showInviteBlock ? invitedUsers : [],
+        p_groups: showInviteBlock ? selectedGroupIds : [],
+      });
+      if (error) throw error;
+      const outingId = Number(data.outing_id);
+      const invitedCount = Number(data.invited_count);
+      await syncBackendData({ force: true }).catch(() => undefined);
+      setPrompt({ visible: true, success: true, outingId, title: "You're live 🎉", message:
+        invitedCount ? `Your outing was published and ${invitedCount} invitation(s) sent.` : 'Your outing was published.' });
+    } catch (error) {
+      const message = (error as { message?: string })?.message || 'Please try again.';
+      setPrompt({ visible: true, title: 'Could not publish outing', message });
+    } finally {
+      publishLock.current = false;
+      setPublishing(false);
+    }
   };
 
-  const actObj = ACTIVITIES.find(a => a.id === form.activity);
+  const actObj = activityCatalog.find(a => a.id === form.activity);
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
@@ -408,27 +431,25 @@ export function CreateOutingScreen({ navigation }: any) {
               {mustInvite ? 'Private outings need at least one invite to go live.' : 'Optional — send a heads-up to the right crowd.'}
             </Sans>
 
-            {allInviteIds.length > 0 ? (
+            {hasInvites ? (
               <View style={{ backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.border, padding: 12, marginBottom: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Sans size={13} weight="700" color={t.text}>{allInviteIds.length} people invited</Sans>
-                {groupMemberInviteIds.length > 0 ? <Sans size={11} color={t.textDim}>{groupMemberInviteIds.length} from groups</Sans> : null}
+                <Sans size={13} weight="700" color={t.text}>{invitedUsers.length} people · {selectedGroupIds.length} groups selected</Sans>
               </View>
             ) : null}
 
             {/* Groups */}
             <Label t={t}>From Your Groups</Label>
             <View style={{ borderWidth: 1, borderColor: t.border, marginBottom: 16 }}>
-              {groups.length === 0 ? (
+              {myGroups.length === 0 ? (
                 <View style={{ padding: 14 }}><Sans size={12} color={t.textDim}>No groups yet.</Sans></View>
-              ) : groups.map((g, i) => {
+              ) : myGroups.map((g, i) => {
                 const sel = selectedGroupIds.includes(g.id);
-                const mc = (groupMembers[g.id] || []).filter(uid => uid !== currentUserId).length;
                 return (
                   <Pressable key={g.id} onPress={() => toggleGroup(g.id)}
-                    style={{ flexDirection: 'row', alignItems: 'center', padding: 14, borderBottomWidth: i < groups.length - 1 ? 1 : 0, borderBottomColor: t.border, backgroundColor: sel ? t.surfaceHigh : t.surface }}>
+                    style={{ flexDirection: 'row', alignItems: 'center', padding: 14, borderBottomWidth: i < myGroups.length - 1 ? 1 : 0, borderBottomColor: t.border, backgroundColor: sel ? t.surfaceHigh : t.surface }}>
                     <View style={{ flex: 1 }}>
                       <Sans size={13} weight="700" color={t.text}>{g.name}</Sans>
-                      <Sans size={10} color={t.textDim}>{mc} members · {g.activity}</Sans>
+                      <Sans size={10} color={t.textDim}>{g.activity}</Sans>
                     </View>
                     <View style={{ width: 18, height: 18, borderWidth: 2, borderColor: sel ? t.accent : t.border, backgroundColor: sel ? t.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
                       {sel ? <Text style={{ color: '#fff', fontSize: 10 }}>✓</Text> : null}
@@ -442,19 +463,19 @@ export function CreateOutingScreen({ navigation }: any) {
             <Label t={t}>Individuals</Label>
             <TextInput placeholder="Search by name…" placeholderTextColor={t.textDim} value={userSearch} onChangeText={setUserSearch}
               style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, paddingHorizontal: 14, paddingVertical: 10, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 13, marginBottom: 8 }} />
-            <View style={{ borderWidth: 1, borderColor: mustInvite && allInviteIds.length === 0 ? t.accent : t.border }}>
+            <View style={{ borderWidth: 1, borderColor: mustInvite && !hasInvites ? t.accent : t.border }}>
               {filteredPeople.length === 0 ? (
-                <View style={{ padding: 14 }}><Sans size={12} color={t.textDim}>No results.</Sans></View>
+                <View style={{ padding: 14 }}><Sans size={12} color={t.textDim}>{peopleError || (peopleLoading ? 'Searching…' : userSearch.trim().length < 2 ? 'Enter at least two characters.' : 'No results.')}</Sans></View>
               ) : filteredPeople.map((person, i) => {
                 const sel = invitedUsers.includes(person.id);
                 return (
                   <Pressable key={person.id} onPress={() => toggleUser(person.id)}
                     style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: i < filteredPeople.length - 1 ? 1 : 0, borderBottomColor: t.border, backgroundColor: sel ? t.surfaceHigh : t.surface }}>
                     <View style={{ width: 30, height: 30, borderWidth: 2, borderColor: sel ? t.accent : t.border, alignItems: 'center', justifyContent: 'center', backgroundColor: t.bg, marginRight: 10 }}>
-                      <Sans size={11} weight="700" color={t.text}>{person.avatar}</Sans>
+                      <Sans size={11} weight="700" color={t.text}>{(person.name || person.username || '?').slice(0, 2).toUpperCase()}</Sans>
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Sans size={13} color={t.text}>{person.name}</Sans>
+                      <Sans size={13} color={t.text}>{person.name || person.username || 'Member'}</Sans>
                       <Sans size={10} color={t.textDim}>{person.bio?.slice(0, 40)}{(person.bio?.length ?? 0) > 40 ? '…' : ''}</Sans>
                     </View>
                     <View style={{ width: 18, height: 18, borderWidth: 2, borderColor: sel ? t.accent : t.border, backgroundColor: sel ? t.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
@@ -470,9 +491,9 @@ export function CreateOutingScreen({ navigation }: any) {
 
       {/* ── Bottom CTA ───────────────────────────────── */}
       <View style={{ borderTopWidth: 1, borderTopColor: t.border, padding: 20, backgroundColor: t.bg }}>
-        <NeoBtn full onPress={next}>
-          {isLastStep
-            ? (mustInvite && allInviteIds.length === 0 ? 'Select at least one person' : 'Go Live')
+        <NeoBtn full onPress={next} disabled={publishing || !!prompt.success}>
+          {publishing ? 'Publishing…' : isLastStep
+            ? (mustInvite && !hasInvites ? 'Select at least one person' : 'Go Live')
             : step === 'details' ? 'Set the Date'
             : step === 'when' ? 'Choose Access'
             : step === 'access' && showInviteBlock ? 'Invite Your People'
@@ -483,9 +504,9 @@ export function CreateOutingScreen({ navigation }: any) {
       <CustomPrompt visible={prompt.visible} title={prompt.title} message={prompt.message}
         primaryAction={prompt.success ? 'View Your Outing' : 'Got It'}
         secondaryAction={prompt.success ? 'Back' : undefined}
-        onPrimary={() => { setPrompt(p => ({ ...p, visible: false })); if (prompt.success && prompt.outingId) navigation.navigate('OutingDetails', { outingId: prompt.outingId }); }}
+        onPrimary={() => { setPrompt(p => ({ ...p, visible: false })); if (prompt.success && prompt.outingId) navigation.replace('OutingDetails', { outingId: prompt.outingId }); }}
         onSecondary={prompt.success ? () => { setPrompt(p => ({ ...p, visible: false })); navigation.goBack(); } : undefined}
-        onClose={() => setPrompt(p => ({ ...p, visible: false }))} />
+        onClose={() => { setPrompt(p => ({ ...p, visible: false })); if (prompt.success) navigation.goBack(); }} />
     </View>
   );
 }
