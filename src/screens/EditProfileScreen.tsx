@@ -201,6 +201,7 @@ export function EditProfileScreen({ navigation }: any) {
       return;
     }
     const upload = await uploadMedia(uri, undefined, 'avatars', {
+      userId: sessionUserId,
       fileName,
       mimeType,
     });
@@ -239,7 +240,12 @@ export function EditProfileScreen({ navigation }: any) {
     const saved = await saveProfileEdits(sessionUserId, { avatarUrl: upload.url });
     setUploadingAvatar(false);
     if (!saved) {
-      setPrompt({ visible: true, title: 'Save failed', message: 'Your profile photo could not be updated. Please try again.' });
+      try {
+        await enqueuePendingUpload({ target: 'avatar', userId: sessionUserId, uri, uploadedUrl: upload.url });
+        setPrompt({ visible: true, title: 'Photo uploaded', message: 'Your profile will update when the connection is restored.' });
+      } catch {
+        setPrompt({ visible: true, title: 'Save failed', message: 'Your profile photo could not be updated. Please try again.' });
+      }
       return;
     }
     setForm((prev) => ({ ...prev, avatarUrl: upload.url }));

@@ -9,3 +9,6 @@ verify_jwt = false
 
 [functions.dispatch-push]
 verify_jwt = false
+
+[functions.story-media]
+verify_jwt = false

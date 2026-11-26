@@ -1,6 +1,7 @@
+import { StoryRail } from '../components/StoryRail';
 import { shareContent } from '../services/shareContent';
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { NativeModules, FlatList, Image, LayoutAnimation, Modal, Pressable, ScrollView, Text, TextInput, View, ViewToken } from 'react-native';
+import { KeyboardAvoidingView, Platform, useWindowDimensions, NativeModules, FlatList, Image, LayoutAnimation, Modal, Pressable, ScrollView, Text, TextInput, View, ViewToken } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { useActivityCatalog } from '../services/activityService';
 import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
@@ -11,7 +12,8 @@ import { ActTag } from '../components/Tags';
 import { useAppStore, FeedComment, Post, stableUserIdFromUuid } from '../store/appStore';
 import { joinOuting, useOutingInvitations } from '../services/outingAttendance';
 import { uploadMedia } from '../services/uploadService';
-import { postAreaLabel, postPhotoFilters, type PostPhotoFilter, type PostArea } from '../services/postMedia';
+import { PostPhotoEditor } from '../components/PostPhotoEditor';
+import { postAreaLabel, readablePostPlace, entirePhoto, type CropRegion, type PostPhotoFilter, type PostArea } from '../services/postMedia';
 import { readMediaArea } from '../services/mediaArea';
 import { Validation } from '../services/validation';
 import { launchImageLibrary } from 'react-native-image-picker';
@@ -26,6 +28,8 @@ interface ComposerMedia {
   uri: string;
   kind: Exclude<ComposerMediaKind, null>;
   originalUri: string;
+  aspect: number;
+  crop: CropRegion;
   filter: PostPhotoFilter;
   name?: string;
   mimeType?: string;
@@ -46,6 +50,7 @@ const formatCommentTime = (ts: number) => {
 export function FeedScreen({ route, navigation }: any) {
   const activityCatalog = useActivityCatalog();
   const { t } = useTheme();
+  const { height: windowHeight } = useWindowDimensions();
   const isFocused = useIsFocused();
 
   /* ── Store ─────────────────────────────────────────── */
@@ -76,9 +81,10 @@ export function FeedScreen({ route, navigation }: any) {
   const [composeVisible, setComposeVisible] = useState(false);
   const [area, setArea] = useState<PostArea>();
   const [geoStatus, setGeoStatus] = useState<'locating' | 'off' | 'ready' | 'unavailable'>('off');
+  const [editingCrop, setEditingCrop] = useState(false);
   const geoRevision = useRef(0);
   const busy = useRef(false);
-  const uploadCache = useRef<{ uri: string; url: string } | null>(null);
+  const uploadCache = useRef<{ uri: string; url: string; owner: string } | null>(null);
   const [composerError, setComposerError] = useState('');
   const [composerMode, setComposerMode] = useState<ComposerMode>('post');
   const [selectedActivity, setSelectedActivity] = useState('running');
@@ -134,7 +140,7 @@ export function FeedScreen({ route, navigation }: any) {
   );
 
   const outingOptions = useMemo(
-    () => [...visibleOutings].sort((a, b) => `${a.date}-${a.time}`.localeCompare(`${b.date}-${b.time}`)).slice(0, 10),
+    () => visibleOutings.filter(o => new Date(o.date+'T'+o.time).getTime() >= Date.now()).sort((a,b) => (a.date+a.time).localeCompare(b.date+b.time)),
     [visibleOutings],
   );
 
@@ -182,9 +188,10 @@ export function FeedScreen({ route, navigation }: any) {
     () => getComposerValidationError({ composerMode, draft, selectedMediaUri: selectedMedia?.uri, selectedMediaKind: selectedMedia?.kind || null, selectedOutingId }),
     [composerMode, draft, selectedMedia?.kind, selectedMedia?.uri, selectedOutingId],
   );
-  const canPublish = !composerValidationError && !isPickingMedia && geoStatus !== 'locating' && (composerMode === 'outing' || !!selectedActivity);
+  const canPublish = !composerValidationError && !isPickingMedia && !editingCrop && geoStatus !== 'locating' && (composerMode === 'outing' || !!selectedActivity);
 
   const [isPublishing, setIsPublishing] = useState(false);
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const submitPost = async () => {
     if (busy.current || geoStatus === 'locating') return;
@@ -192,21 +199,26 @@ export function FeedScreen({ route, navigation }: any) {
     const taggedOuting = composerMode === 'outing' ? visibleOutings.find((o) => o.id === selectedOutingId) : null;
     if (composerMode === 'outing' && !taggedOuting) { setComposerError('Tagged outing no longer available.'); return; }
     
+    const owner = session?.user?.id;
+    if (!owner) { setComposerError('Sign in to publish.'); return; }
     busy.current = true;
-    setComposerError(''); setIsPublishing(true);
+    setUploadPercent(null); setComposerError(''); setIsPublishing(true);
     try {
-      let uploadedUrl = selectedMedia && uploadCache.current?.uri === selectedMedia.uri ? uploadCache.current.url : undefined;
+      const cached = uploadCache.current;
+      let uploadedUrl = selectedMedia && cached && cached.owner === owner && cached.uri === selectedMedia.uri ? cached.url : undefined;
 
       if (selectedMedia && !uploadedUrl) {
+        setUploadPercent(0);
         const result = await uploadMedia(
           selectedMedia.uri,
-          undefined,
+          ({percent}) => setUploadPercent(Math.max(0, Math.min(100, percent))),
           'posts',
           { fileName: selectedMedia.name, mimeType: selectedMedia.mimeType },
         );
         if (result.success) {
           uploadedUrl = result.url;
-          uploadCache.current = { uri: selectedMedia.uri, url: uploadedUrl };
+          uploadCache.current = { uri: selectedMedia.uri, url: uploadedUrl, owner };
+          setUploadPercent(null);
         } else {
           if (__DEV__ && result.debugError) {
             console.warn('Post upload debug:', result.debugError);
@@ -248,29 +260,23 @@ export function FeedScreen({ route, navigation }: any) {
       const asset = result.assets?.[0];
       if (!asset?.uri || !asset.type || !/^(image|video)\//.test(asset.type)) throw Error();
       const kind = asset.type.startsWith('video/') ? 'video' : 'image';
-      const uri = await NativeModules.OutingPostMedia.prepare(asset.uri, kind, 'Original');
-      setSelectedMedia({ uri, originalUri: asset.uri, filter: 'Original', kind,
-        mimeType: kind === 'image' ? 'image/jpeg' : 'video/mp4', name: kind === 'image' ? 'photo.jpg' : 'video.mp4' });
       void locateAttachment();
+      const uri: string = await NativeModules.OutingPostMedia.prepare(asset.uri, kind, 'Original');
+      const aspect = kind === 'image' ? await new Promise<number>(resolve => Image.getSize(uri,(w,h) => resolve(h > 0 ? w/h : 1), () => resolve(1))) : 1;
+      setSelectedMedia({ uri, originalUri: asset.uri, filter: 'Original', kind, aspect, crop: entirePhoto,
+        mimeType: kind === 'image' ? 'image/jpeg' : 'video/mp4', name: kind === 'image' ? 'photo.jpg' : 'video.mp4' });
     } catch { setComposerError('Could not open this file. Choose another photo or video.'); }
     finally { busy.current = false; setIsPickingMedia(false); }
   };
-  const editPhoto = async (filter: PostPhotoFilter, crop = false) => {
-    if (!selectedMedia || selectedMedia.kind !== 'image' || busy.current) return;
+  const editPhoto = async (filter: PostPhotoFilter, crop: CropRegion) => {
+    if (!selectedMedia || selectedMedia.kind !== 'image' || busy.current) return false;
     busy.current = true; setIsPickingMedia(true); setComposerError('');
     try {
-      let originalUri = selectedMedia.originalUri;
-      if (crop) {
-        const picker = require('react-native-image-crop-picker').default;
-        const cropped = await picker.openCropper({ path: originalUri, width: 1600, height: 1600,
-          freeStyleCropEnabled: true, cropperToolbarTitle: 'Crop photo', compressImageQuality: 1 });
-        originalUri = cropped.path.startsWith('/') ? 'file://' + cropped.path : cropped.path;
-      }
-      const uri = await NativeModules.OutingPostMedia.prepare(originalUri, 'image', filter);
-      setSelectedMedia({ ...selectedMedia, originalUri, uri, filter });
-    } catch (error) {
-      if ((error as {code?: string}).code !== 'E_PICKER_CANCELLED') setComposerError('Could not edit this photo.');
-    } finally { busy.current = false; setIsPickingMedia(false); }
+      const uri = await NativeModules.OutingPostMedia.edit(selectedMedia.originalUri,filter,crop.x,crop.y,crop.width,crop.height,false);
+      setSelectedMedia({ ...selectedMedia, uri, filter, crop });
+      return true;
+    } catch { setComposerError('Could not edit this photo.'); return false; }
+    finally { busy.current = false; setIsPickingMedia(false); }
   };
 
   /* ── Comment logic ─────────────────────────────────── */
@@ -438,7 +444,7 @@ export function FeedScreen({ route, navigation }: any) {
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
               <Sans size={11} color={t.textDim}>{post.time}</Sans>
-              {post.location ? <Sans size={11} color={t.textDim}>· {post.location}</Sans> : null}
+              {post.location ? <Sans size={11} color={t.textDim}>· {readablePostPlace(post.location)}</Sans> : null}
             </View>
           </View>
         </Pressable>
@@ -559,25 +565,7 @@ export function FeedScreen({ route, navigation }: any) {
         refreshing={refreshing}
         onRefresh={onRefresh}
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 120 }}
-        ListHeaderComponent={(
-          <Pressable
-            onPress={() => setComposeVisible(true)}
-            style={{
-              flexDirection: 'row', alignItems: 'center', gap: 14,
-              borderWidth: 1, borderColor: t.border,
-              padding: 16, marginBottom: 24,
-            }}
-          >
-            <View style={{
-              width: 36, height: 36,
-              backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border,
-              alignItems: 'center', justifyContent: 'center',
-            }}>
-              <Syne size={11} style={{ color: t.text }}>{profile.initials || 'ME'}</Syne>
-            </View>
-            <Sans size={14} color={t.textDim} style={{ flex: 1 }}>Share a thought...</Sans>
-          </Pressable>
-        )}
+        ListHeaderComponent={session?.user?.id ? <StoryRail key={session.user.id} owner={session.user.id}/> : null}
         ListEmptyComponent={(
           <View style={{ alignItems: 'center', paddingVertical: 60 }}>
             <Text style={{ fontSize: 36, marginBottom: 12 }}>📭</Text>
@@ -590,172 +578,289 @@ export function FeedScreen({ route, navigation }: any) {
       {/* ═══════════════════════════════════════════════════════════════ */}
       {/*  COMPOSER MODAL — Premium Compose Experience                   */}
       {/* ═══════════════════════════════════════════════════════════════ */}
-      <Modal visible={composeVisible} transparent animationType="slide" onRequestClose={closeComposer}>
+      <Modal visible={composeVisible} animationType="slide" onRequestClose={closeComposer}>
         <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
-
-          {/* ── Header ────────────────────────────────────── */}
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: t.border }}>
-            <Pressable disabled={isPublishing || isPickingMedia} onPress={closeComposer} style={{ padding: 8 }}>
-              <Sans size={14} weight="600" color={t.textDim}>Discard</Sans>
-            </Pressable>
-            <Syne size={16} style={{ color: t.text }}>New post</Syne>
-            <NeoBtn small onPress={submitPost} disabled={!canPublish || isPublishing}>
-              {isPublishing ? 'Uploading...' : (composerMode === 'outing' ? 'Share Update' : 'Publish')}
-            </NeoBtn>
-          </View>
-
-          <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ padding: 20 }}>
-
-            {/* ── Input Area ──────────────────────────────── */}
-            <View style={{ borderWidth: 1, borderColor: t.border, marginBottom: 16 }}>
-              <View style={{ flexDirection: 'row', gap: 12, padding: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
-                <View style={{ width: 36, height: 36, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
-                  <Syne size={11} style={{ color: t.text }}>{profile.initials || 'ME'}</Syne>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Syne size={13} style={{ color: t.text }}>{profile.name || 'You'}</Syne>
-                  <Sans size={10} color={t.textDim}>Posting publicly</Sans>
-                </View>
-              </View>
-              <TextInput
-                editable={!isPublishing} autoFocus value={draft} onChangeText={setDraft}
-                placeholder={composerMode === 'outing' ? 'Add context for this outing...' : "What's worth sharing?"}
-                placeholderTextColor={t.textDim} multiline maxLength={500}
-                style={{ color: t.text, fontFamily: 'DMSans_1', fontSize: 16, minHeight: 100, padding: 14, textAlignVertical: 'top' }}
-              />
-              {/* Character progress */}
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingBottom: 10 }}>
-                <View style={{ flex: 1, height: 2, backgroundColor: t.border, marginRight: 12 }}>
-                  <View style={{ width: `${Math.min(100, (draft.length / 500) * 100)}%`, height: '100%', backgroundColor: draft.length > 450 ? t.danger : t.text }} />
-                </View>
-                <Sans size={10} weight="600" color={draft.length > 450 ? t.danger : t.textDim}>{draft.length}/500</Sans>
-              </View>
-            </View>
-
-            {/* ── Validation ──────────────────────────────── */}
-            {composerError ? (
-              <View style={{ borderWidth: 1, borderColor: t.danger, padding: 12, marginBottom: 14, backgroundColor: t.surface }}>
-                <Sans size={12} weight="600" color={t.danger}>{composerError}</Sans>
-              </View>
-            ) : null}
-
-            {/* ── Tagged Outing Preview ────────────────────── */}
-            {selectedOutingId ? (() => {
-              const o = visibleOutings.find(x => x.id === selectedOutingId);
-              return o ? (
-                <View style={{ borderWidth: 1, borderColor: t.border, marginBottom: 14 }}>
-                  <View style={{ height: 3, backgroundColor: t.accent }} />
-                  <View style={{ padding: 14 }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
-                      <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1 }}>TAGGED OUTING</Sans>
-                      <Pressable onPress={() => { setSelectedOutingId(null); setComposerMode('post'); }}>
-                        <Sans size={11} weight="700" color={t.textMute}>Remove</Sans>
-                      </Pressable>
-                    </View>
-                    <Syne size={15} style={{ color: t.text, marginBottom: 2 }}>{o.title}</Syne>
-                    <Sans size={12} color={t.textSub}>{o.date} · {o.time} · {o.location}</Sans>
-                  </View>
-                </View>
-              ) : null;
-            })() : null}
-
-            {/* ── Media Preview ────────────────────────────── */}
-            {selectedMedia?.uri ? (
-              <View style={{ borderWidth: 1, borderColor: t.border, overflow: 'hidden', marginBottom: 14 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 10, borderBottomWidth: 1, borderBottomColor: t.border }}>
-                  <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1 }}>ATTACHMENT</Sans>
-                  <Pressable disabled={isPickingMedia || isPublishing} onPress={() => { ++geoRevision.current; setArea(undefined); setGeoStatus('off'); setSelectedMedia(null); }}>
-                    <Sans size={11} weight="700" color={t.textMute}>Remove</Sans>
-                  </Pressable>
-                </View>
-                {selectedMedia.kind === 'image' ? (
-                  <View>
-                    <Image source={{ uri: selectedMedia.uri }} style={{ width: '100%', height: 220, backgroundColor: t.surfaceHigh }} resizeMode="contain" />
-                    <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, padding: 10 }}>
-                      {postPhotoFilters.map(filter => <Pressable key={filter} disabled={isPublishing || isPickingMedia} accessibilityState={{selected: selectedMedia.filter === filter}} onPress={() => void editPhoto(filter)} style={{padding: 8, backgroundColor: selectedMedia.filter === filter ? t.text : t.surface}}>
-                        <Sans size={12} color={selectedMedia.filter === filter ? t.bg : t.text}>{filter}</Sans>
-                      </Pressable>)}
-                      <Pressable disabled={isPublishing || isPickingMedia} onPress={() => void editPhoto(selectedMedia.filter, true)} style={{padding: 8}}><Sans size={12} color={t.text}>Crop</Sans></Pressable>
-                    </ScrollView>
-                  </View>
-                ) : (
-                  <View style={{ paddingVertical: 36, alignItems: 'center', backgroundColor: t.surfaceHigh }}>
-                    <Text style={{ fontSize: 24, marginBottom: 6 }}>▶</Text>
-                    <Sans size={12} color={t.textSub}>Video ready to share</Sans>
-                  </View>
-                )}
-                <Pressable disabled={isPublishing} onPress={() => {
-                  if (geoStatus === 'ready' || geoStatus === 'locating') { ++geoRevision.current; setGeoStatus('off'); setArea(undefined); }
-                  else void locateAttachment();
-                }} style={{ padding: 12 }}>
-                  <Sans size={12} color={t.text}>{geoStatus === 'locating' ? 'Finding area · Skip' : area ? 'Approximate area: ' + postAreaLabel(area) + ' · Remove' : geoStatus === 'unavailable' ? 'Location unavailable · Retry' : 'Add approximate area'}</Sans>
-                </Pressable>
-              </View>
-            ) : null}
-          </ScrollView>
-
-          {/* ── Bottom Shelf — Attach & Tag ────────────── */}
-          <View style={{ borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg }}>
-
-            {/* Activity selector */}
-            {composerMode !== 'outing' && !selectedOutingId ? (
-              <View style={{ paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border }}>
-                <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1, marginBottom: 8 }}>ACTIVITY</Sans>
-                {selectedActivity ? (
-                  <Pressable onPress={() => setShowFeedActivityPicker(true)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: t.text, backgroundColor: t.text, paddingHorizontal: 12, paddingVertical: 7, alignSelf: 'flex-start' }}>
-                    <Text style={{ fontSize: 13 }}>{activityCatalog.find(a => a.id === selectedActivity)?.emoji}</Text>
-                    <Sans size={12} weight="700" color={t.bg}>{activityCatalog.find(a => a.id === selectedActivity)?.label}</Sans>
-                    <Sans size={11} color={t.bg} style={{ opacity: 0.6 }}> ▾</Sans>
-                  </Pressable>
-                ) : (
-                  <Pressable onPress={() => setShowFeedActivityPicker(true)} style={{ borderWidth: 1, borderColor: t.border, borderStyle: 'dashed', paddingHorizontal: 12, paddingVertical: 7, alignSelf: 'flex-start' }}>
-                    <Sans size={12} weight="500" color={t.textDim}>Pick Activity</Sans>
-                  </Pressable>
-                )}
-                <ActivityBubblePicker modal visible={showFeedActivityPicker} onClose={() => setShowFeedActivityPicker(false)}
-                  selected={selectedActivity ? [selectedActivity] : []}
-                  onToggle={(id) => { setSelectedActivity(id); setShowFeedActivityPicker(false); }} single title="Pick Activity" />
-              </View>
-            ) : null}
-
-            {/* Outing picker */}
-            {composerMode === 'outing' && !selectedOutingId ? (
-              <View style={{ paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
-                  <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1 }}>PICK AN OUTING TO TAG</Sans>
-                  <Pressable onPress={() => setComposerMode('post')}><Sans size={10} weight="700" color={t.textMute}>Dismiss</Sans></Pressable>
-                </View>
-                {outingOptions.length === 0 ? (
-                  <View style={{ padding: 14, borderWidth: 1, borderColor: t.border }}><Sans size={12} color={t.textDim}>No outings available.</Sans></View>
-                ) : (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                    <View style={{ flexDirection: 'row', gap: 8 }}>
-                      {outingOptions.map((o) => (
-                        <Pressable key={o.id} onPress={() => setSelectedOutingId(o.id)} style={{ width: 170, borderWidth: 1, borderColor: t.border, padding: 12 }}>
-                          <Syne size={12} style={{ color: t.text, marginBottom: 3 }} numberOfLines={1}>{o.title}</Syne>
-                          <Sans size={10} color={t.textSub} numberOfLines={1}>{o.date} · {o.time}</Sans>
-                        </Pressable>
-                      ))}
-                    </View>
-                  </ScrollView>
-                )}
-              </View>
-            ) : null}
-
-            {/* Action buttons */}
-            <View style={{ flexDirection: 'row', padding: 14, gap: 10 }}>
-              <Pressable disabled={isPickingMedia || isPublishing} onPress={() => void chooseMedia()} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderWidth: 1, borderColor: t.border }}>
-                <Text style={{ fontSize: 14 }}>{isPickingMedia ? '⏳' : '📷'}</Text>
-                <Sans size={12} weight="600" color={t.text}>{isPickingMedia ? 'Preparing…' : 'Photo or video'}</Sans>
+          <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingHorizontal: 16,
+                paddingVertical: 10,
+                borderBottomWidth: 1,
+                borderColor: t.border,
+              }}
+            >
+              <Pressable
+                accessibilityRole="button"
+                disabled={isPublishing || isPickingMedia}
+                onPress={closeComposer}
+                hitSlop={8}
+              >
+                <Sans color={t.textMute}>Cancel</Sans>
               </Pressable>
-              {!selectedOutingId ? (
-                <Pressable onPress={() => setComposerMode('outing')} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderWidth: 1, borderColor: composerMode === 'outing' ? t.text : t.border, backgroundColor: composerMode === 'outing' ? t.text : 'transparent' }}>
-                  <Text style={{ fontSize: 14 }}>📅</Text>
-                  <Sans size={12} weight="600" color={composerMode === 'outing' ? t.bg : t.text}>Tag Outing</Sans>
-                </Pressable>
-              ) : null}
+              <Syne size={20} style={{ color: t.text }}>
+                New post
+              </Syne>
+              <Pressable
+                accessibilityRole="button"
+                disabled={!canPublish || isPublishing}
+                onPress={() => void submitPost()}
+                style={{
+                  paddingVertical: 9,
+                  paddingHorizontal: 16,
+                  borderRadius: 20,
+                  backgroundColor: t.text,
+                  opacity: !canPublish || isPublishing ? 0.45 : 1,
+                }}
+              >
+                <Sans size={13} weight="700" color={t.bg}>
+                  {isPublishing ? (uploadPercent == null ? 'Saving…' : uploadPercent + '%') : 'Publish'}
+                </Sans>
+              </Pressable>
             </View>
-          </View>
+            {isPublishing && uploadPercent !== null && (
+              <View
+                accessibilityRole="progressbar"
+                accessibilityValue={{ min: 0, max: 100, now: uploadPercent }}
+                style={{ height: 3, backgroundColor: t.border }}
+              >
+                <View style={{ height: 3, width: `${uploadPercent}%`, backgroundColor: t.accent }} />
+              </View>
+            )}
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 32 }}>
+              {selectedMedia ? (
+                <>
+                  {selectedMedia.kind === 'image' ? (
+                    <PostPhotoEditor
+                      source={selectedMedia.originalUri}
+                      preview={selectedMedia.uri}
+                      aspect={selectedMedia.aspect}
+                      crop={selectedMedia.crop}
+                      filter={selectedMedia.filter}
+                      busy={isPublishing || isPickingMedia}
+                      onEdit={editPhoto}
+                      onCropModeChange={setEditingCrop}
+                    />
+                  ) : (
+                    <Video
+                      source={{ uri: selectedMedia.uri }}
+                      paused
+                      controls
+                      resizeMode="contain"
+                      style={{ height: Math.min(windowHeight * 0.48, 480), backgroundColor: t.surfaceHigh }}
+                    />
+                  )}
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingHorizontal: 16,
+                      paddingVertical: 7,
+                      borderBottomWidth: 1,
+                      borderColor: t.border,
+                    }}
+                  >
+                    <Pressable
+                      disabled={isPickingMedia || isPublishing}
+                      onPress={() => void chooseMedia()}
+                      hitSlop={7}
+                    >
+                      <Sans size={13} weight="700" color={t.text}>
+                        Replace {selectedMedia.kind === 'image' ? 'photo' : 'video'}
+                      </Sans>
+                    </Pressable>
+                    <Pressable
+                      disabled={isPickingMedia || isPublishing}
+                      onPress={() => {
+                        ++geoRevision.current;
+                        setArea(undefined);
+                        setGeoStatus('off');
+                        setSelectedMedia(null);
+                      }}
+                      hitSlop={7}
+                    >
+                      <Sans size={13} color={t.textMute}>
+                        Remove
+                      </Sans>
+                    </Pressable>
+                  </View>
+                </>
+              ) : (
+                <Pressable
+                  disabled={isPickingMedia || isPublishing}
+                  accessibilityLabel="Choose photo or video"
+                  onPress={() => void chooseMedia()}
+                  style={{
+                    margin: 16,
+                    marginBottom: 0,
+                    paddingVertical: 25,
+                    alignItems: 'center',
+                    backgroundColor: t.surfaceHigh,
+                    borderRadius: 12,
+                  }}
+                >
+                  <Syne size={26} style={{ color: t.text }}>
+                    ＋
+                  </Syne>
+                  <Sans size={14} weight="700" color={t.text}>
+                    {isPickingMedia ? 'Preparing media…' : 'Add photo or video'}
+                  </Sans>
+                </Pressable>
+              )}
+              <View style={{ paddingHorizontal: 18, paddingTop: 14 }}>
+                <TextInput
+                  value={draft}
+                  onChangeText={setDraft}
+                  editable={!isPublishing}
+                  multiline
+                  maxLength={500}
+                  placeholder="Write a caption…"
+                  accessibilityLabel="Caption"
+                  placeholderTextColor={t.textMute}
+                  style={{
+                    minHeight: 76,
+                    fontFamily: 'DMSans_1',
+                    color: t.text,
+                    fontSize: 17,
+                    textAlignVertical: 'top',
+                  }}
+                />
+                {draft.length >= 450 && (
+                  <Sans size={11} color={t.textMute}>
+                    {draft.length}/500
+                  </Sans>
+                )}
+                {composerError ? (
+                  <Sans color={t.danger} size={13}>
+                    {composerError}
+                  </Sans>
+                ) : null}
+                <View style={{ marginTop: 8, borderTopWidth: 1, borderColor: t.border }}>
+                  {selectedMedia && (
+                    <Pressable
+                      disabled={isPublishing}
+                      onPress={() => {
+                        if (geoStatus === 'ready' || geoStatus === 'locating') {
+                          ++geoRevision.current;
+                          setArea(undefined);
+                          setGeoStatus('off');
+                        } else void locateAttachment();
+                      }}
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        paddingVertical: 14,
+                        borderBottomWidth: 1,
+                        borderColor: t.border,
+                      }}
+                    >
+                      <Sans size={14} color={t.text}>
+                        {geoStatus === 'locating' ? 'Finding area…' : area ? postAreaLabel(area) : 'Add location'}
+                      </Sans>
+                      <Sans size={12} color={t.textMute}>
+                        {geoStatus === 'locating'
+                          ? 'Skip'
+                          : area
+                          ? 'Remove'
+                          : geoStatus === 'unavailable'
+                          ? 'Retry'
+                          : '＋'}
+                      </Sans>
+                    </Pressable>
+                  )}
+                  {composerMode !== 'outing' && (
+                    <Pressable
+                      disabled={isPublishing}
+                      onPress={() => setShowFeedActivityPicker(true)}
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        paddingVertical: 14,
+                        borderBottomWidth: 1,
+                        borderColor: t.border,
+                      }}
+                    >
+                      <Sans size={14} color={t.text}>
+                        Activity
+                      </Sans>
+                      <Sans size={13} weight="700" color={t.textSub}>
+                        {activityCatalog.find(a => a.id === selectedActivity)?.label || 'Choose'} ›
+                      </Sans>
+                    </Pressable>
+                  )}
+                  <Pressable
+                    disabled={isPublishing}
+                    onPress={() => {
+                      setComposerMode(composerMode === 'outing' ? 'post' : 'outing');
+                      setSelectedOutingId(null);
+                    }}
+                    style={{
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      paddingVertical: 14,
+                      borderBottomWidth: 1,
+                      borderColor: t.border,
+                    }}
+                  >
+                    <Sans size={14} color={t.text}>
+                      {selectedOutingId
+                        ? visibleOutings.find(o => o.id === selectedOutingId)?.title || 'Tagged outing'
+                        : 'Tag an outing'}
+                    </Sans>
+                    <Sans size={13} color={t.textMute}>
+                      {composerMode === 'outing' ? 'Remove' : '＋'}
+                    </Sans>
+                  </Pressable>
+                  {composerMode === 'outing' &&
+                    !selectedOutingId &&
+                    (outingOptions.length ? (
+                      <FlatList
+                        horizontal
+                        data={outingOptions}
+                        keyExtractor={o => String(o.id)}
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={{ gap: 8, paddingVertical: 10 }}
+                        renderItem={({ item: o }) => (
+                          <Pressable
+                            onPress={() => setSelectedOutingId(o.id)}
+                            style={{ width: 180, padding: 12, backgroundColor: t.surfaceHigh, borderRadius: 8 }}
+                          >
+                            <Syne size={13} style={{ color: t.text }} numberOfLines={1}>
+                              {o.title}
+                            </Syne>
+                            <Sans size={12} color={t.textMute}>
+                              {o.date} · {o.time}
+                            </Sans>
+                          </Pressable>
+                        )}
+                      />
+                    ) : (
+                      <Sans size={13} color={t.textMute}>
+                        No upcoming outings.
+                      </Sans>
+                    ))}
+                </View>
+              </View>
+            </ScrollView>
+            <ActivityBubblePicker
+              modal
+              visible={showFeedActivityPicker}
+              onClose={() => setShowFeedActivityPicker(false)}
+              selected={selectedActivity ? [selectedActivity] : []}
+              onToggle={id => {
+                setSelectedActivity(id);
+                setShowFeedActivityPicker(false);
+              }}
+              single
+              title="Choose activity"
+            />
+          </KeyboardAvoidingView>
         </SafeAreaView>
       </Modal>
 

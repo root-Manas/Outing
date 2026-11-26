@@ -1,4 +1,5 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
+import { readPublicMedia } from './public-media.ts';
 
 import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from "npm:@aws-sdk/client-s3@3.341.0";
 import { getSignedUrl } from "npm:@aws-sdk/s3-request-presigner@3.341.0";
@@ -32,6 +33,16 @@ const s3Client = new S3Client({
   forcePathStyle: true,
 });
 
+const publicMedia = {
+  head: (key: string) => s3Client.send(new HeadObjectCommand({ Bucket: R2_BUCKET_NAME, Key: key })),
+  get: async (key: string, range?: string, ifMatch?: string) => {
+    const object = await s3Client.send(new GetObjectCommand({
+      Bucket: R2_BUCKET_NAME, Key: key, Range: range, IfMatch: ifMatch,
+    }));
+    return { ...object, body: object.Body?.transformToWebStream() };
+  },
+};
+
 Deno.serve(async (req) => {
   const requestId = crypto.randomUUID();
   const log = (level: "info" | "warn" | "error", event: string, meta: Record<string, unknown> = {}) => {
@@ -59,7 +70,8 @@ Deno.serve(async (req) => {
   const corsHeaders = {
     "Access-Control-Allow-Origin": corsOrigin,
     "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, Range, If-Range",
+    "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range, ETag, Last-Modified",
     "Vary": "Origin",
   };
 
@@ -78,66 +90,7 @@ Deno.serve(async (req) => {
     const requestUrl = new URL(req.url);
     const requestProjectUrl = `${requestUrl.protocol}//${requestUrl.host}`;
     if (req.method === "GET" || req.method === "HEAD") {
-      const url = new URL(req.url);
-      const key = url.searchParams.get("key") || "";
-      if (!key) {
-        return new Response(JSON.stringify({ error: "Missing key" }), {
-          status: 400,
-          headers: { "Content-Type": "application/json", ...corsHeaders },
-        });
-      }
-
-      // Only expose public-facing media folders.
-      const allowedReadPrefixes = ["avatars/", "posts/"];
-      if (!allowedReadPrefixes.some((prefix) => key.startsWith(prefix))) {
-        return new Response(JSON.stringify({ error: "Unsupported media key" }), {
-          status: 400,
-          headers: { "Content-Type": "application/json", ...corsHeaders },
-        });
-      }
-
-      if (req.method === "HEAD") {
-        const head = await s3Client.send(
-          new HeadObjectCommand({
-            Bucket: R2_BUCKET_NAME,
-            Key: key,
-          }),
-        );
-
-        return new Response(null, {
-          status: 200,
-          headers: {
-            "Content-Type": head.ContentType || "application/octet-stream",
-            "Cache-Control": "public, max-age=86400",
-            "Content-Length": head.ContentLength ? String(head.ContentLength) : "0",
-            ...corsHeaders,
-          },
-        });
-      }
-
-      const object = await s3Client.send(
-        new GetObjectCommand({
-          Bucket: R2_BUCKET_NAME,
-          Key: key,
-        }),
-      );
-
-      const body = object.Body;
-      if (!body) {
-        return new Response(JSON.stringify({ error: "Media not found" }), {
-          status: 404,
-          headers: { "Content-Type": "application/json", ...corsHeaders },
-        });
-      }
-
-      return new Response(body as ReadableStream<Uint8Array>, {
-        status: 200,
-        headers: {
-          "Content-Type": object.ContentType || "application/octet-stream",
-          "Cache-Control": "public, max-age=86400",
-          ...corsHeaders,
-        },
-      });
+      return await readPublicMedia(req, corsHeaders, publicMedia);
     }
 
     if (!SUPABASE_KEY) {

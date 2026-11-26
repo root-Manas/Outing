@@ -122,7 +122,7 @@ const Bubble = React.memo(function Bubble({
                 <Sans size={13} weight="700" color={mine ? t.bg : t.text}>
                   {attachment.type === 'image' ? 'Open photo · ' : attachment.type === 'file' ? 'Save document · ' : ''}{attachment.name}
                 </Sans>
-                {attachment.type === 'image' && attachment.area && <Sans size={11} color={mine ? t.bg : t.textDim}>Approx. {postAreaLabel(attachment.area)}</Sans>}
+                {attachment.type === 'image' && attachment.area && <Sans size={11} color={mine ? t.bg : t.textDim}>{postAreaLabel(attachment.area)}</Sans>}
               </Pressable>
             ))}
 
@@ -602,7 +602,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
                 setDraftAttachment({ ...draftAttachment, locating: true });
                 void setPhotoArea(draftAttachment.asset.uri);
               }
-            }}><Sans size={11} color={t.text}>{draftAttachment.locating ? 'Finding area · Skip' : draftAttachment.area ? 'Approx. ' + postAreaLabel(draftAttachment.area) + ' · Remove area' : 'Add area'}</Sans></Pressable>}
+            }}><Sans size={11} color={t.text}>{draftAttachment.locating ? 'Finding area · Skip' : draftAttachment.area ? postAreaLabel(draftAttachment.area) + ' · Remove area' : 'Add area'}</Sans></Pressable>}
             <Pressable disabled={sendingAttachment} onPress={() => setDraftAttachment(null)}><Sans size={12} weight="700" color={t.text}>Remove</Sans></Pressable>
           </View> : null}
 

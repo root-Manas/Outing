@@ -1,3 +1,4 @@
+import { readablePostPlace } from '../../services/postMedia';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
 import Video from 'react-native-video';
@@ -107,7 +108,7 @@ export function PostDetailsScreen({ route, navigation }: any) {
                 <Syne size={14} style={{ color: t.text }}>{post.user}</Syne>
                 <ActTag id={post.activity} />
               </View>
-              <Sans size={11} color={t.textDim}>{post.time}{post.location ? ` · ${post.location}` : ''}</Sans>
+              <Sans size={11} color={t.textDim}>{post.time}{post.location ? ` · ${readablePostPlace(post.location)}` : ''}</Sans>
             </View>
           </View>
 

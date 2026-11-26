@@ -22,6 +22,14 @@ RCT_EXPORT_METHOD(discard:(NSString *)uri) {
 }
 
 RCT_EXPORT_METHOD(prepare:(NSString *)source kind:(NSString *)kind filter:(NSString *)filter resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
+  [self exportMedia:source kind:kind filter:filter dimension:1600 region:CGRectMake(0,0,1,1) resolve:resolve reject:reject];
+}
+
+RCT_EXPORT_METHOD(edit:(NSString *)source filter:(NSString *)filter x:(double)x y:(double)y width:(double)width height:(double)height thumbnail:(BOOL)thumbnail resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
+  [self exportMedia:source kind:@"image" filter:filter dimension:(thumbnail ? 144 : 1600) region:CGRectMake(x,y,width,height) resolve:resolve reject:reject];
+}
+
+- (void)exportMedia:(NSString *)source kind:(NSString *)kind filter:(NSString *)filter dimension:(NSInteger)dimension region:(CGRect)region resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
   NSURL *input = [NSURL URLWithString:source];
   if (!input.isFileURL) { reject(@"MEDIA_EXPORT", @"Invalid media file.", nil); return; }
   NSFileManager *files = NSFileManager.defaultManager;
@@ -36,10 +44,18 @@ RCT_EXPORT_METHOD(prepare:(NSString *)source kind:(NSString *)kind filter:(NSStr
     CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)input, NULL);
     if (!src) { reject(@"MEDIA_EXPORT", @"Invalid photo.", nil); return; }
     NSDictionary *options = @{(id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
-                              (id)kCGImageSourceCreateThumbnailWithTransform:@YES, (id)kCGImageSourceThumbnailMaxPixelSize:@1600};
+                              (id)kCGImageSourceCreateThumbnailWithTransform:@YES, (id)kCGImageSourceThumbnailMaxPixelSize:@(dimension)};
     CGImageRef image = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)options);
     CFRelease(src);
     if (!image) { reject(@"MEDIA_EXPORT", @"Unreadable photo.", nil); return; }
+    if (!CGRectEqualToRect(region, CGRectMake(0,0,1,1))) {
+      CGFloat iw=CGImageGetWidth(image), ih=CGImageGetHeight(image);
+      CGRect rect=CGRectIntersection(CGRectMake(0,0,iw,ih), CGRectIntegral(CGRectMake(iw*region.origin.x,ih*region.origin.y,iw*region.size.width,ih*region.size.height)));
+      CGImageRef section=CGRectIsEmpty(rect) ? NULL : CGImageCreateWithImageInRect(image,rect);
+      CGImageRelease(image);
+      if (!section) { reject(@"MEDIA_EXPORT", @"Invalid photo crop.", nil); return; }
+      image=section;
+    }
     CIImage *render = [CIImage imageWithCGImage:image];
     CGImageRelease(image);
     if ([filter isEqualToString:@"Mono"] || [filter isEqualToString:@"Vivid"])

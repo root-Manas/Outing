@@ -23,6 +23,15 @@ class PostMedia(private val context: ReactApplicationContext) : ReactContextBase
 
     @ReactMethod
     fun prepare(source: String, kind: String, filter: String, promise: Promise) {
+        export(source, kind, filter, 1600, null, promise)
+    }
+
+    @ReactMethod
+    fun edit(source: String, filter: String, x: Double, y: Double, width: Double, height: Double, thumbnail: Boolean, promise: Promise) {
+        export(source, "image", filter, if (thumbnail) 144 else 1600, RectF(x.toFloat(), y.toFloat(), (x+width).toFloat(), (y+height).toFloat()), promise)
+    }
+
+    private fun export(source: String, kind: String, filter: String, maxDimension: Int, region: RectF?, promise: Promise) {
         io.execute {
             var output: File? = null
             try {
@@ -31,7 +40,7 @@ class PostMedia(private val context: ReactApplicationContext) : ReactContextBase
                 val uri = Uri.parse(source)
                 require(uri.scheme in listOf("file", "content"))
                 output = File.createTempFile("post-", if (kind == "image") ".jpg" else ".mp4", dir)
-                if (kind == "image") photo(uri, filter, output) else video(uri, output)
+                if (kind == "image") photo(uri, filter, output, maxDimension, region) else video(uri, output)
                 promise.resolve(Uri.fromFile(output).toString())
             } catch (error: Exception) {
                 output?.delete()
@@ -47,14 +56,14 @@ class PostMedia(private val context: ReactApplicationContext) : ReactContextBase
         if (file.parentFile == directory) file.delete()
     }
 
-    private fun photo(uri: Uri, filter: String, output: File) {
+    private fun photo(uri: Uri, filter: String, output: File, maxDimension: Int, region: RectF?) {
         val resolver = context.contentResolver
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, opts) }
         require(opts.outWidth > 0 && opts.outHeight > 0)
         val largest = maxOf(opts.outWidth, opts.outHeight)
         var sample = 1
-        while (largest / sample > 3200) sample *= 2
+        while (largest / sample > maxDimension * 2) sample *= 2
         opts.inJustDecodeBounds = false
         opts.inSampleSize = sample
         val source = resolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, opts) } ?: error("Invalid image")
@@ -71,7 +80,7 @@ class PostMedia(private val context: ReactApplicationContext) : ReactContextBase
                 7, 8 -> transform.setRotate(-90f)
             }
             if (orientation == 5 || orientation == 7) transform.postScale(-1f, 1f)
-            val scale = minOf(1f, 1600f / maxOf(source.width, source.height))
+            val scale = minOf(1f, maxDimension.toFloat() / maxOf(source.width, source.height))
             transform.postScale(scale, scale)
             val bounds = RectF(0f, 0f, source.width.toFloat(), source.height.toFloat())
             transform.mapRect(bounds)
@@ -88,7 +97,15 @@ class PostMedia(private val context: ReactApplicationContext) : ReactContextBase
                 }
                 val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) }
                 Canvas(result).apply { drawColor(Color.WHITE); drawBitmap(source, transform, paint) }
-                output.outputStream().use { require(result.compress(Bitmap.CompressFormat.JPEG, 86, it)) }
+                val cropped = if (region == null) result else {
+                    val left = (region.left * result.width).toInt().coerceIn(0, result.width - 1)
+                    val top = (region.top * result.height).toInt().coerceIn(0, result.height - 1)
+                    val right = Math.round(region.right * result.width).coerceIn(left + 1, result.width)
+                    val bottom = Math.round(region.bottom * result.height).coerceIn(top + 1, result.height)
+                    Bitmap.createBitmap(result, left, top, right-left, bottom-top)
+                }
+                try { output.outputStream().use { require(cropped.compress(Bitmap.CompressFormat.JPEG, 86, it)) } }
+                finally { if (cropped !== result) cropped.recycle() }
             } finally { result.recycle() }
         } finally { source.recycle() }
     }

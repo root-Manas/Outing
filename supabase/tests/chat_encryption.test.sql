@@ -2,7 +2,7 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions, pg_temp;
 
-SELECT plan(15);
+SELECT plan(16);
 SELECT ok(NOT has_schema_privilege('authenticated','outing_chat_private','USAGE'), 'app roles cannot access the private schema');
 SELECT ok(NOT has_table_privilege('authenticated','outing_chat_private.message_key','SELECT'), 'app roles cannot read the key');
 SELECT ok(NOT has_function_privilege('authenticated','public.chat_decrypt_text_v1(text)','EXECUTE'), 'the decryptor is not an app RPC');
@@ -33,5 +33,14 @@ SELECT is((SELECT text FROM public.get_messages_for_conversations_v1(ARRAY[(SELE
 RESET ROLE;
 SELECT isnt(public.chat_encrypt_text_v1('same'), public.chat_encrypt_text_v1('same'), 'separate encryptions use distinct randomness');
 SELECT is(public.chat_decrypt_text_v1(public.chat_encrypt_text_v1('plain chat')), 'plain chat', 'ordinary text round-trips');
+CREATE TEMP TABLE removal_baseline AS SELECT coalesce(sum(affected),0) AS total
+  FROM outing_metrics.daily_activity WHERE operation='SOFT_DELETE' AND relation_name='messages'
+    AND shard=pg_backend_pid()%16 AND day=(now() AT TIME ZONE 'UTC')::date;
+DO $$ BEGIN
+  PERFORM public.delete_my_chat_message_v3((SELECT id FROM public.messages WHERE conversation_id=(SELECT id FROM crypto_conversation)));
+END $$;
+SELECT is((SELECT sum(affected) FROM outing_metrics.daily_activity WHERE operation='SOFT_DELETE' AND relation_name='messages'
+  AND shard=pg_backend_pid()%16 AND day=(now() AT TIME ZONE 'UTC')::date),
+  (SELECT total+1 FROM removal_baseline),'chat delete RPC records content removal once');
 SELECT * FROM finish();
 ROLLBACK;
