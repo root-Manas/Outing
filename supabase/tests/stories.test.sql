@@ -6,7 +6,7 @@ CREATE TEMP TABLE story_users AS SELECT gen_random_uuid() AS author,gen_random_u
 INSERT INTO auth.users(id,raw_user_meta_data) SELECT uid,'{}'::jsonb FROM story_users, LATERAL unnest(ARRAY[author,follower,other]) uid;
 DO $$ BEGIN PERFORM set_config('request.jwt.claim.sub',(SELECT author::text FROM story_users),true); END $$;
 CREATE TEMP TABLE draft AS SELECT reserve_story_v1() AS id;
-SELECT ok((SELECT can_upload_story_v1(author::text||'/'||id::text) FROM story_users,draft),'the reservation accepts its author upload');
+SELECT ok((SELECT outing_access_private.can_upload_story_v1(author::text||'/'||id::text) FROM story_users,draft),'the reservation accepts its author upload');
 SELECT is((SELECT count(*) FROM get_stories_v1((SELECT id FROM draft))),0::bigint,'drafts are hidden');
 INSERT INTO storage.objects(bucket_id,name,owner_id) SELECT 'story-media', author::text||'/'||id::text,author::text FROM draft,story_users;
 DO $$ BEGIN PERFORM publish_story_v1(id,author,'video',120,'Central') FROM draft,story_users; END $$;

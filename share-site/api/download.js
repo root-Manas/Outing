@@ -1,3 +1,4 @@
+/* global AbortSignal */
 const repository = 'https://github.com/root-Manas/Outing-releases';
 const endpoint = 'https://api.github.com/repos/root-Manas/Outing-releases/releases/latest';
 

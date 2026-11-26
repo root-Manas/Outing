@@ -25,11 +25,11 @@ SELECT throws_ok('SELECT public.edit_my_chat_group_v1(conversation_id,''Friends'
 SELECT throws_ok('SELECT public.edit_my_chat_group_v1(conversation_id,''Friends'','''',101) FROM thread','22023','Group photo unavailable','legacy unverified photo cannot become a group avatar');
 SELECT set_config('request.jwt.claim.sub',(SELECT member::text FROM people),true);
 SELECT is((SELECT count(*) FROM public.get_my_chat_participants_v1(ARRAY[(SELECT conversation_id FROM thread)])),2::bigint,'member sees roster');
-SELECT ok(public.can_read_group_photo_v1((SELECT conversation_id::text || '/100' FROM thread)),'member sees chosen group photo');
-SELECT ok(NOT public.can_read_group_photo_v1((SELECT conversation_id::text || '/101' FROM thread)),'unselected object is private');
+SELECT ok(outing_access_private.can_read_group_photo_v1((SELECT conversation_id::text || '/100' FROM thread)),'member sees chosen group photo');
+SELECT ok(NOT outing_access_private.can_read_group_photo_v1((SELECT conversation_id::text || '/101' FROM thread)),'unselected object is private');
 SELECT throws_ok('SELECT public.edit_my_chat_group_v1(conversation_id,''Other'','''') FROM thread','42501','Only the group owner can edit this group','regular member cannot edit');
 SELECT set_config('request.jwt.claim.sub',(SELECT outsider::text FROM people),true);
 SELECT is((SELECT count(*) FROM public.get_my_chat_participants_v1(ARRAY[(SELECT conversation_id FROM thread)])),0::bigint,'outsider cannot read roster');
-SELECT ok(NOT public.can_read_group_photo_v1((SELECT conversation_id::text || '/100' FROM thread)),'outsider cannot see group photo');
+SELECT ok(NOT outing_access_private.can_read_group_photo_v1((SELECT conversation_id::text || '/100' FROM thread)),'outsider cannot see group photo');
 SELECT * FROM finish();
 ROLLBACK;
