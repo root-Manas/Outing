@@ -78,6 +78,13 @@ def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 def distributionEnv = System.getenv('APP_ENV')
 def signedDistribution = distributionEnv in ['production', 'staging']
 
+def releaseVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+def parts = releaseVersion.tokenize('.').collect { it.toInteger() }
+if (parts.size() != 3 || parts[1] >= 1000 || parts[2] >= 1000) {
+    throw new GradleException("Expected major.minor.patch with minor and patch below 1000")
+}
+def unsignedCandidate = System.getenv('OUTING_UNSIGNED_APK') == '1'
+
 android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
@@ -89,8 +96,8 @@ android {
         applicationId "com.outing"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode parts[0] * 1000000 + parts[1] * 1000 + parts[2]
+        versionName releaseVersion
     }
     signingConfigs {
         if (signedDistribution) {
@@ -113,7 +120,7 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
-            signingConfig signedDistribution ? signingConfigs.distribution : signingConfigs.debug
+            signingConfig unsignedCandidate ? null : (signedDistribution ? signingConfigs.distribution : signingConfigs.debug)
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
         }
