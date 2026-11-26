@@ -15,7 +15,8 @@ export function parseShareUrl(raw: string, host = config.host): ShareTarget | nu
     const url = new URL(raw);
     if (url.username || url.password || url.port) return null;
     const custom = url.protocol === 'outing:' && url.hostname === 'share';
-    if (!custom && (!host || url.protocol !== 'https:' || url.hostname !== host)) return null;
+    const trustedHost = url.hostname === host || (host === config.host && url.hostname === config.legacyHost);
+    if (!custom && (!host || url.protocol !== 'https:' || !trustedHost)) return null;
     const parts = url.pathname.split('/');
     if (!custom && parts.splice(1, 1)[0] !== 's') return null;
     const [, kind, id] = parts;

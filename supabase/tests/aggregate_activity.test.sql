@@ -1,5 +1,4 @@
 BEGIN;
-CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions, pg_temp;
 SELECT plan(4);
 SELECT ok(NOT has_schema_privilege('authenticated','outing_metrics','USAGE'),'app accounts cannot access activity totals');

@@ -1,5 +1,4 @@
 BEGIN;
-CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions, pg_temp;
 SELECT plan(5);
 CREATE TEMP TABLE push_fixture AS SELECT gen_random_uuid() AS owner_id, gen_random_uuid() AS session_id, gen_random_uuid() AS installation;

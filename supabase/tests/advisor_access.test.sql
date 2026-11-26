@@ -1,8 +1,7 @@
 BEGIN;
-CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path=public,extensions,pg_temp;
 SELECT plan(11);
-SELECT ok(NOT has_function_privilege('authenticated','public.rls_auto_enable()','execute'),'DDL trigger is internal');
+SELECT ok(NOT coalesce(has_function_privilege('authenticated',to_regprocedure('public.rls_auto_enable()'),'execute'),false),'DDL trigger is internal');
 SELECT ok(to_regprocedure('public.can_upload_story_v1(text)') IS NULL,'story policy helper is outside the exposed schema');
 SELECT ok(NOT (SELECT prosecdef FROM pg_proc WHERE oid='public.get_feed_v1(uuid,float8,float8,float8,int,int)'::regprocedure),'feed alias uses caller privileges');
 CREATE TEMP TABLE fixture AS SELECT gen_random_uuid() AS author, gen_random_uuid() AS viewer;

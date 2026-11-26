@@ -1,5 +1,4 @@
 BEGIN;
-CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path=public,extensions,pg_temp;
 SELECT plan(16);
 CREATE TEMP TABLE members AS SELECT gen_random_uuid() host,gen_random_uuid() guest,gen_random_uuid() outsider;

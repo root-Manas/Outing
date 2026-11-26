@@ -8,6 +8,7 @@ import { Syne, Sans } from '../../components/Wordmark';
 import { SLabel } from '../../components/SLabel';
 import { useAppStore } from '../../store/appStore';
 import { writeProfileEdits } from '../../services/profileService';
+import { PasswordRecoveryScreen } from './PasswordRecoveryScreen';
 import { Validation } from '../../services/validation';
 import { getResolvedCurrentLocation, checkLocationPermissionSilent } from '../../services/locationService';
 import { requestLocationPermissionOS } from '../../services/permissionService';
@@ -35,6 +36,7 @@ const COUNTRY_OPTIONS: CountryOption[] = getCountries()
 export function OnboardingScreen() {
   const { t } = useTheme();
   const [step, setStep] = useState(0);
+  const [recoveringPassword, setRecoveringPassword] = useState(false);
   const [form, setForm] = useState({
     firstName: '', lastName: '', username: '', email: '', password: '', mobile: '',
     countryCode: 'IN',
@@ -73,14 +75,14 @@ export function OnboardingScreen() {
   }, []);
 
   useEffect(() => {
-    if (!step) return;
+    if (!step || recoveringPassword) return;
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
       if (countryDropdownOpen) setCountryDropdownOpen(false);
       else if (!isSending && !isCheckingUsername) back();
       return true;
     });
     return () => listener.remove();
-  }, [back, countryDropdownOpen, isCheckingUsername, isSending, step]);
+  }, [back, countryDropdownOpen, isCheckingUsername, isSending, recoveringPassword, step]);
 
   const toggleAct = (id: string) =>
     set('activities', form.activities.includes(id) ? form.activities.filter((x) => x !== id) : [...form.activities, id]);
@@ -346,7 +348,13 @@ export function OnboardingScreen() {
         <NeoInput value={form.email} onChangeText={(v) => set('email', v.toLowerCase().trim())} placeholder="Email address" keyboardType="email-address" autoCapitalize="none" />
         <View style={{ height: 14 }} />
         <NeoInput value={form.password} onChangeText={(v) => set('password', v)} placeholder="Password" secureTextEntry />
-        <View style={{ height: 24 }} />
+        <Pressable accessibilityRole="button" disabled={isSending} onPress={() => {
+          setError(null);
+          set('password', '');
+          setRecoveringPassword(true);
+        }} style={{ alignSelf: 'flex-end', paddingVertical: 12 }}>
+          <Sans size={14} weight="700" color={t.text}>Forgot password?</Sans>
+        </Pressable>
         <NeoBtn full onPress={handleLogin} disabled={!vEmail.isValid || !form.password || isSending}>
           {isSending ? 'Signing in...' : 'Log In'}
         </NeoBtn>
@@ -552,6 +560,12 @@ export function OnboardingScreen() {
   /*  Router                                                        */
   /* ═══════════════════════════════════════════════════════════════ */
   // Login is a separate flow at step 99
+  if (step === 99 && recoveringPassword) {
+    return <PasswordRecoveryScreen initialEmail={form.email} onClose={email => {
+      set('email', email);
+      setRecoveringPassword(false);
+    }} />;
+  }
   if (step === 99) {
     return (
       <View style={{ flex: 1, backgroundColor: t.bg }}>

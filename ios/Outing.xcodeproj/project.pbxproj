@@ -285,7 +285,7 @@
 					"-ObjC",
 					"-lc++",
 				);
-				OUTING_SHARE_HOST = outing-woad.vercel.app;
+				OUTING_SHARE_HOST = getouting.vercel.app;
 				PRODUCT_BUNDLE_IDENTIFIER = "org.reactjs.native.example.$(PRODUCT_NAME:rfc1034identifier)";
 				PRODUCT_NAME = Outing;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -317,7 +317,7 @@
 					"-ObjC",
 					"-lc++",
 				);
-				OUTING_SHARE_HOST = outing-woad.vercel.app;
+				OUTING_SHARE_HOST = getouting.vercel.app;
 				PRODUCT_BUNDLE_IDENTIFIER = "org.reactjs.native.example.$(PRODUCT_NAME:rfc1034identifier)";
 				PRODUCT_NAME = Outing;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

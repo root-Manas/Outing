@@ -155,7 +155,15 @@ CREATE INDEX push_deliveries_auth_session_id_idx ON outing_chat_private.push_del
 CREATE INDEX live_delivery_queue_recipient_idx ON outing_chat_private.live_delivery_queue (recipient);
 
 -- These triggers are invoked by PostgreSQL. App roles do not call them directly.
-REVOKE EXECUTE ON FUNCTION public.rls_auto_enable(), public.set_updated_at_v1() FROM PUBLIC, anon, authenticated;
+-- Hosted projects may include the dashboard's automatic RLS trigger helper.
+DO $$
+BEGIN
+  IF to_regprocedure('public.rls_auto_enable()') IS NOT NULL THEN
+    REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated;
+  END IF;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.set_updated_at_v1() FROM PUBLIC, anon, authenticated;
 ALTER FUNCTION public.set_updated_at_v1() SECURITY INVOKER;
 
 -- Compatibility aliases only delegate to the authenticated entry point.

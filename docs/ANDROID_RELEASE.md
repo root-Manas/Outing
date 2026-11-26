@@ -1,6 +1,6 @@
 # Publish an Android release
 
-The private source repository is root-Manas/Outing. The public root-Manas/Outing-releases repository contains downloadable binaries. The landing page at https://outing-woad.vercel.app/download follows the latest stable release when its tag and APK version agree.
+The private source repository is root-Manas/Outing. The public root-Manas/Outing-releases repository contains downloadable binaries. The landing page at https://getouting.vercel.app/download follows the latest stable release when its tag and APK version agree.
 
 1. Increment the three-part version in package.json. Gradle reads it for the Android version name and code. Run the app and backend checks. Push the tested source to main.
 2. In the Android directory, set APP_ENV=production and OUTING_UNSIGNED_APK=1. With the production mobile configuration available to Metro, run gradlew :app:assembleRelease --build-cache. Use the universal app-release-unsigned.apk from app/build/outputs/apk/release. Compute its SHA-256 and copy it to a temporary directory as candidate.apk.

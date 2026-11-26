@@ -1,5 +1,4 @@
 BEGIN;
-CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path=public,extensions,pg_temp;
 SELECT plan(10);
 SELECT ok(NOT has_table_privilege('authenticated','outing_chat_private.live_delivery_config','SELECT'),'client cannot obtain delivery signing key');

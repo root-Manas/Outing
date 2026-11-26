@@ -17,3 +17,10 @@ test.each(['https://other.example/s/post/2', 'https://links.example.com/post/1',
   'https://links.example.com/s/post/9007199254740992', 'outing://other/post/1', 'https://x@links.example.com/s/post/2'])(
   'ignores invalid or unrelated links', raw => expect(parseShareUrl(raw, host)).toBeNull(),
 );
+
+test('generates getouting links and keeps previously shared links usable', () => {
+  expect(makeShareUrl('post', 42)).toBe('https://getouting.vercel.app/s/post/42');
+  for (const name of ['getouting.vercel.app', 'outing-woad.vercel.app']) {
+    expect(parseShareUrl('https://' + name + '/s/post/42')).toEqual({ kind: 'post', id: '42' });
+  }
+});

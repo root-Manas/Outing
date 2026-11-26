@@ -1,5 +1,4 @@
 BEGIN;
-CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions, pg_temp;
 SELECT plan(8);
 SELECT ok(NOT has_function_privilege('authenticated','public.claim_push_deliveries_v1(text[],bigint)','EXECUTE'), 'only the sender can claim work');

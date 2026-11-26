@@ -1,5 +1,4 @@
 BEGIN;
-CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path=public,extensions,pg_temp;
 SET LOCAL TIME ZONE 'UTC';
 SELECT plan(13);

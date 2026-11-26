@@ -1,5 +1,4 @@
 BEGIN;
-CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions, pg_temp;
 SELECT plan(5);
 SELECT ok(NOT has_function_privilege('anon', 'public.get_public_outings_v1(integer)', 'EXECUTE'), 'sign-in required for outing discovery');

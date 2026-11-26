@@ -4,7 +4,7 @@ The home page at `/` serves the Android download and installation instructions. 
 
 The landing page uses the app's bundled Syne and DM Sans typefaces. Their open font licenses are included in `public`. The café image is hosted locally from [Unsplash](https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb).
 
-The production Vercel project is `root-manas-projects/outing`. It serves the HTTPS share page at https://outing-woad.vercel.app/s/invite. Deploy the contents of this directory as the project root.
+The production Vercel project is `root-manas-projects/outing`. It serves the HTTPS share page at https://getouting.vercel.app/s/invite. Deploy the contents of this directory as the project root.
 
 The landing page exposes branded preview metadata and an **Open Outing** link. The native app handles `outing://share/...` and requires sign-in to load content. Supported HTTPS paths are `/s/post/42`, `/s/outing/42`, `/s/group/42`, `/s/profile/UUID`, and `/s/invite`.
 

@@ -12,6 +12,9 @@ interface NeoInputProps {
   onSubmitEditing?: () => void;
   autoCapitalize?: TextInputProps['autoCapitalize'];
   secureTextEntry?: boolean;
+  editable?: boolean;
+  maxLength?: number;
+  autoComplete?: TextInputProps['autoComplete'];
 }
 
 export function NeoInput({
@@ -23,7 +26,7 @@ export function NeoInput({
   style,
   onSubmitEditing,
   autoCapitalize,
-  secureTextEntry,
+  secureTextEntry, editable, maxLength, autoComplete,
 }: NeoInputProps) {
   const { t } = useTheme();
   const [focused, setFocused] = useState(false);
@@ -74,6 +77,10 @@ export function NeoInput({
         onSubmitEditing={onSubmitEditing}
         autoCapitalize={autoCapitalize}
         secureTextEntry={secureTextEntry}
+        editable={editable}
+        maxLength={maxLength}
+        autoComplete={autoComplete}
+        accessibilityLabel={placeholder}
         style={{
           flex: 1,
           backgroundColor: 'transparent',

@@ -1,5 +1,4 @@
 BEGIN;
-CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path=public,extensions,pg_temp;
 SELECT plan(10);
 CREATE TEMP TABLE people AS SELECT gen_random_uuid() AS author, gen_random_uuid() AS viewer;

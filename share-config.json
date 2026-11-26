@@ -1,1 +1,4 @@
-{"host": "outing-woad.vercel.app"}
+{
+  "host": "getouting.vercel.app",
+  "legacyHost": "outing-woad.vercel.app"
+}

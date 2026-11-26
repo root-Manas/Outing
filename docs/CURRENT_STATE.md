@@ -18,7 +18,7 @@ The maintained app lives in `outing-rn`. The sibling `Home/Outing` directory hol
 
 ## Release evidence
 
-The local verification covers TypeScript, Jest, application lint and Metro production bundles. Jest exercises mocked backend responses. The database tests in [supabase/tests](../supabase/tests) exercise the migrated SQL against a disposable Supabase database. Run these checks locally before a release.
+The local verification covers TypeScript, Jest, application lint and Metro production bundles. Jest exercises mocked backend responses. The database tests in [supabase/tests](../supabase/tests) exercise the migrated SQL against a disposable Supabase database. With the local Supabase stack running, use `supabase test db --local` from the repository root. The CLI sets up pgTAP once for the run. Each test rolls back its own fixture data. Run the optional [1,000-member chat test](../supabase/benchmarks/chat_large_group_dispatch.test.sql) separately with `supabase test db supabase/benchmarks/chat_large_group_dispatch.test.sql --local`. Routine suites and capacity tests run on the disposable database. Verify deployments with bounded production smoke checks.
 
 The new mobile flows depend on their corresponding migrations. Validate migrations in a rollback transaction before applying them to production. Run the [multi-account QA matrix](FRIDAY_GO_NO_GO_QA_MATRIX.md) for session restore, private outing visibility, follow and block behavior, private photo access, post/comment persistence and notification receipts. A successful Metro bundle establishes that JavaScript and assets package successfully. Native compilation, signing, device permissions and backend behavior each require separate evidence.
 
