@@ -22,6 +22,7 @@ export function PostDetailsScreen({ route, navigation }: any) {
   const addComment = useAppStore((s) => s.addComment);
   const fetchPostComments = useAppStore((s) => s.fetchPostComments);
   const updatePost = useAppStore((s) => s.updatePost);
+  const deletePost = useAppStore((s) => s.deletePost);
   const toggleCommentVote = useAppStore((s) => s.toggleCommentVote);
   const commentVotes = useAppStore((s) => s.commentVotes);
   const [commentDraft, setCommentDraft] = useState('');
@@ -29,6 +30,8 @@ export function PostDetailsScreen({ route, navigation }: any) {
   const [editVisible, setEditVisible] = useState(false);
   const [editDraft, setEditDraft] = useState('');
   const [editBusy, setEditBusy] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [editError, setEditError] = useState('');
   const [commentBusy, setCommentBusy] = useState(false);
 
   const sharedPost: Post | null = session?.user?.id && route.params.sharedFor === session.user.id ? route.params.sharedPost : null;
@@ -59,6 +62,8 @@ export function PostDetailsScreen({ route, navigation }: any) {
     (!!session?.user?.id && post.authorUserId === session.user.id) || post.user === 'You';
 
   const openEdit = () => {
+    setDeleteConfirm(false);
+    setEditError('');
     setEditDraft(post.text || '');
     setEditVisible(true);
   };
@@ -66,13 +71,22 @@ export function PostDetailsScreen({ route, navigation }: any) {
   const saveEdit = async () => {
     if (editBusy) return;
     const nextText = editDraft.trim();
-    if (!nextText) return;
+    if (!nextText && !post.mediaUrl) { setEditError('Add a caption.'); return; }
     setEditBusy(true);
     const result = await updatePost(post.id, nextText);
     setEditBusy(false);
-    if (!result.error) {
+    if (result.error) setEditError(result.error);
+    else {
       setEditVisible(false);
     }
+  };
+  const confirmDelete = async () => {
+    if (editBusy) return;
+    setEditBusy(true);
+    const removed = await deletePost(post.id);
+    setEditBusy(false);
+    if (removed) { setEditVisible(false); navigation.goBack(); }
+    else setEditError('Could not delete this post. Try again.');
   };
 
   return (
@@ -210,28 +224,32 @@ export function PostDetailsScreen({ route, navigation }: any) {
         </View>
       </ScrollView>
 
-      <Modal visible={editVisible} transparent animationType="fade" onRequestClose={() => setEditVisible(false)}>
+      <Modal visible={editVisible} transparent animationType="fade" onRequestClose={() => { if (!editBusy) setEditVisible(false); }}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: 16 }}>
           <View style={{ backgroundColor: t.bg, borderWidth: 1, borderColor: t.border }}>
             <View style={{ padding: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
-              <Syne size={16} style={{ color: t.text }}>Edit Post</Syne>
+              <Syne size={16} style={{ color: t.text }}>{deleteConfirm ? 'Delete this post?' : 'Edit Post'}</Syne>
             </View>
             <View style={{ padding: 14 }}>
-              <TextInput
+              {!deleteConfirm && <TextInput
                 value={editDraft}
                 onChangeText={setEditDraft}
                 multiline
-                maxLength={500}
+                maxLength={Math.max(500, post.text.length)}
                 placeholder="Update your post..."
                 placeholderTextColor={t.textDim}
                 style={{ minHeight: 120, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface, color: t.text, fontFamily: 'DMSans_1', paddingHorizontal: 10, paddingVertical: 8, textAlignVertical: 'top' }}
-              />
+              />}
+              {editError ? <Sans size={12} color={t.danger}>{editError}</Sans> : null}
+              {!deleteConfirm && <Pressable disabled={editBusy} onPress={() => { setEditError(''); setDeleteConfirm(true); }} style={{paddingVertical: 10}}>
+                <Sans size={12} color={t.danger}>Delete post</Sans>
+              </Pressable>}
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-                <Pressable onPress={() => setEditVisible(false)} style={{ flex: 1, alignItems: 'center', borderWidth: 1, borderColor: t.border, paddingVertical: 10 }}>
+                <Pressable disabled={editBusy} onPress={() => setEditVisible(false)} style={{ flex: 1, alignItems: 'center', borderWidth: 1, borderColor: t.border, paddingVertical: 10 }}>
                   <Sans size={12} weight="700" color={t.textDim}>Cancel</Sans>
                 </Pressable>
-                <Pressable onPress={() => void saveEdit()} style={{ flex: 1, alignItems: 'center', borderWidth: 1, borderColor: t.text, backgroundColor: t.text, paddingVertical: 10 }}>
-                  <Sans size={12} weight="700" color={t.bg}>{editBusy ? 'Saving...' : 'Save'}</Sans>
+                <Pressable disabled={editBusy} onPress={() => void (deleteConfirm ? confirmDelete() : saveEdit())} style={{ flex: 1, alignItems: 'center', borderWidth: 1, borderColor: t.text, backgroundColor: t.text, paddingVertical: 10 }}>
+                  <Sans size={12} weight="700" color={t.bg}>{deleteConfirm ? (editBusy ? 'Deleting…' : 'Delete') : (editBusy ? 'Saving...' : 'Save')}</Sans>
                 </Pressable>
               </View>
             </View>

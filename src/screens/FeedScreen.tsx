@@ -1,6 +1,6 @@
 import { shareContent } from '../services/shareContent';
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { Alert, FlatList, Image, LayoutAnimation, Modal, Pressable, ScrollView, Text, TextInput, View, ViewToken } from 'react-native';
+import { NativeModules, FlatList, Image, LayoutAnimation, Modal, Pressable, ScrollView, Text, TextInput, View, ViewToken } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { useActivityCatalog } from '../services/activityService';
 import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
@@ -11,12 +11,12 @@ import { ActTag } from '../components/Tags';
 import { useAppStore, FeedComment, Post, stableUserIdFromUuid } from '../store/appStore';
 import { joinOuting, useOutingInvitations } from '../services/outingAttendance';
 import { uploadMedia } from '../services/uploadService';
-import { recordLocalTiming } from '../services/localMetrics';
+import { postAreaLabel, postPhotoFilters, type PostPhotoFilter, type PostArea } from '../services/postMedia';
+import { readMediaArea } from '../services/mediaArea';
 import { Validation } from '../services/validation';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { ComposerMediaKind, ComposerMode, getComposerValidationError } from './feedComposerValidation';
-import { checkMediaPermissionSilent, requestMediaPermissionOS } from '../services/permissionService';
-import { PermissionGate } from '../components/PermissionGate';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import Video from 'react-native-video';
 import { useIsFocused } from '@react-navigation/native';
 
@@ -25,6 +25,8 @@ type CommentSort = 'top' | 'new';
 interface ComposerMedia {
   uri: string;
   kind: Exclude<ComposerMediaKind, null>;
+  originalUri: string;
+  filter: PostPhotoFilter;
   name?: string;
   mimeType?: string;
 }
@@ -72,10 +74,12 @@ export function FeedScreen({ route, navigation }: any) {
 
   /* ── Local state ───────────────────────────────────── */
   const [composeVisible, setComposeVisible] = useState(false);
-  const composerOpenedAt = useRef(0);
-  useEffect(() => {
-    composerOpenedAt.current = composeVisible ? Date.now() : 0;
-  }, [composeVisible]);
+  const [area, setArea] = useState<PostArea>();
+  const [geoStatus, setGeoStatus] = useState<'locating' | 'off' | 'ready' | 'unavailable'>('off');
+  const geoRevision = useRef(0);
+  const busy = useRef(false);
+  const uploadCache = useRef<{ uri: string; url: string } | null>(null);
+  const [composerError, setComposerError] = useState('');
   const [composerMode, setComposerMode] = useState<ComposerMode>('post');
   const [selectedActivity, setSelectedActivity] = useState('running');
   const [selectedOutingId, setSelectedOutingId] = useState<number | null>(null);
@@ -91,12 +95,6 @@ export function FeedScreen({ route, navigation }: any) {
   const [commentSort, setCommentSort] = useState<CommentSort>('top');
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [mediaGateVisible, setMediaGateVisible] = useState(false);
-  const [mediaGateSettings, setMediaGateSettings] = useState(false);
-  const shouldShowPermissionPrompt = useAppStore((s) => s.shouldShowPermissionPrompt);
-  const setPermissionGranted = useAppStore((s) => s.setPermissionGranted);
-  const setPermissionDenied = useAppStore((s) => s.setPermissionDenied);
-
   const [consentVisible, setConsentVisible] = useState(false);
   const [pendingOutingId, setPendingOutingId] = useState<number | null>(null);
   const [consentChecked, setConsentChecked] = useState(false);
@@ -156,208 +154,123 @@ export function FeedScreen({ route, navigation }: any) {
   }, [fetchFeed, syncBackendData]);
 
   /* ── Composer logic ────────────────────────────────── */
-  const resetComposer = () => { setComposerMode('post'); setSelectedActivity('running'); setSelectedOutingId(null); setDraft(''); setSelectedMedia(null); };
+  useEffect(() => {
+    const uri = selectedMedia?.uri;
+    return () => { if (uri) NativeModules.OutingPostMedia.discard(uri); };
+  }, [selectedMedia?.uri]);
+  const resetComposer = () => {
+    geoRevision.current++;
+    setGeoStatus('off'); setArea(undefined); setComposerError(''); uploadCache.current = null;
+    setComposerMode('post'); setSelectedActivity(profile.activities?.[0] || 'running');
+    setSelectedOutingId(null); setDraft(''); setSelectedMedia(null);
+  };
+  const closeComposer = () => {
+    if (busy.current) return;
+    setComposeVisible(false); resetComposer();
+  };
+  const locateAttachment = async () => {
+    const revision = ++geoRevision.current;
+    setGeoStatus('locating'); setArea(undefined);
+    try {
+      const coarse = await readMediaArea();
+      if (!coarse) throw Error();
+      if (geoRevision.current === revision) { setArea(coarse); setGeoStatus('ready'); }
+    } catch { if (geoRevision.current === revision) setGeoStatus('unavailable'); }
+  };
 
   const composerValidationError = useMemo(
     () => getComposerValidationError({ composerMode, draft, selectedMediaUri: selectedMedia?.uri, selectedMediaKind: selectedMedia?.kind || null, selectedOutingId }),
     [composerMode, draft, selectedMedia?.kind, selectedMedia?.uri, selectedOutingId],
   );
-  const canPublish = !composerValidationError && !isPickingMedia;
+  const canPublish = !composerValidationError && !isPickingMedia && geoStatus !== 'locating' && (composerMode === 'outing' || !!selectedActivity);
 
   const [isPublishing, setIsPublishing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const getCropPicker = () => {
-    try {
-      return require('react-native-image-crop-picker').default;
-    } catch {
-      return null;
-    }
-  };
-
   const submitPost = async () => {
-    if (composerValidationError) { pushNotice(composerValidationError); return; }
+    if (busy.current || geoStatus === 'locating') return;
+    if (composerValidationError) { setComposerError(composerValidationError); return; }
     const taggedOuting = composerMode === 'outing' ? visibleOutings.find((o) => o.id === selectedOutingId) : null;
-    if (composerMode === 'outing' && !taggedOuting) { pushNotice('Tagged outing no longer available.'); return; }
+    if (composerMode === 'outing' && !taggedOuting) { setComposerError('Tagged outing no longer available.'); return; }
     
-    setIsPublishing(true);
-    let uploadedUrl = selectedMedia?.uri;
+    busy.current = true;
+    setComposerError(''); setIsPublishing(true);
+    try {
+      let uploadedUrl = selectedMedia && uploadCache.current?.uri === selectedMedia.uri ? uploadCache.current.url : undefined;
 
-    if (selectedMedia?.uri && !selectedMedia.uri.startsWith('http')) {
-      const result = await uploadMedia(
-        selectedMedia.uri,
-        undefined,
-        'posts',
-        { fileName: selectedMedia.name, mimeType: selectedMedia.mimeType },
-      );
-      if (result.success) {
-        uploadedUrl = result.url;
-      } else {
-        if (__DEV__ && result.debugError) {
-          console.warn('Post upload debug:', result.debugError);
+      if (selectedMedia && !uploadedUrl) {
+        const result = await uploadMedia(
+          selectedMedia.uri,
+          undefined,
+          'posts',
+          { fileName: selectedMedia.name, mimeType: selectedMedia.mimeType },
+        );
+        if (result.success) {
+          uploadedUrl = result.url;
+          uploadCache.current = { uri: selectedMedia.uri, url: uploadedUrl };
+        } else {
+          if (__DEV__ && result.debugError) {
+            console.warn('Post upload debug:', result.debugError);
+          }
+          setComposerError(result.error || 'Could not upload this file. Try again.');
+          return;
         }
-        pushNotice(result.error || 'We could not upload your media right now.');
-        setIsPublishing(false);
+      }
+
+      const nextPost: Post = {
+        id: Date.now(), user: 'You', avatar: profile.initials || 'ME',
+        authorUserId: session?.user?.id,
+        avatarUrl: profile.avatarUrl || undefined,
+        activity: taggedOuting?.activity || selectedActivity, time: 'Just now', text: draft.trim(),
+        likes: 0, comments: 0, location: selectedMedia ? (area ? postAreaLabel(area) : undefined) : profileCity,
+        geoTagged: !!(selectedMedia && area), postArea: selectedMedia ? area : undefined,
+        mediaKind: selectedMedia?.kind, mediaUrl: uploadedUrl, outingId: taggedOuting?.id,
+      };
+
+      const published = await createPost(nextPost);
+      if (!published) {
+        setComposerError('Could not publish. Try again.');
         return;
       }
-    }
-
-    const nextPost: Post = {
-      id: Date.now(), user: 'You', avatar: profile.initials || 'ME',
-      authorUserId: session?.user?.id,
-      avatarUrl: profile.avatarUrl || undefined,
-      activity: taggedOuting?.activity || selectedActivity, time: 'Just now', text: draft.trim(),
-      likes: 0, comments: 0, location: profileCity, geoTagged: true,
-      mediaKind: selectedMedia?.kind, mediaUrl: uploadedUrl, outingId: taggedOuting?.id,
-    };
-    
-    const published = await createPost(nextPost);
-    setIsPublishing(false);
-    if (!published) {
-      pushNotice('Could not publish the post. Your draft is still here.');
-      return;
-    }
-    if (composerOpenedAt.current) recordLocalTiming(session?.user?.id, 'composePost', Date.now() - composerOpenedAt.current);
-    setComposeVisible(false);
-    resetComposer();
-    pushNotice('Published.');
+      setComposeVisible(false);
+      resetComposer();
+      pushNotice('Published.');
+    } catch { setComposerError('Could not publish. Try again.'); }
+    finally { busy.current = false; setIsPublishing(false); }
   };
 
-  const pickFromLibrary = async () => {
-    // 1. Check if already granted silently
-    const currentStatus = await checkMediaPermissionSilent();
-    if (currentStatus === 'granted') {
-      setPermissionGranted('media');
-      await doPickFromLibrary();
-      return;
-    }
-    // 2. Show gate if we should prompt
-    if (shouldShowPermissionPrompt('media')) {
-      setMediaGateSettings(false);
-      setMediaGateVisible(true);
-      return;
-    }
-    // 3. Cooldown active — try OS request directly
-    const result = await requestMediaPermissionOS();
-    if (result === 'granted') {
-      setPermissionGranted('media');
-      await doPickFromLibrary();
-    } else {
-      pushNotice('Media access is required to add photos or videos.');
-    }
+  const chooseMedia = async () => {
+    if (busy.current) return;
+    busy.current = true; setIsPickingMedia(true); setComposerError('');
+    try {
+      const result = await launchImageLibrary({ mediaType: 'mixed', selectionLimit: 1,
+        includeBase64: false, includeExtra: false, assetRepresentationMode: 'compatible' });
+      if (result.didCancel) return;
+      const asset = result.assets?.[0];
+      if (!asset?.uri || !asset.type || !/^(image|video)\//.test(asset.type)) throw Error();
+      const kind = asset.type.startsWith('video/') ? 'video' : 'image';
+      const uri = await NativeModules.OutingPostMedia.prepare(asset.uri, kind, 'Original');
+      setSelectedMedia({ uri, originalUri: asset.uri, filter: 'Original', kind,
+        mimeType: kind === 'image' ? 'image/jpeg' : 'video/mp4', name: kind === 'image' ? 'photo.jpg' : 'video.mp4' });
+      void locateAttachment();
+    } catch { setComposerError('Could not open this file. Choose another photo or video.'); }
+    finally { busy.current = false; setIsPickingMedia(false); }
   };
-
-  const handleMediaGateAllow = async () => {
-    setMediaGateVisible(false);
-    const result = await requestMediaPermissionOS();
-    if (result === 'granted') {
-      setPermissionGranted('media');
-      await doPickFromLibrary();
-    } else if (result === 'blocked') {
-      setPermissionDenied('media');
-      setMediaGateSettings(true);
-      setMediaGateVisible(true);
-    } else {
-      setPermissionDenied('media');
-    }
-  };
-
-  const handleMediaGateDeny = () => {
-    setMediaGateVisible(false);
-    setPermissionDenied('media');
-  };
-
-  const doPickFromLibrary = async () => {
-    const CropPicker = getCropPicker();
-
-    const pickPhotoWithCrop = async () => {
-      setIsPickingMedia(true);
-      try {
-        if (CropPicker) {
-          const image: any = await CropPicker.openPicker({
-            mediaType: 'photo',
-            cropping: true,
-            width: 1600,
-            height: 1600,
-            compressImageQuality: 0.85,
-          });
-          const uri = image?.path ? (image.path.startsWith('file://') ? image.path : `file://${image.path}`) : '';
-          if (!uri) { pushNotice('No media selected.'); return; }
-          setSelectedMedia({
-            uri,
-            kind: 'image',
-            name: image?.filename || image?.path?.split('/').pop(),
-            mimeType: image?.mime || 'image/jpeg',
-          });
-        } else {
-          const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, maxWidth: 1600, maxHeight: 1600, quality: 0.8, includeBase64: false, assetRepresentationMode: 'compatible' });
-          if (result.didCancel) return;
-          const asset = result.assets?.[0];
-          if (!asset?.uri) { pushNotice('No media selected.'); return; }
-          setSelectedMedia({
-            uri: asset.uri,
-            kind: 'image',
-            name: asset.fileName,
-            mimeType: asset.type || 'image/jpeg',
-          });
-        }
-        pushNotice('Image cropped and attached.');
-      } catch (error: any) {
-        if (error?.code !== 'E_PICKER_CANCELLED') {
-          pushNotice('Unable to open image editor right now.');
-        }
-      } finally {
-        setIsPickingMedia(false);
+  const editPhoto = async (filter: PostPhotoFilter, crop = false) => {
+    if (!selectedMedia || selectedMedia.kind !== 'image' || busy.current) return;
+    busy.current = true; setIsPickingMedia(true); setComposerError('');
+    try {
+      let originalUri = selectedMedia.originalUri;
+      if (crop) {
+        const picker = require('react-native-image-crop-picker').default;
+        const cropped = await picker.openCropper({ path: originalUri, width: 1600, height: 1600,
+          freeStyleCropEnabled: true, cropperToolbarTitle: 'Crop photo', compressImageQuality: 1 });
+        originalUri = cropped.path.startsWith('/') ? 'file://' + cropped.path : cropped.path;
       }
-    };
-
-    const pickVideo = async () => {
-      setIsPickingMedia(true);
-      try {
-        if (CropPicker) {
-          const video: any = await CropPicker.openPicker({
-            mediaType: 'video',
-            compressVideoPreset: 'MediumQuality',
-          });
-          const uri = video?.path ? (video.path.startsWith('file://') ? video.path : `file://${video.path}`) : '';
-          if (!uri) { pushNotice('No media selected.'); return; }
-          setSelectedMedia({
-            uri,
-            kind: 'video',
-            name: video?.filename || video?.path?.split('/').pop(),
-            mimeType: video?.mime || 'video/mp4',
-          });
-        } else {
-          const result = await launchImageLibrary({ mediaType: 'video', selectionLimit: 1, quality: 0.8, includeBase64: false });
-          if (result.didCancel) return;
-          const asset = result.assets?.[0];
-          if (!asset?.uri) { pushNotice('No media selected.'); return; }
-          setSelectedMedia({
-            uri: asset.uri,
-            kind: 'video',
-            name: asset.fileName,
-            mimeType: asset.type || 'video/mp4',
-          });
-        }
-        pushNotice('Video attached.');
-      } catch (error: any) {
-        if (error?.code !== 'E_PICKER_CANCELLED') {
-          pushNotice('Unable to access your media library right now.');
-        }
-      } finally {
-        setIsPickingMedia(false);
-      }
-    };
-
-    Alert.alert(
-      'Attach Media',
-      'Choose what you want to attach.',
-      [
-        { text: 'Photo (Crop)', onPress: () => { void pickPhotoWithCrop(); } },
-        { text: 'Video', onPress: () => { void pickVideo(); } },
-        { text: 'Cancel', style: 'cancel' },
-      ],
-      { cancelable: true },
-    );
+      const uri = await NativeModules.OutingPostMedia.prepare(originalUri, 'image', filter);
+      setSelectedMedia({ ...selectedMedia, originalUri, uri, filter });
+    } catch (error) {
+      if ((error as {code?: string}).code !== 'E_PICKER_CANCELLED') setComposerError('Could not edit this photo.');
+    } finally { busy.current = false; setIsPickingMedia(false); }
   };
 
   /* ── Comment logic ─────────────────────────────────── */
@@ -677,27 +590,21 @@ export function FeedScreen({ route, navigation }: any) {
       {/* ═══════════════════════════════════════════════════════════════ */}
       {/*  COMPOSER MODAL — Premium Compose Experience                   */}
       {/* ═══════════════════════════════════════════════════════════════ */}
-      <Modal visible={composeVisible} transparent animationType="slide" onRequestClose={() => { setComposeVisible(false); resetComposer(); }}>
-        <View style={{ flex: 1, backgroundColor: t.bg }}>
+      <Modal visible={composeVisible} transparent animationType="slide" onRequestClose={closeComposer}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
 
           {/* ── Header ────────────────────────────────────── */}
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: t.border }}>
-            <Pressable onPress={() => { setComposeVisible(false); resetComposer(); }} style={{ padding: 8 }}>
+            <Pressable disabled={isPublishing || isPickingMedia} onPress={closeComposer} style={{ padding: 8 }}>
               <Sans size={14} weight="600" color={t.textDim}>Discard</Sans>
             </Pressable>
-            <View />
+            <Syne size={16} style={{ color: t.text }}>New post</Syne>
             <NeoBtn small onPress={submitPost} disabled={!canPublish || isPublishing}>
               {isPublishing ? 'Uploading...' : (composerMode === 'outing' ? 'Share Update' : 'Publish')}
             </NeoBtn>
           </View>
 
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingBottom: 200 }}>
-
-            {/* ── Hero ────────────────────────────────────── */}
-            <Syne size={24} style={{ color: t.text, marginBottom: 4 }}>Share something</Syne>
-            <Sans size={13} color={t.textDim} style={{ marginBottom: 20 }}>
-              Drop a thought, attach media, or tag an upcoming outing.
-            </Sans>
+          <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ padding: 20 }}>
 
             {/* ── Input Area ──────────────────────────────── */}
             <View style={{ borderWidth: 1, borderColor: t.border, marginBottom: 16 }}>
@@ -711,7 +618,7 @@ export function FeedScreen({ route, navigation }: any) {
                 </View>
               </View>
               <TextInput
-                autoFocus value={draft} onChangeText={setDraft}
+                editable={!isPublishing} autoFocus value={draft} onChangeText={setDraft}
                 placeholder={composerMode === 'outing' ? 'Add context for this outing...' : "What's worth sharing?"}
                 placeholderTextColor={t.textDim} multiline maxLength={500}
                 style={{ color: t.text, fontFamily: 'DMSans_1', fontSize: 16, minHeight: 100, padding: 14, textAlignVertical: 'top' }}
@@ -726,9 +633,9 @@ export function FeedScreen({ route, navigation }: any) {
             </View>
 
             {/* ── Validation ──────────────────────────────── */}
-            {composerValidationError ? (
+            {composerError ? (
               <View style={{ borderWidth: 1, borderColor: t.danger, padding: 12, marginBottom: 14, backgroundColor: t.surface }}>
-                <Sans size={12} weight="600" color={t.danger}>{composerValidationError}</Sans>
+                <Sans size={12} weight="600" color={t.danger}>{composerError}</Sans>
               </View>
             ) : null}
 
@@ -757,18 +664,32 @@ export function FeedScreen({ route, navigation }: any) {
               <View style={{ borderWidth: 1, borderColor: t.border, overflow: 'hidden', marginBottom: 14 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 10, borderBottomWidth: 1, borderBottomColor: t.border }}>
                   <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1 }}>ATTACHMENT</Sans>
-                  <Pressable onPress={() => setSelectedMedia(null)}>
+                  <Pressable disabled={isPickingMedia || isPublishing} onPress={() => { ++geoRevision.current; setArea(undefined); setGeoStatus('off'); setSelectedMedia(null); }}>
                     <Sans size={11} weight="700" color={t.textMute}>Remove</Sans>
                   </Pressable>
                 </View>
                 {selectedMedia.kind === 'image' ? (
-                  <Image source={{ uri: selectedMedia.uri }} style={{ width: '100%', height: 200 }} resizeMode="cover" />
+                  <View>
+                    <Image source={{ uri: selectedMedia.uri }} style={{ width: '100%', height: 220, backgroundColor: t.surfaceHigh }} resizeMode="contain" />
+                    <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, padding: 10 }}>
+                      {postPhotoFilters.map(filter => <Pressable key={filter} disabled={isPublishing || isPickingMedia} accessibilityState={{selected: selectedMedia.filter === filter}} onPress={() => void editPhoto(filter)} style={{padding: 8, backgroundColor: selectedMedia.filter === filter ? t.text : t.surface}}>
+                        <Sans size={12} color={selectedMedia.filter === filter ? t.bg : t.text}>{filter}</Sans>
+                      </Pressable>)}
+                      <Pressable disabled={isPublishing || isPickingMedia} onPress={() => void editPhoto(selectedMedia.filter, true)} style={{padding: 8}}><Sans size={12} color={t.text}>Crop</Sans></Pressable>
+                    </ScrollView>
+                  </View>
                 ) : (
                   <View style={{ paddingVertical: 36, alignItems: 'center', backgroundColor: t.surfaceHigh }}>
                     <Text style={{ fontSize: 24, marginBottom: 6 }}>▶</Text>
                     <Sans size={12} color={t.textSub}>Video ready to share</Sans>
                   </View>
                 )}
+                <Pressable disabled={isPublishing} onPress={() => {
+                  if (geoStatus === 'ready' || geoStatus === 'locating') { ++geoRevision.current; setGeoStatus('off'); setArea(undefined); }
+                  else void locateAttachment();
+                }} style={{ padding: 12 }}>
+                  <Sans size={12} color={t.text}>{geoStatus === 'locating' ? 'Finding area · Skip' : area ? 'Approximate area: ' + postAreaLabel(area) + ' · Remove' : geoStatus === 'unavailable' ? 'Location unavailable · Retry' : 'Add approximate area'}</Sans>
+                </Pressable>
               </View>
             ) : null}
           </ScrollView>
@@ -781,10 +702,10 @@ export function FeedScreen({ route, navigation }: any) {
               <View style={{ paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border }}>
                 <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1, marginBottom: 8 }}>ACTIVITY</Sans>
                 {selectedActivity ? (
-                  <Pressable onPress={() => setSelectedActivity('')} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: t.text, backgroundColor: t.text, paddingHorizontal: 12, paddingVertical: 7, alignSelf: 'flex-start' }}>
+                  <Pressable onPress={() => setShowFeedActivityPicker(true)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: t.text, backgroundColor: t.text, paddingHorizontal: 12, paddingVertical: 7, alignSelf: 'flex-start' }}>
                     <Text style={{ fontSize: 13 }}>{activityCatalog.find(a => a.id === selectedActivity)?.emoji}</Text>
                     <Sans size={12} weight="700" color={t.bg}>{activityCatalog.find(a => a.id === selectedActivity)?.label}</Sans>
-                    <Sans size={11} color={t.bg} style={{ opacity: 0.6 }}> ✕</Sans>
+                    <Sans size={11} color={t.bg} style={{ opacity: 0.6 }}> ▾</Sans>
                   </Pressable>
                 ) : (
                   <Pressable onPress={() => setShowFeedActivityPicker(true)} style={{ borderWidth: 1, borderColor: t.border, borderStyle: 'dashed', paddingHorizontal: 12, paddingVertical: 7, alignSelf: 'flex-start' }}>
@@ -823,9 +744,9 @@ export function FeedScreen({ route, navigation }: any) {
 
             {/* Action buttons */}
             <View style={{ flexDirection: 'row', padding: 14, gap: 10 }}>
-              <Pressable onPress={() => void pickFromLibrary()} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderWidth: 1, borderColor: t.border }}>
+              <Pressable disabled={isPickingMedia || isPublishing} onPress={() => void chooseMedia()} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderWidth: 1, borderColor: t.border }}>
                 <Text style={{ fontSize: 14 }}>{isPickingMedia ? '⏳' : '📷'}</Text>
-                <Sans size={12} weight="600" color={t.text}>Attach Media</Sans>
+                <Sans size={12} weight="600" color={t.text}>{isPickingMedia ? 'Preparing…' : 'Photo or video'}</Sans>
               </Pressable>
               {!selectedOutingId ? (
                 <Pressable onPress={() => setComposerMode('outing')} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderWidth: 1, borderColor: composerMode === 'outing' ? t.text : t.border, backgroundColor: composerMode === 'outing' ? t.text : 'transparent' }}>
@@ -835,7 +756,7 @@ export function FeedScreen({ route, navigation }: any) {
               ) : null}
             </View>
           </View>
-        </View>
+        </SafeAreaView>
       </Modal>
 
       {/* ═══════════════════════════════════════════════════════════════ */}
@@ -920,13 +841,7 @@ export function FeedScreen({ route, navigation }: any) {
           <Sans size={12} weight="600" color={t.bg}>{notice}</Sans>
         </View>
       ) : null}
-      <PermissionGate
-        visible={mediaGateVisible}
-        type="media"
-        settingsMode={mediaGateSettings}
-        onAllow={handleMediaGateAllow}
-        onDeny={handleMediaGateDeny}
-      />
+
     </View>
   );
 }

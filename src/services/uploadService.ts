@@ -1,6 +1,7 @@
 import { supabase } from './supabaseClient';
 import { SUPABASE_ANON_KEY } from '@env';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { NativeModules } from 'react-native';
 import { getFreshAccessToken, refreshSessionSingleFlight } from './supabaseRequest';
 
 export interface UploadResult {
@@ -156,7 +157,14 @@ export async function uploadMedia(
   folder: string = 'posts',
   fileMeta?: { fileName?: string; mimeType?: string }
 ): Promise<UploadResult> {
+  let preparedAvatar: string | undefined;
   try {
+    if (folder === 'avatars') {
+      const prepared: string = await NativeModules.OutingPostMedia.prepare(uri, 'image', 'Original');
+      preparedAvatar = prepared;
+      uri = prepared;
+      fileMeta = { fileName: 'avatar.jpg', mimeType: 'image/jpeg' };
+    }
     const fileName = fileMeta?.fileName || uri.split('/').pop() || `media-${Date.now()}.jpg`;
     const inferredFileType = fileName.toLowerCase().endsWith('.mp4') || fileName.toLowerCase().endsWith('.mov')
       ? 'video/mp4'
@@ -211,6 +219,11 @@ export async function uploadMedia(
         xhr.send(payload);
       });
 
+    // The native networking layer streams a file URI without materializing
+    // a second copy of a large video in the JS blob store.
+    if (fileType.startsWith('video/') && uri.startsWith('file://')) {
+      return await uploadViaXhr({ uri, type: fileType, name: fileName }, 'file');
+    }
     let blob: Blob | null = null;
     try {
       const response = await fetch(uri);
@@ -244,5 +257,7 @@ export async function uploadMedia(
       return { success: false, url: '', error: 'Upload could not be completed. Please retry in a moment.', debugError: raw, code: 'UPLOAD_STATUS_FAILED' };
     }
     return { success: false, url: '', error: 'We could not upload your media right now. Please try again.', debugError: raw, code: 'UPLOAD_UNKNOWN' };
+  } finally {
+    if (preparedAvatar) NativeModules.OutingPostMedia.discard(preparedAvatar);
   }
 }

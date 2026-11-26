@@ -14,7 +14,7 @@ jest.mock('../src/store/appStore', () => ({useAppStore: (selector: (s: typeof mo
 const mockState = {
   currentUserId:1,session:{user:{id:'owner'}},incomingRequests:[],
   directConversations:[{id:12,userId:2,displayName:'Maya',updatedAt:2,messages:[]}],
-  chatGroups:[{id:12,name:'Hiking',memberIds:[1,2],updatedAt:3,messages:[]},{id:13,name:'Another group',memberIds:[2],updatedAt:4,messages:[]}],
+  chatGroups:[{id:12,name:'Hiking',memberIds:[1,2],memberNames:{2:'Maya'},updatedAt:3,messages:[{fromUserId:1,text:'Hi'}]},{id:13,name:'Another group',memberIds:[2],updatedAt:4,messages:[]}],
   syncChatData: jest.fn(),
 };
 it('combines visible groups and direct threads, preserves their types and refreshes chat only',async () => {
@@ -23,10 +23,24 @@ it('combines visible groups and direct threads, preserves their types and refres
   await act(async () => {tree=create(<ChatListScreen navigation={{}} onOpenThread={open} />);});
   const props = tree.root.findByType(FlatList).props;
   expect(props.data.map((row:{name:string}) => row.name)).toEqual(['Hiking','Maya']);
+  expect(props.data[0].preview).toBe('You: Hi');
   expect(props.data.map(props.keyExtractor)).toEqual(['group-12','direct-12']);
   props.renderItem({item:props.data[0]}).props.onPress();
   expect(open).toHaveBeenCalledWith('group',12);
   await act(async () => {await props.onRefresh();});
   expect(mockState.syncChatData).toHaveBeenCalledWith({force:true});
   await act(async () => {tree.unmount();});
+});
+
+it('uses the sender display name in the last group message', async () => {
+  const last = mockState.chatGroups[0].messages[0];
+  last.fromUserId = 2;
+  let tree!: ReactTestRenderer;
+  try {
+    await act(async () => { tree = create(<ChatListScreen navigation={{}} onOpenThread={jest.fn()} />); });
+    expect(tree.root.findByType(FlatList).props.data[0].preview).toBe('Maya: Hi');
+  } finally {
+    last.fromUserId = 1;
+    if (tree) await act(async () => { tree.unmount(); });
+  }
 });

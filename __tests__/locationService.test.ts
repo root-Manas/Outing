@@ -28,11 +28,24 @@ it('uses the network provider when the user granted approximate location only', 
   expect(mockRead).toHaveBeenCalledTimes(1);
 });
 
-it('falls back to the network provider indoors and retains coordinates if geocoding fails', async () => {
+it('falls back to GPS when the network provider has no fix and retains coordinates if geocoding fails', async () => {
   jest.spyOn(PermissionsAndroid, 'check').mockResolvedValue(true);
   jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
   mockRead.mockImplementationOnce((_success, failure) => failure({ code: 3 }))
     .mockImplementationOnce(success => success(fix));
   await expect(getResolvedCurrentLocation()).resolves.toEqual({ ...fix.coords, city: '' });
-  expect(mockRead.mock.calls.map(call => call[2].enableHighAccuracy)).toEqual([true, false]);
+  expect(mockRead.mock.calls.map(call => call[2].enableHighAccuracy)).toEqual([false, true]);
+});
+
+it('provides a usable GPS fix before a slow city lookup completes', async () => {
+  jest.spyOn(PermissionsAndroid, 'check').mockResolvedValue(false);
+  let finishGeocoding!: (r: Response) => void;
+  jest.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(resolve => { finishGeocoding = resolve; }));
+  mockRead.mockImplementation(success => success(fix));
+  const delivered = new Promise<void>(resolve => {
+    void getResolvedCurrentLocation(undefined, coords => { expect(coords).toEqual(fix.coords); resolve(); });
+  });
+  await delivered;
+  await Promise.resolve();
+  finishGeocoding({ ok: true, json: async () => ({ address: { city: 'Pune' } }) } as Response);
 });

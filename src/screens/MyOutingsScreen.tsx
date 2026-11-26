@@ -7,6 +7,7 @@ import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { useOutingInvitations } from '../services/outingAttendance';
 import { useOutingClock } from '../services/useOutingClock';
+import { outingVenue } from '../services/outingVenue';
 import { useAppStore, Outing } from '../store/appStore';
 
 type Tab = 'Upcoming' | 'Invited' | 'Pending' | 'Hosted' | 'Past';
@@ -57,7 +58,7 @@ function OutingRow({ outing, onPress, t }: { outing: Outing; onPress: () => void
           {outing.title}
         </Syne>
         <Sans size={12} color={t.textDim}>
-          {outing.location} · {mth} {dt || ''} · {outing.time}
+          {outingVenue(outing.location).label} · {mth} {dt || ''} · {outing.time}
         </Sans>
       </View>
       <View style={{ width: 8, height: 8, borderRightWidth: 2, borderBottomWidth: 2, borderColor: t.textDim, transform: [{ rotate: '-45deg' }] }} />

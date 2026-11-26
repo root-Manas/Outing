@@ -1,8 +1,7 @@
 import { shareContent } from '../services/shareContent';
 import { useActivityCatalog } from '../services/activityService';
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, ScrollView, Pressable, Text, Image, RefreshControl, Modal, Linking, Switch } from 'react-native';
-import { useLocalMetrics } from '../services/localMetrics';
+import { View, ScrollView, Pressable, Text, Image, RefreshControl, Modal, Linking } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { skillInfo } from '../data/catalog';
 import { Header } from '../components/Header';
@@ -41,7 +40,6 @@ export function MeScreen() {
   const nav = useNavigation<any>();
   const profile = useAppStore((s) => s.getProfile());
   const sessionUserId = useAppStore((s) => s.session?.user?.id);
-  const localMetrics = useLocalMetrics(sessionUserId);
   const scroll = React.useRef<ScrollView>(null);
   const settingsY = React.useRef(0);
   const follows = useAppStore((s) => s.follows);
@@ -428,12 +426,6 @@ export function MeScreen() {
               void shareContent('invite');
             }} t={t} />
 
-            <SettingsRow icon="⚙" label="On-device usage timing" t={t}
-              onPress={() => void localMetrics.setEnabled(!localMetrics.enabled)}
-              right={<Switch accessibilityLabel="On-device usage timing" value={localMetrics.enabled} onValueChange={value => void localMetrics.setEnabled(value)} />} />
-            <Sans size={12} color={t.textDim} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>
-              Save aggregate action timings on this device. Message text and post content are excluded.
-            </Sans>
             <SettingsRow icon="✉" label="Contact support" t={t} onPress={() => {
               void Linking.openURL('mailto:support@outing.app?subject=Outing%20support').catch(() =>
                 setPrompt({ visible: true, title: 'Contact support', message: 'Email support@outing.app from your preferred mail app.' }));
@@ -442,7 +434,7 @@ export function MeScreen() {
               void Linking.openSettings().catch(() => setPrompt({ visible: true, title: 'System permissions', message: 'Open Outing in your phone’s app settings to manage permissions.' }));
             }} />
             {/* Danger zone */}
-            <SettingsRow icon="🚪" label="Sign Out" danger onPress={() => setPrompt({ visible: true, title: 'Sign out?', message: 'This will clear your session and return you to the welcome screen.' })} t={t} />
+            <SettingsRow icon="🚪" label="Sign Out" danger onPress={() => setPrompt({ visible: true, title: 'Sign out?', message: 'Sign out of Outing on this device?' })} t={t} />
           </View>
 
           {/* App version */}

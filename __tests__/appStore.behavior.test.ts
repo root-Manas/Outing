@@ -333,6 +333,21 @@ describe('appStore behavior', () => {
     expect(useAppStore.getState().posts[0].id).toBe(502);
   });
 
+  it('keeps posts from other authors when deletion is requested', async () => {
+    seedPost({ user: 'Alice' });
+    expect(await useAppStore.getState().deletePost(501)).toBe(false);
+    expect(useAppStore.getState().posts).toHaveLength(1);
+  });
+
+  it('removes a deleted local post from saved posts and its cached thread', async () => {
+    seedPost({ user: 'You' });
+    useAppStore.setState({ savedPosts: [501], commentsByPost: { 501: [] }, likedPosts: { 501: true } });
+    expect(await useAppStore.getState().deletePost(501)).toBe(true);
+    expect(useAppStore.getState().posts).toHaveLength(0);
+    expect(useAppStore.getState().savedPosts).toEqual([]);
+    expect(useAppStore.getState().commentsByPost[501]).toBeUndefined();
+  });
+
   it('tracks nested reply parent id for comments', () => {
     seedPost();
 
@@ -377,5 +392,34 @@ describe('appStore behavior', () => {
 
     expect(result.error).toBeNull();
     expect(useAppStore.getState().posts[0].text).toBe('Updated text');
+  });
+});
+
+describe('message mutations', () => {
+  beforeEach(() => {
+    useAppStore.getState().resetStore();
+    useAppStore.setState({
+      currentUserId: 5, session: { user: { id: 'owner' } },
+      directConversations: [{ id: 6, userId: 8, updatedAt: 0, messages: [{ id: 10, fromUserId: 5, text: 'Original', time: '' }] }],
+    });
+    jest.clearAllMocks();
+  });
+
+  it('keeps the message when the server rejects edits and deletes', async () => {
+    const store = useAppStore.getState();
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({ error: { code: '42501' } });
+    expect(await store.editMessage(6, 'direct', 10, 'Changed')).toBe('backend_error');
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({ error: { code: '42501' } });
+    expect(await store.deleteMessage(6, 'direct', 10)).toBe('backend_error');
+    expect(useAppStore.getState().directConversations[0].messages[0]).toMatchObject({ text: 'Original' });
+  });
+
+  it('validates edits and updates only after acknowledgment', async () => {
+    const store = useAppStore.getState();
+    expect(await store.editMessage(6, 'direct', 10, 'x'.repeat(2001))).toBe('too_long');
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({ error: null });
+    expect(await store.editMessage(6, 'direct', 10, ' Changed ')).toBe('updated');
+    expect(useAppStore.getState().directConversations[0].messages[0]).toMatchObject({ text: 'Changed', edited: true });
   });
 });

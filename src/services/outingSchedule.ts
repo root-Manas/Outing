@@ -13,3 +13,13 @@ export function validNewOutingDate(date: Date, today = new Date()) {
   const { min, max } = outingScheduleWindow(today);
   return date >= min && date <= max;
 }
+
+export function bookingMonths(today = new Date()) {
+  const { min, max } = outingScheduleWindow(today);
+  const months: Date[] = [];
+  for (let month = new Date(min.getFullYear(), min.getMonth(), 1); month <= max;
+       month = new Date(month.getFullYear(), month.getMonth() + 1, 1)) {
+    months.push(month);
+  }
+  return months;
+}

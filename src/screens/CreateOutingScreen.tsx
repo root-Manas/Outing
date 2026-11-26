@@ -1,4 +1,5 @@
 import { OutingVenueInput } from '../components/OutingVenueInput';
+import { venueError } from '../services/outingVenue';
 import React, { useMemo, useState } from 'react';
 import { View, ScrollView, Text, TextInput, Pressable } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
@@ -11,7 +12,7 @@ import { CustomPrompt } from '../components/CustomPrompt';
 import { useAppStore } from '../store/appStore';
 import { supabase } from '../services/supabaseClient';
 import { usePeopleSearch } from '../services/usePeopleSearch';
-import { outingScheduleWindow, validNewOutingDate } from '../services/outingSchedule';
+import { bookingMonths, outingScheduleWindow, validNewOutingDate } from '../services/outingSchedule';
 import { Validation } from '../services/validation';
 
 type AccessType = 'public_open' | 'public_review' | 'private';
@@ -56,6 +57,7 @@ function DateTimeSelector({ date, onChange, t, minDate }: { date: Date; onChange
   const { min: now, max: maxDate } = outingScheduleWindow(minDate);
   const y = date.getFullYear(), mo = date.getMonth(), d = date.getDate(), h = date.getHours(), mi = date.getMinutes();
   const days = buildDays(y, mo);
+  const months = bookingMonths(minDate);
 
   const [hourDraft, setHourDraft] = React.useState(pad(h));
   const [minuteDraft, setMinuteDraft] = React.useState(pad(mi));
@@ -63,11 +65,6 @@ function DateTimeSelector({ date, onChange, t, minDate }: { date: Date; onChange
   React.useEffect(() => setMinuteDraft(pad(mi)), [mi]);
 
 
-  const isDisabledMonth = (monthIdx: number) => {
-    const candidateYear = monthIdx < now.getMonth() ? now.getFullYear() + 1 : now.getFullYear();
-    const candidate = new Date(candidateYear, monthIdx, 1);
-    return candidate < new Date(now.getFullYear(), now.getMonth(), 1) || candidate > maxDate;
-  };
   const pastDay = (day: number) => {
     const value = new Date(y, mo, day);
     return value < now || value > maxDate;
@@ -77,8 +74,8 @@ function DateTimeSelector({ date, onChange, t, minDate }: { date: Date; onChange
   const set = (field: string, val: number) => {
     const next = new Date(date);
     if (field === 'mo') {
-      const targetYear = val < now.getMonth() ? now.getFullYear() + 1 : now.getFullYear();
-      next.setFullYear(targetYear, val, Math.min(d, buildDays(targetYear, val).length));
+      const month = months[val];
+      next.setFullYear(month.getFullYear(), month.getMonth(), Math.min(d, buildDays(month.getFullYear(), month.getMonth()).length));
     }
     if (field === 'd') next.setDate(val);
     if (field === 'h') next.setHours(val);
@@ -104,9 +101,9 @@ function DateTimeSelector({ date, onChange, t, minDate }: { date: Date; onChange
       <View style={{ borderBottomWidth: 1, borderBottomColor: t.border, padding: 10 }}>
         <Label t={t}>Month</Label>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          {MONTHS.map((m, i) => (
-            <Pressable key={m} onPress={() => !isDisabledMonth(i) && set('mo', i)} style={cell(mo === i, isDisabledMonth(i))}>
-              <Sans size={11} weight="700" color={mo === i ? t.bg : t.textDim}>{m}</Sans>
+          {months.map((month, i) => (
+            <Pressable key={month.getTime()} onPress={() => set('mo', i)} style={cell(mo === month.getMonth(), false)}>
+              <Sans size={11} weight="700" color={mo === month.getMonth() ? t.bg : t.textDim}>{MONTHS[month.getMonth()]} {month.getFullYear()}</Sans>
             </Pressable>
           ))}
         </ScrollView>
@@ -182,7 +179,7 @@ export function CreateOutingScreen({ navigation }: any) {
   const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([]);
   const [invitedUsers, setInvitedUsers] = useState<string[]>([]);
   const [userSearch, setUserSearch] = useState('');
-  const [prompt, setPrompt] = useState<{ visible: boolean; title: string; message: string; success?: boolean; outingId?: number }>({ visible: false, title: '', message: '' });
+  const [prompt, setPrompt] = useState({ visible: false, title: '', message: '' });
 
   const toggleGroup = (id: number) => setSelectedGroupIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
   const toggleUser = (id: string) => setInvitedUsers(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
@@ -208,23 +205,24 @@ export function CreateOutingScreen({ navigation }: any) {
   const currentStepIdx = STEPS.findIndex(s => s.key === step);
   const isLastStep = currentStepIdx === STEPS.length - 1;
 
-  const validateStep = (): string | null => {
-    if (step === 'details') {
+  const validateStep = (current = step): string | null => {
+    if (current === 'details') {
       const vTitle = Validation.outingTitle(form.title);
       if (!vTitle.isValid) return vTitle.error;
       if (!form.activity) return 'Choose an activity.';
-      if (!form.location.trim()) return 'Please add a location.';
+      const invalidVenue = venueError(form.location);
+      if (invalidVenue) return invalidVenue;
     }
-    if (step === 'when') {
+    if (current === 'when') {
       const vDate = Validation.outingDate(fmtDate(dateTime), fmtTime(dateTime));
       if (!vDate.isValid) return vDate.error;
       if (!validNewOutingDate(dateTime)) return 'Choose a date from tomorrow through six months ahead.';
     }
-    if (step === 'access') {
+    if (current === 'access') {
       const vCap = Validation.maxAttendees(validCapacity);
       if (!vCap.isValid) return vCap.error;
     }
-    if (step === 'invite') {
+    if (current === 'invite') {
       if (mustInvite && !hasInvites) return 'Private outings need at least one invitee.';
     }
     return null;
@@ -244,10 +242,13 @@ export function CreateOutingScreen({ navigation }: any) {
 
   const submit = async () => {
     if (publishLock.current) return;
-    if (!validNewOutingDate(dateTime)) {
-      setStep('when');
-      setPrompt({ visible: true, title: 'Choose a new date', message: 'Choose a date from tomorrow through six months ahead.' });
-      return;
+    for (const item of STEPS) {
+      const error = validateStep(item.key);
+      if (error) {
+        setStep(item.key);
+        setPrompt({ visible: true, title: 'Check outing details', message: error });
+        return;
+      }
     }
     publishLock.current = true;
     setPublishing(true);
@@ -261,7 +262,7 @@ export function CreateOutingScreen({ navigation }: any) {
           newGroupName: form.groupName.trim() || `${form.title.trim()} Crew`,
           invitedUserIds: [...new Set(groupInvitees.filter(id => id !== currentUserId))],
         });
-        setPrompt({ visible: true, success: true, outingId, title: 'Outing created', message: 'Saved on this development device.' });
+        navigation.replace('OutingDetails', { outingId });
         return;
       }
       const [activity] = await resolveActivityIds(currentUserUid, [form.activity]);
@@ -282,10 +283,8 @@ export function CreateOutingScreen({ navigation }: any) {
       });
       if (error) throw error;
       const outingId = Number(data.outing_id);
-      const invitedCount = Number(data.invited_count);
       void syncBackendData({ force: true }).catch(() => undefined);
-      setPrompt({ visible: true, success: true, outingId, title: "You're live 🎉", message:
-        invitedCount ? `Your outing was published and ${invitedCount} invitation(s) sent.` : 'Your outing was published.' });
+      navigation.replace('SharedItem', { kind: 'outing', id: outingId });
     } catch (error) {
       const message = (error as { message?: string })?.message || 'Please try again.';
       setPrompt({ visible: true, title: 'Could not publish outing', message });
@@ -336,8 +335,8 @@ export function CreateOutingScreen({ navigation }: any) {
 
             <Label t={t}>Location</Label>
             <OutingVenueInput value={form.location} onChange={location => setForm(p => ({ ...p, location }))} />
-            {form.location.length > 0 && form.location.trim().length < 2 && (
-              <Sans size={11} color={t.danger} style={{ marginBottom: 12 }}>Please enter a specific location.</Sans>
+            {form.location.length > 0 && venueError(form.location) && (
+              <Sans size={11} color={t.danger} style={{ marginBottom: 12 }}>{venueError(form.location)}</Sans>
             )}
 
             <Label t={t}>Details (optional)</Label>
@@ -361,7 +360,7 @@ export function CreateOutingScreen({ navigation }: any) {
         {step === 'when' && (
           <View>
             <Syne size={24} style={{ color: t.text, marginBottom: 4 }}>Pick your moment</Syne>
-            <Sans size={13} color={t.textDim} style={{ marginBottom: 24 }}>Schedule up to 6 months out. The best plans start here.</Sans>
+            <Sans size={13} color={t.textDim} style={{ marginBottom: 24 }}>Tomorrow through six months ahead.</Sans>
 
             <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 16, marginBottom: 16 }}>
               <Sans size={10} weight="700" color={t.textDim} style={{ letterSpacing: 1, marginBottom: 6 }}>SELECTED</Sans>
@@ -401,7 +400,7 @@ export function CreateOutingScreen({ navigation }: any) {
               ))}
             </View>
 
-            <Label t={t}>Spots Available</Label>
+            <Label t={t}>Total capacity, including you</Label>
             <View style={{ borderWidth: 1, borderColor: t.border, marginBottom: 16 }}>
               <View style={{ flexDirection: 'row' }}>
                 {[5, 10, 20, 50, 100].map((n, i, arr) => (
@@ -418,7 +417,7 @@ export function CreateOutingScreen({ navigation }: any) {
                   selectTextOnFocus
                   onChangeText={v => setForm(p => ({ ...p, capacity: v.replace(/\D/g, '') }))}
                   style={{ flex: 1, color: t.text, fontFamily: 'DMSans_1', fontSize: 14, paddingVertical: 8 }} />
-                {form.capacity ? <Sans size={12} weight="700" color={t.accent}>{form.capacity} spots</Sans> : null}
+                {form.capacity ? <Sans size={12} weight="700" color={t.accent}>{form.capacity} total</Sans> : null}
               </View>
             </View>
             {validCapacity > 0 && !Validation.maxAttendees(validCapacity).isValid && (
@@ -495,7 +494,7 @@ export function CreateOutingScreen({ navigation }: any) {
 
       {/* ── Bottom CTA ───────────────────────────────── */}
       <View style={{ borderTopWidth: 1, borderTopColor: t.border, padding: 20, backgroundColor: t.bg }}>
-        <NeoBtn full onPress={next} disabled={publishing || !!prompt.success}>
+        <NeoBtn full onPress={next} disabled={publishing}>
           {publishing ? 'Publishing…' : isLastStep
             ? (mustInvite && !hasInvites ? 'Select at least one person' : 'Go Live')
             : step === 'details' ? 'Set the Date'
@@ -506,14 +505,9 @@ export function CreateOutingScreen({ navigation }: any) {
       </View>
 
       <CustomPrompt visible={prompt.visible} title={prompt.title} message={prompt.message}
-        primaryAction={prompt.success ? 'View Your Outing' : 'Got It'}
-        secondaryAction={prompt.success ? 'Back' : undefined}
-        onPrimary={() => { setPrompt(p => ({ ...p, visible: false })); if (prompt.success && prompt.outingId) {
-          if (currentUserUid) navigation.replace('SharedItem', { kind: 'outing', id: prompt.outingId });
-          else navigation.replace('OutingDetails', { outingId: prompt.outingId });
-        } }}
-        onSecondary={prompt.success ? () => { setPrompt(p => ({ ...p, visible: false })); navigation.goBack(); } : undefined}
-        onClose={() => { setPrompt(p => ({ ...p, visible: false })); if (prompt.success) navigation.goBack(); }} />
+        primaryAction="OK"
+        onPrimary={() => setPrompt(p => ({ ...p, visible: false }))}
+        onClose={() => setPrompt(p => ({ ...p, visible: false }))} />
     </View>
   );
 }

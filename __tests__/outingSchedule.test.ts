@@ -1,5 +1,5 @@
-import { outingVenue, venueWithPin } from '../src/services/outingVenue';
-import { outingScheduleWindow, validNewOutingDate } from '../src/services/outingSchedule';
+import { outingVenue, venueError, venueMapsUrl, venueWithPin } from '../src/services/outingVenue';
+import { bookingMonths, outingScheduleWindow, validNewOutingDate } from '../src/services/outingSchedule';
 
 test('tomorrow and the whole last calendar day can be booked', () => {
   const today = new Date(2027, 7, 31, 13);
@@ -17,4 +17,24 @@ test('pinned venues preserve their name and open the exact coordinates', () => {
   expect(outingVenue(label)).toEqual({ label: 'River Park', query: '18.51012, 73.81012' });
   expect(venueWithPin(label, 0, 0)).toBe('River Park @ 0.00000, 0.00000');
   expect(outingVenue('123 Main St').query).toBe('123 Main St');
+});
+
+test('booking months start with the next eligible device-local day and stay in calendar order', () => {
+  const nov = bookingMonths(new Date(2026, 10, 26, 23, 55));
+  expect(nov.map(m => [m.getFullYear(), m.getMonth() + 1])).toEqual([
+    [2026,11], [2026,12], [2027,1], [2027,2], [2027,3], [2027,4], [2027,5],
+  ]);
+  expect(bookingMonths(new Date(2026,11,31))[0]).toEqual(new Date(2027,0,1));
+});
+
+test('Maps opens shared short links and place links directly, while addresses open a Maps search', () => {
+  const short = 'https://maps.app.goo.gl/AbCd123';
+  const place = 'https://www.google.com/maps/place/River+Park/@18.51,73.81,15z';
+  expect(venueError(short)).toBeNull();
+  expect(venueMapsUrl(short)).toBe(short);
+  expect(outingVenue(place).label).toBe('River Park');
+  expect(venueMapsUrl(place)).toBe(place);
+  expect(venueMapsUrl('10 Main St')).toBe('https://www.google.com/maps/search/?api=1&query=10%20Main%20St');
+  expect(venueError('https://maps.app.goo.gl.example.com/place')).toBeTruthy();
+  expect(venueError('javascript:alert(1)')).toBeTruthy();
 });

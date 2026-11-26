@@ -23,7 +23,7 @@ export const getComposerValidationError = ({
   
   if (selectedMediaKind && !selectedMediaUri) return 'Attached media is invalid.';
   if (composerMode === 'outing' && !selectedOutingId) return 'Select an outing to announce.';
-  if (composerMode === 'outing' && draft.trim().length > 500) return 'Keep caption under 500 characters.';
+  if (draft.trim().length > 500) return 'Keep caption under 500 characters.';
   
   return null;
 };

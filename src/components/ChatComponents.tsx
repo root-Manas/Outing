@@ -293,13 +293,12 @@ interface ThreadRowProps {
   pinned?: boolean;
   muted?: boolean;
   online?: boolean;
-  isGroup?: boolean;
   onPress: () => void;
   onLongPress?: () => void;
   t: any;
 }
 
-export const ThreadRow = React.memo(function ThreadRow({ name, avatar, preview, time, unreadCount, pinned, muted, online, isGroup, onPress, onLongPress, t }: ThreadRowProps) {
+export const ThreadRow = React.memo(function ThreadRow({ name, avatar, preview, time, unreadCount, pinned, muted, online, onPress, onLongPress, t }: ThreadRowProps) {
   return (
     <Pressable
       onPress={onPress}
@@ -312,7 +311,7 @@ export const ThreadRow = React.memo(function ThreadRow({ name, avatar, preview, 
         paddingVertical: 14,
       }}
     >
-      <ChatAvatar initials={isGroup ? 'GRP' : avatar} size={52} online={online} t={t} />
+      <ChatAvatar initials={avatar} size={52} online={online} t={t} />
 
       <View style={{ flex: 1 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 3 }}>

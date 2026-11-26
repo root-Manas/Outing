@@ -1,7 +1,9 @@
+import { canBrowseOuting } from '../services/outingDiscovery';
 import { create } from 'zustand';
 import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Activity } from '../data/catalog';
+import { approximatePostArea, type PostArea } from '../services/postMedia';
 import { supabase } from '../services/supabaseClient';
 import { withAuthRetry } from '../services/supabaseRequest';
 import { CountryCode, parsePhoneNumberFromString } from 'libphonenumber-js/min';
@@ -49,6 +51,7 @@ export type ChatRequestStatus = 'requested' | 'already' | 'blocked' | 'self' | '
 export type SendNoteStatus = 'sent' | 'already' | 'blocked' | 'self' | 'empty' | 'not_required';
 export type ChatMessageSyncStatus = 'sending' | 'sent' | 'failed';
 export type DirectMessageSendStatus =
+  | 'too_long'
   | 'sent'
   | 'empty'
   | 'conversation_not_found'
@@ -63,9 +66,9 @@ export type ChatMessageRetryStatus =
   | 'conversation_not_found'
   | 'group_not_found'
   | 'not_member';
-export type GroupMessageSendStatus = 'sent' | 'empty' | 'group_not_found' | 'not_member' | 'forbidden_user';
-export type ChatMessageUpdateStatus = 'updated' | 'empty' | 'not_found' | 'forbidden_user';
-export type ChatMessageDeleteStatus = 'deleted' | 'not_found' | 'forbidden_user';
+export type GroupMessageSendStatus = 'sent' | 'empty' | 'group_not_found' | 'not_member' | 'too_long' | 'forbidden_user';
+export type ChatMessageUpdateStatus = 'updated' | 'backend_error' | 'too_long' | 'empty' | 'not_found' | 'forbidden_user';
+export type ChatMessageDeleteStatus = 'deleted' | 'backend_error' | 'not_found' | 'forbidden_user';
 export type ChatReactionStatus = 'updated' | 'not_found' | 'forbidden_user';
 export type CreateChatGroupResult =
   | { status: 'created'; groupId: number; conversationId?: number }
@@ -75,6 +78,7 @@ export interface MessageAttachment {
   id: number;
   type: 'image' | 'video' | 'file' | 'voice';
   name: string;
+  area?: PostArea;
 }
 
 export interface EventItem {
@@ -123,6 +127,7 @@ export interface Post {
   mediaKind?: 'image' | 'video';
   outingId?: number;
   geoTagged?: boolean;
+  postArea?: PostArea;
   likedByUser?: boolean;
 }
 
@@ -379,8 +384,8 @@ interface AppState {
     options?: { replyToId?: number; attachments?: MessageAttachment[] },
   ) => GroupMessageSendStatus;
   retryMessage: (threadId: number, type: 'direct' | 'group', messageId: number) => ChatMessageRetryStatus;
-  editMessage: (threadId: number, type: 'direct' | 'group', messageId: number, text: string, userId?: number) => ChatMessageUpdateStatus;
-  deleteMessage: (threadId: number, type: 'direct' | 'group', messageId: number, userId?: number) => ChatMessageDeleteStatus;
+  editMessage: (threadId: number, type: 'direct' | 'group', messageId: number, text: string, userId?: number) => Promise<ChatMessageUpdateStatus>;
+  deleteMessage: (threadId: number, type: 'direct' | 'group', messageId: number, userId?: number) => Promise<ChatMessageDeleteStatus>;
   toggleMessageReaction: (
     threadId: number,
     type: 'direct' | 'group',
@@ -404,6 +409,7 @@ interface AppState {
   isPostSaved: (postId: number) => boolean;
   createPost: (post: Post) => Promise<boolean>;
   updatePost: (postId: number, text: string) => Promise<{ error: string | null }>;
+  deletePost: (postId: number) => Promise<boolean>;
   likePost: (postId: number) => boolean;
   addComment: (postId: number, text: string, replyToCommentId: number | null) => Promise<boolean>;
   fetchPostComments: (postId: number) => Promise<void>;
@@ -520,10 +526,12 @@ const normalizeChatMessageAttachments = (value: unknown): MessageAttachment[] | 
       const type: MessageAttachment['type'] = typeValue === 'image' || typeValue === 'video' || typeValue === 'voice' ? typeValue : 'file';
       const name = typeof (item as any).name === 'string' ? (item as any).name.trim() : '';
       if (!name) return null;
+      const area = type === 'image' && (item as any).area ? approximatePostArea((item as any).area) : undefined;
       return {
         id: Number.isFinite(rawId) ? rawId : index + 1,
         type,
         name,
+        ...(area ? { area } : {}),
       };
     })
     .filter((item): item is MessageAttachment => !!item);
@@ -552,7 +560,14 @@ const getChatMessageErrorReason = (error: unknown, fallback = 'Failed to send me
 };
 
 const threadMatchesId = <T extends { id: number; backendConversationId?: number }>(thread: T, threadId: number) =>
-  thread.id === threadId || thread.backendConversationId === threadId;
+  thread.id === threadId;
+
+function updateThreadMessage<T extends DirectConversation | ChatGroupThread>(threads: T[], threadId: number, messageId: number, patch: Partial<DirectMessage>): T[] {
+  return threads.map(thread => thread.id !== threadId ? thread : {
+    ...thread,
+    messages: thread.messages.map(item => item.id === messageId && !item.deleted ? { ...item, ...patch } : item),
+  });
+}
 
 const getRemoteChatMessageTimestamp = (row: any) => {
   const rawTimestamp = row?.updated_at || row?.created_at;
@@ -1265,7 +1280,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       date: payload.date,
       time: payload.time,
       location: payload.location,
-      attendees: 0,
+      attendees: 1,
       max: payload.max,
       visibility: payload.visibility,
       joinMode: payload.joinMode,
@@ -1280,6 +1295,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     payload.invitedUserIds.forEach((userId) => {
       outingParticipants[outingId][userId] = 'invited';
     });
+    outingParticipants[outingId][state.currentUserId] = 'confirmed';
 
     const newChatGroup: ChatGroupThread = {
       id: targetGroupId,
@@ -1478,10 +1494,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     const uid = resolveUserRef(state, userId);
     const outing = state.outings.find((o) => o.id === outingId);
     if (!outing) return false;
-    if (outing.visibility === 'public') return true;
-    if (outing.createdBy === uid) return true;
-    if (outing.invitedUserIds.includes(uid)) return true;
-    return state.outingParticipants[outingId]?.[uid] === 'confirmed';
+    return canBrowseOuting(outing, uid, state.outingParticipants[outingId]?.[uid]);
   },
 
   getPendingOutingRequests: (outingId) => {
@@ -1848,6 +1861,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     if (uid !== state.currentUserId) return 'forbidden_user';
     const content = text.trim();
     if (!content) return 'empty';
+    if (content.length > 2000) return 'too_long';
     const targetConversation = state.directConversations.find((conversation) => threadMatchesId(conversation, conversationId));
     if (!targetConversation) return 'conversation_not_found';
     if (!targetConversation.targetUserUid) return 'conversation_not_found';
@@ -2010,6 +2024,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     if (uid !== state.currentUserId) return 'forbidden_user';
     const content = text.trim();
     if (!content) return 'empty';
+    if (content.length > 2000) return 'too_long';
     const target = state.chatGroups.find((group) => threadMatchesId(group, groupId));
     if (!target) return 'group_not_found';
     if (!target.memberIds.includes(uid)) return 'not_member';
@@ -2239,131 +2254,52 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     return 'sent';
   },
 
-  editMessage: (threadId, type, messageId, text, userId) => {
+  editMessage: async (threadId, type, messageId, text, userId) => {
     const state = get();
-    const uid = userId || state.currentUserId;
-    const sessionUserId = state.session?.user?.id as string | undefined;
+    const uid = userId ?? state.currentUserId;
     if (uid !== state.currentUserId) return 'forbidden_user';
     const content = text.trim();
     if (!content) return 'empty';
-
-    if (type === 'direct') {
-      const target = state.directConversations.find((item) => threadMatchesId(item, threadId));
-      if (!target) return 'not_found';
-      const message = target.messages.find((item) => item.id === messageId);
-      if (!message || message.deleted || message.fromUserId !== uid) return 'not_found';
-      const updated = state.directConversations.map((conversation) => {
-        if (!threadMatchesId(conversation, threadId)) return conversation;
-        return {
-          ...conversation,
-          messages: conversation.messages.map((item) =>
-            item.id === messageId ? { ...item, text: content, edited: true } : item,
-          ),
-        };
-      });
-      set({ directConversations: updated });
-      if (sessionUserId) {
-        void (async () => {
-          try {
-            await editMyChatMessageWithFallback(messageId, content);
-            await get().syncChatData({ force: true });
-          } catch (error) {
-            console.warn('editMessage backend sync failed:', error);
-          }
-        })();
+    if (content.length > 2000) return 'too_long';
+    const thread = (type === 'direct' ? state.directConversations : state.chatGroups).find(item => item.id === threadId);
+    const message = thread?.messages.find(item => item.id === messageId);
+    if (!message || message.deleted || message.fromUserId !== uid || message.syncStatus === 'sending' || message.syncStatus === 'failed') return 'not_found';
+    const owner = state.session?.user?.id;
+    if (owner) {
+      try {
+        await editMyChatMessageWithFallback(messageId, content);
+      } catch {
+        return 'backend_error';
       }
-      return 'updated';
+      if (get().session?.user?.id !== owner) return 'forbidden_user';
     }
-
-    const target = state.chatGroups.find((item) => threadMatchesId(item, threadId));
-    if (!target) return 'not_found';
-    const message = target.messages.find((item) => item.id === messageId);
-    if (!message || message.deleted || message.fromUserId !== uid) return 'not_found';
-    const updated = state.chatGroups.map((group) => {
-      if (!threadMatchesId(group, threadId)) return group;
-      return {
-        ...group,
-        messages: group.messages.map((item) =>
-          item.id === messageId ? { ...item, text: content, edited: true } : item,
-        ),
-      };
-    });
-    set({ chatGroups: updated });
-    if (sessionUserId) {
-      void (async () => {
-        try {
-          await editMyChatMessageWithFallback(messageId, content);
-          await get().syncChatData({ force: true });
-        } catch (error) {
-          console.warn('editMessage backend sync failed:', error);
-        }
-      })();
-    }
+    const patch: Partial<DirectMessage> = { text: content, edited: true };
+    set(current => type === 'direct'
+      ? { directConversations: updateThreadMessage(current.directConversations, threadId, messageId, patch) }
+      : { chatGroups: updateThreadMessage(current.chatGroups, threadId, messageId, patch) });
     return 'updated';
   },
 
-  deleteMessage: (threadId, type, messageId, userId) => {
+  deleteMessage: async (threadId, type, messageId, userId) => {
     const state = get();
-    const uid = userId || state.currentUserId;
-    const sessionUserId = state.session?.user?.id as string | undefined;
+    const uid = userId ?? state.currentUserId;
     if (uid !== state.currentUserId) return 'forbidden_user';
-
-    if (type === 'direct') {
-      const target = state.directConversations.find((item) => threadMatchesId(item, threadId));
-      if (!target) return 'not_found';
-      const message = target.messages.find((item) => item.id === messageId);
-      if (!message || message.deleted || message.fromUserId !== uid) return 'not_found';
-      const updated = state.directConversations.map((conversation) => {
-        if (!threadMatchesId(conversation, threadId)) return conversation;
-        return {
-          ...conversation,
-          messages: conversation.messages.map((item) =>
-            item.id === messageId
-              ? { ...item, text: 'Message deleted', deleted: true, attachments: [], replyToId: undefined, reactions: {} }
-              : item,
-          ),
-        };
-      });
-      set({ directConversations: updated });
-      if (sessionUserId) {
-        void (async () => {
-          try {
-            await deleteMyChatMessageWithFallback(messageId);
-            await get().syncChatData({ force: true });
-          } catch (error) {
-            console.warn('deleteMessage backend sync failed:', error);
-          }
-        })();
+    const thread = (type === 'direct' ? state.directConversations : state.chatGroups).find(item => item.id === threadId);
+    const message = thread?.messages.find(item => item.id === messageId);
+    if (!message || message.deleted || message.fromUserId !== uid || message.syncStatus === 'sending' || message.syncStatus === 'failed') return 'not_found';
+    const owner = state.session?.user?.id;
+    if (owner) {
+      try {
+        await deleteMyChatMessageWithFallback(messageId);
+      } catch {
+        return 'backend_error';
       }
-      return 'deleted';
+      if (get().session?.user?.id !== owner) return 'forbidden_user';
     }
-
-    const target = state.chatGroups.find((item) => threadMatchesId(item, threadId));
-    if (!target) return 'not_found';
-    const message = target.messages.find((item) => item.id === messageId);
-    if (!message || message.deleted || message.fromUserId !== uid) return 'not_found';
-    const updated = state.chatGroups.map((group) => {
-      if (!threadMatchesId(group, threadId)) return group;
-      return {
-        ...group,
-        messages: group.messages.map((item) =>
-          item.id === messageId
-            ? { ...item, text: 'Message deleted', deleted: true, attachments: [], replyToId: undefined, reactions: {} }
-            : item,
-        ),
-      };
-    });
-    set({ chatGroups: updated });
-    if (sessionUserId) {
-      void (async () => {
-        try {
-          await deleteMyChatMessageWithFallback(messageId);
-          await get().syncChatData({ force: true });
-        } catch (error) {
-          console.warn('deleteMessage backend sync failed:', error);
-        }
-      })();
-    }
+    const patch: Partial<DirectMessage> = { text: 'Message deleted', deleted: true, attachments: [], replyToId: undefined, reactions: {} };
+    set(current => type === 'direct'
+      ? { directConversations: updateThreadMessage(current.directConversations, threadId, messageId, patch) }
+      : { chatGroups: updateThreadMessage(current.chatGroups, threadId, messageId, patch) });
     return 'deleted';
   },
 
@@ -2590,6 +2526,9 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   createPost: async (post) => {
     const sessionUserId = get().session?.user?.id;
+    if ((!post.text.trim() && !post.mediaUrl) || post.text.trim().length > 500 || !post.activity.trim()) return false;
+    if (sessionUserId && post.authorUserId && post.authorUserId !== sessionUserId) return false;
+    const area = post.geoTagged && post.postArea ? approximatePostArea(post.postArea) : undefined;
 
     if (!sessionUserId) {
       set((state) => ({
@@ -2615,6 +2554,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           media_url: post.mediaUrl,
           media_kind: post.mediaKind,
           location_name: post.location,
+          location: area ? `SRID=4326;POINT(${area.longitude} ${area.latitude})` : null,
         })
         .select('id, user_id, created_at')
         .single());
@@ -2644,10 +2584,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   updatePost: async (postId, text) => {
     const state = get();
     const trimmed = text.trim();
-    if (!trimmed) return { error: 'Post text cannot be empty.' };
-
     const post = state.posts.find((item) => item.id === postId);
     if (!post) return { error: 'Post not found.' };
+    if (!trimmed && !post.mediaUrl) return { error: 'Post text cannot be empty.' };
+    if (trimmed.length > 500 && trimmed.length > post.text.length) return { error: 'Keep the caption under 500 characters.' };
 
     const sessionUserId = state.session?.user?.id as string | undefined;
     const isOwner = sessionUserId
@@ -2679,6 +2619,28 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       }));
       return { error: error?.message || 'Unable to save post right now.' };
     }
+  },
+
+  deletePost: async (postId) => {
+    const state = get();
+    const uid = state.session?.user?.id;
+    const post = state.posts.find(item => item.id === postId);
+    if (!Number.isSafeInteger(postId) || postId <= 0 || !post || (uid ? post.authorUserId !== uid : post.user !== 'You')) return false;
+    if (uid) {
+      try {
+        const { error, data } = await withAuthRetry(() => supabase.from('posts').delete()
+          .eq('id', postId).eq('user_id', uid).select('id').maybeSingle());
+        if (error || !data || get().session?.user?.id !== uid) return false;
+      } catch { return false; }
+    }
+    set(current => {
+      const commentsByPost = { ...current.commentsByPost };
+      const likedPosts = { ...current.likedPosts };
+      delete commentsByPost[postId]; delete likedPosts[postId];
+      return { posts: current.posts.filter(item => item.id !== postId), commentsByPost, likedPosts,
+        savedPosts: current.savedPosts.filter(id => id !== postId) };
+    });
+    return true;
   },
 
   likePost: (postId) => {
@@ -3780,10 +3742,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
       try {
         const mergePublicOutings = async () => {
-          const { data: publicOutings, error: publicOutingsError } = await supabase.rpc('get_public_outings_v1', { p_limit: 200 });
+          const { data: publicOutings, error: publicOutingsError } = await supabase.rpc('get_public_outings_v2', { p_limit: 200 });
           if (revision !== accountRevision) return;
           if (publicOutingsError) {
-            console.warn('get_public_outings_v1 failed:', publicOutingsError.message);
+            console.warn('get_public_outings_v2 failed:', publicOutingsError.message);
             return;
           }
           const rows = Array.isArray(publicOutings) ? publicOutings : [];
@@ -3802,7 +3764,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
                 groupId: Number(o.group_id || 0),
                 ...schedule,
                 location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || 'TBD',
-                attendees: byId.get(Number(o.id))?.attendees || 0,
+                attendees: Number(o.attendance_count ?? byId.get(Number(o.id))?.attendees ?? 0),
                 max: Number(o.max_attendees || 0),
                 visibility: o.is_private ? 'private' : 'public',
                 joinMode: o.join_mode === 'host_review' ? 'host_review' : 'instant',
@@ -3910,7 +3872,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
               groupId: o.group_id || 0,
               ...schedule,
               location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || 'TBD',
-              attendees: attendanceMap[o.id] === 'confirmed' || attendanceMap[o.id] === 'attended' ? 1 : 0,
+              attendees: Number(o.attendance_count ?? state.outings.find(previous => previous.id === o.id)?.attendees ?? 0),
               max: o.max_attendees || 0,
               visibility: isPrivate ? 'private' : 'public',
               joinMode: normalizedJoinMode,

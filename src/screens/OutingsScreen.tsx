@@ -13,9 +13,11 @@ import { useAppStore } from '../store/appStore';
 
 import { joinOuting, useOutingInvitations } from '../services/outingAttendance';
 import { outingScheduleWindow } from '../services/outingSchedule';
-import { outingLocationScore } from '../services/outingDiscovery';
+import { canBrowseOuting, outingLocationScore } from '../services/outingDiscovery';
 import { useOutingDistances } from '../services/useOutingDistances';
 import { useOutingClock } from '../services/useOutingClock';
+import { outingVenue } from '../services/outingVenue';
+import { useOutingOccupancy } from '../services/useOutingOccupancy';
 
 export function OutingsScreen({ navigation }: any) {
   const { t } = useTheme();
@@ -39,7 +41,6 @@ export function OutingsScreen({ navigation }: any) {
   const outings = useAppStore((s) => s.outings);
   const activityCatalog = useActivityCatalog(outings.map(item => item.activity));
   const outingParticipants = useAppStore((s) => s.outingParticipants);
-  const canSeeOuting = useAppStore((s) => s.canSeeOuting);
   const getOutingStatus = useAppStore((s) => s.getOutingStatus);
   const isUserInvited = useAppStore((s) => s.isUserInvited);
   const rsvpOuting = useAppStore((s) => s.rsvpOuting);
@@ -52,13 +53,14 @@ export function OutingsScreen({ navigation }: any) {
   const profile = useAppStore(s => s.profile);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const upcoming = useMemo(() => outings.filter(o => new Date(o.date + 'T' + o.time).getTime() >= now
-    && (o.visibility === 'public' || invitations.has(o.id) || canSeeOuting(o.id, currentUserId))),
-    [outings, now, invitations, canSeeOuting, currentUserId, outingParticipants]);
+    && (invitations.has(o.id) || canBrowseOuting(o, currentUserId, outingParticipants[o.id]?.[currentUserId]))),
+    [outings, now, invitations, currentUserId, outingParticipants]);
   const distanceIds = useMemo(() => upcoming.slice().sort((a, b) =>
     a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.id - b.id
   ).slice(0, 200).map(o => o.id).join(','), [upcoming]);
   const locationKey = owner ? JSON.stringify([owner, profile.latitude, profile.longitude, distanceIds, refreshVersion]) : '';
   const distances = useOutingDistances(locationKey, distanceIds, viewMode === 'for_you');
+  useOutingOccupancy(distanceIds);
 
   const [consentVisible, setConsentVisible] = useState(false);
   const [pendingOutingId, setPendingOutingId] = useState<number | null>(null);
@@ -312,7 +314,7 @@ export function OutingsScreen({ navigation }: any) {
                         <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', alignItems: 'center' }}>
                           <View style={{ flex: 1 }}>
                             <Sans size={10} color={t.textDim} style={{ textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 }}>Location</Sans>
-                            <Sans size={13} weight="500" color={t.text} numberOfLines={1}>{outing.location}{viewMode === 'for_you' && distances.has(outing.id) ? ' · ' + (distances.get(outing.id)! / 1000).toFixed(1) + ' km' : ''}</Sans>
+                            <Sans size={13} weight="500" color={t.text} numberOfLines={1}>{outingVenue(outing.location).label}{viewMode === 'for_you' && distances.has(outing.id) ? ' · ' + (distances.get(outing.id)! / 1000).toFixed(1) + ' km' : ''}</Sans>
                           </View>
                         </View>
 

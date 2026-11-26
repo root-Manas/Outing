@@ -1,3 +1,10 @@
+import type { Outing } from '../store/appStore';
+
+export function canBrowseOuting(outing: Outing, viewer: number, attendance?: string) {
+  return outing.visibility === 'public' || outing.createdBy === viewer ||
+    outing.invitedUserIds.includes(viewer) || attendance === 'confirmed';
+}
+
 export function outingLocationScore(city: string, venue: string, distanceM?: number, radiusKm = 10): number {
   if (distanceM !== undefined && Number.isFinite(distanceM) && distanceM >= 0) {
     const radius = Math.max(1, radiusKm) * 1000;

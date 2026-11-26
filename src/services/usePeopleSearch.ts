@@ -14,9 +14,9 @@ interface SearchPerson {
 
 const peopleSearchInFlight = new Map<string, Promise<SearchPerson[]>>();
 
-export function usePeopleSearch(query: string, userUid?: string | null) {
+export function usePeopleSearch(query: string, userUid?: string | null, reload = 0) {
   const normalized = query.trim().toLowerCase();
-  const cacheKey = JSON.stringify([userUid, normalized]);
+  const cacheKey = JSON.stringify([userUid, normalized, reload]);
   const [peopleError, setPeopleError] = useState('');
   const [peopleResults, setPeopleResults] = useState<SearchPerson[]>([]);
   const [peopleLoading, setPeopleLoading] = useState(false);

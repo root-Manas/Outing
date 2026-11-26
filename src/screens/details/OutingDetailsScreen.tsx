@@ -1,5 +1,6 @@
 import { OutingVenueInput } from '../../components/OutingVenueInput';
-import { outingVenue } from '../../services/outingVenue';
+import { outingVenue, venueError, venueMapsUrl } from '../../services/outingVenue';
+import { validNewOutingDate } from '../../services/outingSchedule';
 import { shareContent } from '../../services/shareContent';
 import { useActivityCatalog } from '../../services/activityService';
 import React, { useEffect, useState } from 'react';
@@ -16,6 +17,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { supabase } from '../../services/supabaseClient';
 import { joinOuting, useOutingInvitations } from '../../services/outingAttendance';
 import { useOutingClock } from '../../services/useOutingClock';
+import { useOutingOccupancy } from '../../services/useOutingOccupancy';
 import { useAppStore, type Outing } from '../../store/appStore';
 
 export function OutingDetailsScreen({ navigation, route }: any) {
@@ -24,6 +26,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const invitations = useOutingInvitations();
   const sessionUid = useAppStore(s => s.session?.user?.id);
   const { outingId } = route.params || {};
+  useOutingOccupancy(outingId ? String(outingId) : '');
 
   const currentUserId = useAppStore((s) => s.currentUserId);
   const currentUserUid = useAppStore((s) => s.currentUserUid);
@@ -237,9 +240,15 @@ export function OutingDetailsScreen({ navigation, route }: any) {
       setNotice('Please complete all required fields.');
       return;
     }
+    const invalidVenue = venueError(location);
+    if (invalidVenue) { setNotice(invalidVenue); return; }
     const invalidField = [Validation.outingTitle(title), Validation.outingDate(editDate, editTime), Validation.maxAttendees(max)].find(result => !result.isValid);
     if (invalidField?.error) {
       setNotice(invalidField.error);
+      return;
+    }
+    if (editDate !== outing.date && !validNewOutingDate(new Date(`${editDate}T${editTime}`))) {
+      setNotice('Choose a date from tomorrow through six months ahead.');
       return;
     }
     if (!Number.isInteger(max) || max < outing.attendees) {
@@ -329,7 +338,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
             <Sans size={14} weight="600" color={t.text}>{outing.location && outing.location !== 'TBD' ? outingVenue(outing.location).label : 'Venue to be announced'}</Sans>
             {outing.location && outing.location !== 'TBD' ? (
               <Pressable accessibilityRole="link" onPress={() => {
-                void Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(outingVenue(outing.location).query)}`)
+                void Linking.openURL(venueMapsUrl(outing.location))
                   .catch(() => setNotice('Maps could not open. You can search for the venue by name.'));
               }} style={{ minHeight: 44, justifyContent: 'center' }}>
                 <Sans size={13} weight="700" color={t.accent}>Open in Maps ↗</Sans>
@@ -465,7 +474,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
                   {consentChecked ? <Text style={{ color: t.bg, fontSize: 14 }}>✓</Text> : null}
                 </View>
                 <Sans size={13} color={t.textSub} style={{ flex: 1, lineHeight: 20 }}>
-                  Confirm joining {outing.title} at {outing.location}.
+                  Confirm joining {outing.title} at {outingVenue(outing.location).label}.
                 </Sans>
               </Pressable>
               <View style={{ flexDirection: 'row', gap: sp.sm }}>

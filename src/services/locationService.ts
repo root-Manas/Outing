@@ -54,19 +54,19 @@ async function getCurrentPosition(): Promise<GeoPosition> {
     geolocation.setRNConfiguration({ skipPermissionRequests: true, locationProvider: 'android' });
   }
   const read = (highAccuracy: boolean) => new Promise<GeoPosition>((resolve, reject) => {
-    const timeout = highAccuracy ? 9000 : 6000;
+    const timeout = highAccuracy ? 6500 : 2500;
     const timer = setTimeout(() => reject(new Error('Location timed out. Check that device location is switched on, then retry.')), timeout + 500);
     geolocation.getCurrentPosition(
       position => { clearTimeout(timer); resolve(position); },
       error => { clearTimeout(timer); reject(error); },
-      { enableHighAccuracy: highAccuracy, timeout, maximumAge: 60_000 },
+      { enableHighAccuracy: highAccuracy, timeout, maximumAge: highAccuracy ? 60_000 : 120_000 },
     );
   });
-  if (precise) {
-    try { return await read(true); }
-    catch (error) { if ((error as { code?: number }).code === 1) throw error; }
+  try { return await read(false); }
+  catch (error) {
+    if (!precise || (error as { code?: number }).code === 1) throw error;
+    return read(true);
   }
-  return read(false);
 }
 
 export async function getCurrentCoordinates(): Promise<Coordinates> {
@@ -77,7 +77,7 @@ export async function getCurrentCoordinates(): Promise<Coordinates> {
 async function reverseGeocode(latitude: number, longitude: number): Promise<string> {
   const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(latitude))}&lon=${encodeURIComponent(String(longitude))}&zoom=10&addressdetails=1`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3500);
+  const timer = setTimeout(() => controller.abort(), 1800);
   try {
     const response = await fetch(url, {
       signal: controller.signal,
@@ -101,14 +101,18 @@ async function reverseGeocode(latitude: number, longitude: number): Promise<stri
  * IMPORTANT: This function assumes the OS permission is already granted.
  * The PermissionGate UI flow should be handled before calling this.
  */
-export async function getResolvedCurrentLocation(fallbackCity?: string): Promise<ResolvedLocation> {
+export async function getResolvedCurrentLocation(fallbackCity?: string, onCoordinates?: (fix: Coordinates) => void): Promise<ResolvedLocation> {
   // Return cache if fresh
   const cached = getCachedLocation();
-  if (cached) return cached;
+  if (cached) {
+    onCoordinates?.(cached);
+    return cached;
+  }
 
   const position = await getCurrentPosition();
   const latitude = position.coords.latitude;
   const longitude = position.coords.longitude;
+  onCoordinates?.({ latitude, longitude });
 
   let city = '';
   try {

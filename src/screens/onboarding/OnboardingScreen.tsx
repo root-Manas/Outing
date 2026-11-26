@@ -1,12 +1,11 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, ScrollView, Pressable } from 'react-native';
+import { View, ScrollView, Pressable, Linking } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { NeoBtn } from '../../components/NeoBtn';
 import { ActivityBubblePicker } from '../../components/ActivityBubblePicker';
 import { NeoInput } from '../../components/NeoInput';
 import { Syne, Sans } from '../../components/Wordmark';
 import { SLabel } from '../../components/SLabel';
-import { PermissionGate } from '../../components/PermissionGate';
 import { useAppStore } from '../../store/appStore';
 import { writeProfileEdits } from '../../services/profileService';
 import { Validation } from '../../services/validation';
@@ -54,7 +53,8 @@ export function OnboardingScreen() {
   const [countryDropdownOpen, setCountryDropdownOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [locationError, setLocationError] = useState<string | null>(null);
-  const [locationGateVisible, setLocationGateVisible] = useState(false);
+  const locating = useRef(false);
+  const locationResult = useRef<ReturnType<typeof getResolvedCurrentLocation> | null>(null);
   const [locationGateSettings, setLocationGateSettings] = useState(false);
 
   const signUpWithEmailPassword = useAppStore((s) => s.signUpWithEmailPassword);
@@ -62,10 +62,8 @@ export function OnboardingScreen() {
   const isUsernameAvailable = useAppStore((s) => s.isUsernameAvailable);
   const getProfile = useAppStore((s) => s.getProfile);
   const setOnboardingComplete = useAppStore((s) => s.setOnboardingComplete);
-  const shouldShowPermissionPrompt = useAppStore((s) => s.shouldShowPermissionPrompt);
   const setPermissionGranted = useAppStore((s) => s.setPermissionGranted);
   const setPermissionDenied = useAppStore((s) => s.setPermissionDenied);
-  const profileCity = useAppStore((s) => s.profile.city);
 
   const set = (k: string, v: any) => setForm((f) => ({ ...f, [k]: v }));
   const next = () => { setError(null); setStep((s) => s + 1); };
@@ -86,7 +84,7 @@ export function OnboardingScreen() {
   const getResumeStepFromProfile = useCallback(() => {
     const profile = getProfile();
     const hasIdentity = !!profile.mobile && !!profile.username && typeof profile.age === 'number' && !!profile.gender;
-    const hasLocation = !!profile.city && profile.city.trim().length >= 2;
+    const hasLocation = (Number.isFinite(profile.latitude) && Number.isFinite(profile.longitude)) || !!profile.city?.trim();
     const hasInterests = (profile.activities || []).length > 0;
     if (!hasIdentity) return 3;
     if (!hasLocation) return 4;
@@ -94,66 +92,40 @@ export function OnboardingScreen() {
     return null;
   }, [getProfile]);
 
-  const fetchGpsLocation = useCallback(async () => {
+  const locate = useCallback(async (requestPermission: boolean) => {
+    if (locating.current) return;
+    locating.current = true;
     setIsResolvingLocation(true);
     setLocationError(null);
     try {
-      const resolved = await getResolvedCurrentLocation(profileCity);
-      setForm((prev) => ({
-        ...prev,
-        city: resolved.city || prev.city,
-        latitude: resolved.latitude,
-        longitude: resolved.longitude,
-      }));
-    } catch (e: any) {
-      setLocationError(e?.message || 'Unable to fetch GPS location.');
+      let status = await checkLocationPermissionSilent();
+      if (status !== 'granted' && requestPermission) status = await requestLocationPermissionOS();
+      if (status !== 'granted') {
+        setLocationGateSettings(status === 'blocked');
+        if (requestPermission) {
+          setPermissionDenied('location');
+          setLocationError('Allow location access to continue.');
+        }
+        return;
+      }
+      setPermissionGranted('location');
+      setLocationGateSettings(false);
+      locationResult.current = getResolvedCurrentLocation(undefined, coords => {
+        setForm(prev => ({ ...prev, city: '', ...coords }));
+      });
+      const fix = await locationResult.current;
+      setForm(prev => ({ ...prev, ...fix }));
+    } catch {
+      setLocationError('No location fix yet. Check that device location is on and retry.');
     } finally {
+      locating.current = false;
       setIsResolvingLocation(false);
     }
-  }, [profileCity]);
-
-  const handleLocationPermissionFlow = useCallback(async (userRequested = false) => {
-    // 1. Check if OS permission is already granted (silent)
-    const currentStatus = await checkLocationPermissionSilent();
-    if (currentStatus === 'granted') {
-      setPermissionGranted('location');
-      await fetchGpsLocation();
-      return;
-    }
-    // 2. Check if we should show our pre-prompt gate
-    if (userRequested || shouldShowPermissionPrompt('location')) {
-      setLocationGateSettings(false);
-      setLocationGateVisible(true);
-      return;
-    }
-    // 3. Cooldown not expired — just let the user type manually
-  }, [fetchGpsLocation, setPermissionGranted, shouldShowPermissionPrompt]);
-
-  const handleLocationGateAllow = async () => {
-    setLocationGateVisible(false);
-    const result = await requestLocationPermissionOS();
-    if (result === 'granted') {
-      setPermissionGranted('location');
-      await fetchGpsLocation();
-    } else if (result === 'blocked') {
-      setPermissionDenied('location');
-      setLocationGateSettings(true);
-      setLocationGateVisible(true);
-    } else {
-      setPermissionDenied('location');
-    }
-  };
-
-  const handleLocationGateDeny = () => {
-    setLocationGateVisible(false);
-    setPermissionDenied('location');
-  };
+  }, [setPermissionGranted, setPermissionDenied]);
 
   useEffect(() => {
-    if (step === 4 && (form.latitude == null || form.longitude == null)) {
-      void handleLocationPermissionFlow();
-    }
-  }, [step, form.latitude, form.longitude, handleLocationPermissionFlow]);
+    if (step === 4 && form.latitude == null) void locate(false);
+  }, [step, form.latitude, locate]);
 
   /* ── Auth handlers ─────────────────────────────── */
   const handleSignUp = async () => {
@@ -275,13 +247,25 @@ export function OnboardingScreen() {
   };
 
   const saveLocation = async () => {
+    if (isSending || !Number.isFinite(form.latitude) || !Number.isFinite(form.longitude)) return;
+    const owner = useAppStore.getState().session?.user?.id || '';
+    const lookup = locationResult.current;
     setIsSending(true);
-    const saveError = await writeProfileEdits(useAppStore.getState().session?.user?.id || '', {
-      city: form.city.trim(), latitude: form.latitude, longitude: form.longitude,
+    const saveError = await writeProfileEdits(owner, {
+      ...(form.city ? { city: form.city.trim() } : {}), latitude: form.latitude, longitude: form.longitude,
     });
     setIsSending(false);
     if (saveError) setError(saveError);
-    else next();
+    else {
+      next();
+      // A city name can arrive after Continue, especially on a slow connection.
+      if (!form.city && lookup) void lookup.then(fix => {
+        const { profile, session } = useAppStore.getState();
+        if (fix.city && session?.user.id === owner && profile.latitude === fix.latitude && profile.longitude === fix.longitude) {
+          return writeProfileEdits(owner, { city: fix.city });
+        }
+      }).catch(() => {});
+    }
   };
   const saveInterests = async () => {
     const owner = useAppStore.getState().session?.user?.id;
@@ -526,36 +510,18 @@ export function OnboardingScreen() {
   /* ═══════════════════════════════════════════════════════════════ */
   const renderContactLoc = () => {
     const hasCurrentLocation = typeof form.latitude === 'number' && typeof form.longitude === 'number';
-    const hasTypedLocation = form.city.trim().length >= 2;
     return (
-      <View style={{ padding: 24, paddingTop: 40 }}>
-        <Syne size={32} style={{ color: t.text, marginBottom: 8 }}>Where are{'\n'}you based?</Syne>
-        <Sans size={14} color={t.textMute} style={{ marginBottom: 28, lineHeight: 23 }}>You can use your live location or enter it manually.</Sans>
-
+      <View style={{ padding: 24, paddingTop: 40, gap: 18 }}>
+        <Syne size={32} style={{ color: t.text }}>Your location</Syne>
         {errorBanner}
-        <SLabel>Location</SLabel>
-        <NeoInput value={form.city} onChangeText={(v) => set('city', v)} placeholder="City or neighborhood" />
-        {hasCurrentLocation ? (
-          <Sans size={11} color={t.textDim} style={{ marginTop: 6 }}>
-            Device location captured. {hasTypedLocation ? '' : 'Enter your city to continue.'}
-          </Sans>
-        ) : null}
-        {locationError ? <Sans size={11} color={t.danger} style={{ marginTop: 6 }}>{locationError}</Sans> : null}
-
-        <View style={{ height: 12 }} />
-        <NeoBtn full onPress={() => { void handleLocationPermissionFlow(true); }} disabled={isResolvingLocation}>
-          {isResolvingLocation ? 'Finding your location...' : 'Use Current Location'}
-        </NeoBtn>
-
-        <View style={{ height: 14 }} />
-        <View style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, paddingHorizontal: 16, paddingVertical: 15 }}>
-          <Sans size={12} color={t.textDim}>
-            We store both your written location and precise coordinates (when available) for better discovery.
-          </Sans>
-        </View>
-
-        <View style={{ height: 32 }} />
-        <NeoBtn full onPress={saveLocation} disabled={isSending || !hasTypedLocation}>{isSending ? "Saving..." : "Continue →"}</NeoBtn>
+        {hasCurrentLocation && <Sans size={18} color={t.text}>{form.city || 'Device location found'}</Sans>}
+        {locationError && <Sans size={14} color={t.danger}>{locationError}</Sans>}
+        {locationGateSettings && <NeoBtn full onPress={() => { void Linking.openSettings(); }}>Open settings</NeoBtn>}
+        {hasCurrentLocation
+          ? <NeoBtn full onPress={saveLocation} disabled={isSending}>{isSending ? 'Saving…' : 'Continue →'}</NeoBtn>
+          : <NeoBtn full disabled={isResolvingLocation} onPress={() => { void locate(true); }}>
+              {isResolvingLocation ? 'Locating…' : locationGateSettings ? 'Check again' : 'Use device location'}
+            </NeoBtn>}
       </View>
     );
   };
@@ -593,13 +559,7 @@ export function OnboardingScreen() {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       {step > 0 && progressBar}
       {steps[step]()}
-      <PermissionGate
-        visible={locationGateVisible}
-        type="location"
-        settingsMode={locationGateSettings}
-        onAllow={handleLocationGateAllow}
-        onDeny={handleLocationGateDeny}
-      />
+
     </View>
   );
 }

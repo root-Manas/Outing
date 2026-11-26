@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
-type Preference = 'pinned' | 'archived' | 'muted';
+type Preference = 'pinned' | 'muted';
 type ThreadPreferences = Partial<Record<Preference, boolean>>;
 type PreferencesByThread = Record<string, ThreadPreferences>;
 
