@@ -1,20 +1,30 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import Video from 'react-native-video';
+import { BoundedVideo } from './BoundedVideo';
 import { FeedGlyph } from './FeedGlyph';
 import { Sans } from './Wordmark';
 
-export function FeedVideo({ uri, active, onOpen }: { uri: string; active: boolean; onOpen?: () => void }) {
+export function FeedVideo({ uri, active, onActivate }: { uri: string; active: boolean; onActivate?: () => void }) {
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(true);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const togglePlayback = () => setPaused(value => !value);
+  if (!active) {
+    return (
+      <View style={styles.frame}>
+        {onActivate ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Play this video" onPress={() => { setPaused(false); onActivate(); }} style={styles.control}>
+            <FeedGlyph name="play" size={22} color="#fff" filled />
+          </Pressable>
+        ) : <FeedGlyph name="play" size={22} color="#fff" filled />}
+      </View>
+    );
+  }
   return (
-    <View style={{ width: '100%', aspectRatio: 1, backgroundColor: '#151619', justifyContent: 'center', alignItems: 'center' }}>
-      <Video key={attempt} source={{ uri }} controls={false} paused={!active || paused || failed} muted={muted}
-        style={StyleSheet.absoluteFill} resizeMode="contain" repeat playInBackground={false}
-        playWhenInactive={false} onError={() => setFailed(true)} />
+    <View style={styles.frame}>
+      <BoundedVideo key={attempt} uri={uri} controls={false} paused={paused || failed} muted={muted}
+        style={StyleSheet.absoluteFill} resizeMode="contain" repeat onError={() => setFailed(true)} />
       {failed ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Retry video" onPress={() => {
           setFailed(false); setAttempt(value => value + 1);
@@ -23,8 +33,8 @@ export function FeedVideo({ uri, active, onOpen }: { uri: string; active: boolea
         </Pressable>
       ) : (
         <>
-          <Pressable accessibilityRole="button" accessibilityLabel={onOpen ? 'Open post' : paused ? 'Play video' : 'Pause video'}
-            onPress={onOpen || togglePlayback} style={StyleSheet.absoluteFill} />
+          <Pressable accessibilityRole="button" accessibilityLabel={paused ? 'Play video' : 'Pause video'}
+            onPress={togglePlayback} style={StyleSheet.absoluteFill} />
           <View pointerEvents="box-none" style={styles.actions}>
             <Pressable accessibilityRole="button" accessibilityLabel={paused ? 'Play' : 'Pause'} onPress={togglePlayback} style={styles.control}>
               <FeedGlyph name={paused ? 'play' : 'pause'} size={16} color="#fff" filled={paused} />
@@ -40,6 +50,7 @@ export function FeedVideo({ uri, active, onOpen }: { uri: string; active: boolea
 }
 
 const styles = StyleSheet.create({
+  frame: { width: '100%', aspectRatio: 1, backgroundColor: '#151619', justifyContent: 'center', alignItems: 'center' },
   actions: { position: 'absolute', bottom: 8, left: 8, right: 8, flexDirection: 'row', justifyContent: 'space-between' },
   control: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#141517ac', alignItems: 'center', justifyContent: 'center' },
 });

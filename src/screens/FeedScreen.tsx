@@ -4,7 +4,7 @@ import { PlaceLink } from '../components/PlaceLink';
 import { StoryRail } from '../components/StoryRail';
 import { shareContent } from '../services/shareContent';
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { KeyboardAvoidingView, Platform, NativeModules, FlatList, Image, Modal, Pressable, ScrollView, Text, TextInput, View, ViewToken } from 'react-native';
+import { BackHandler, KeyboardAvoidingView, Platform, NativeModules, FlatList, Image, Modal, Pressable, ScrollView, Text, TextInput, View, ViewToken } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { useActivityCatalog } from '../services/activityService';
 import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
@@ -101,12 +101,16 @@ export function FeedScreen({ route, navigation }: any) {
   const [isPickingMedia, setIsPickingMedia] = useState(false);
   const [showFeedActivityPicker, setShowFeedActivityPicker] = useState(false);
 
-  const [commentVisible, setCommentVisible] = useState(false);
+  const feedRef = useRef<FlatList<Post>>(null);
+  const [rootLimit, setRootLimit] = useState(4);
+  const [loadingThread, setLoadingThread] = useState<number | null>(null);
+  const threadRequest = useRef(0);
   const [activePostId, setActivePostId] = useState<number | null>(null);
   const [commentDraft, setCommentDraft] = useState('');
   const [replyToCommentId, setReplyToCommentId] = useState<number | null>(null);
   const [commentSort, setCommentSort] = useState<CommentSort>('top');
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
+  const submittingReply = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [consentVisible, setConsentVisible] = useState(false);
   const [pendingOutingId, setPendingOutingId] = useState<number | null>(null);
@@ -130,6 +134,11 @@ export function FeedScreen({ route, navigation }: any) {
       navigation.setParams({ openComposer: false });
     }
   }, [navigation, route?.params?.openComposer]);
+
+  const consumeStoryRequest = useCallback(() => navigation.setParams({ openStory: false }), [navigation]);
+  useEffect(() => {
+    if (route?.params?.openStory) feedRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [route?.params?.openStory]);
 
   /* ── Helpers ───────────────────────────────────────── */
   const pushNotice = useCallback((text: string) => {
@@ -296,17 +305,32 @@ export function FeedScreen({ route, navigation }: any) {
 
   /* ── Comment logic ─────────────────────────────────── */
   const openComments = (postId: number) => {
-    setActivePostId(postId);
+    if (isSubmittingComment) return;
+    const request = ++threadRequest.current;
+    setActivePostId(activePostId === postId ? null : postId);
     setCommentDraft('');
     setReplyToCommentId(null);
+    setRootLimit(4);
     setCommentSort('top');
-    setCommentVisible(true);
-    void fetchPostComments(postId);
+    if (activePostId === postId) return;
+    setLoadingThread(postId);
+    void fetchPostComments(postId).finally(() => {
+      if (threadRequest.current === request) setLoadingThread(null);
+    });
   };
+  useEffect(() => {
+    if (!isFocused || activePostId == null) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!submittingReply.current) setActivePostId(null);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [isFocused, activePostId]);
   const submitComment = async () => {
-    if (!activePostId) return;
+    if (!activePostId || submittingReply.current) return;
     const v = Validation.commentText(commentDraft);
     if (!v.isValid) { pushNotice(v.error!); return; }
+    submittingReply.current = true;
     setIsSubmittingComment(true);
     try {
       const added = await addComment(activePostId, commentDraft.trim(), replyToCommentId);
@@ -320,6 +344,7 @@ export function FeedScreen({ route, navigation }: any) {
     } catch {
       pushNotice('Could not add your comment. Please retry.');
     } finally {
+      submittingReply.current = false;
       setIsSubmittingComment(false);
     }
   };
@@ -396,7 +421,7 @@ export function FeedScreen({ route, navigation }: any) {
     const score = c.score + vote;
     const kids = sortedChildren(c.id);
     return (
-      <View key={c.id} style={{ marginBottom: 6, marginLeft: Math.min(depth, 3) * 16, borderLeftWidth: depth > 0 ? 2 : 0, borderLeftColor: t.border, paddingLeft: depth > 0 ? 12 : 0 }}>
+      <View key={c.id} style={{ marginBottom: 6, marginLeft: depth > 0 && depth <= 3 ? 10 : 0, borderLeftWidth: depth > 0 ? 2 : 0, borderLeftColor: t.border, paddingLeft: depth > 0 ? 12 : 0 }}>
         <View style={{ paddingVertical: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
             <Syne size={12} style={{ color: t.text }}>{c.user}</Syne>
@@ -425,12 +450,12 @@ export function FeedScreen({ route, navigation }: any) {
     const likeCount = Math.max(0, post.likes || 0);
     const authorScreenId = post.authorUserId ? stableUserIdFromUuid(post.authorUserId) : null;
     const taggedOuting = post.outingId ? visibleOutings.find((o) => o.id === post.outingId) || null : null;
-    const openPost = () => navigation.navigate('PostDetails', { postId: post.id });
+    const expanded = activePostId === post.id;
     const openAuthor = () => {
-      if (isOwnPost) navigation.navigate('Main', { screen: 'MeTab' });
+      if (isOwnPost) navigation.navigate('MeTab');
       else if (post.authorUserId) navigation.navigate('UserDetails', { userUid: post.authorUserId, userId: authorScreenId });
     };
-    const playing = isFocused && activeVideoPostId === post.id && !composeVisible && !commentVisible && !consentVisible && !storyOpen;
+    const playing = isFocused && activeVideoPostId === post.id && !composeVisible && activePostId !== post.id && !consentVisible && !storyOpen;
 
     return (
       <View style={{ marginBottom: 18, backgroundColor: t.surface, borderRadius: 22, overflow: 'hidden', borderWidth: 1, borderColor: t.border }}>
@@ -438,7 +463,7 @@ export function FeedScreen({ route, navigation }: any) {
           <Pressable accessibilityRole="button" accessibilityLabel={`View ${post.user}'s profile`} onPress={openAuthor}
             disabled={!isOwnPost && !post.authorUserId}
             style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', backgroundColor: t.surfaceHigh, alignItems: 'center', justifyContent: 'center' }}>
-            {post.avatarUrl ? <Image source={{ uri: post.avatarUrl }} style={{ width: '100%', height: '100%' }} />
+            {post.avatarUrl ? <Image resizeMethod="resize" source={{ uri: post.avatarUrl }} style={{ width: '100%', height: '100%' }} />
               : <Syne size={13} style={{ color: t.text }}>{post.avatar}</Syne>}
           </Pressable>
           <View style={{ flex: 1, gap: 2 }}>
@@ -455,12 +480,10 @@ export function FeedScreen({ route, navigation }: any) {
         </View>
         {post.mediaUrl && (
           post.mediaKind === 'video' ?
-            <FeedVideo key={post.mediaUrl} uri={post.mediaUrl} active={playing} onOpen={openPost} /> :
-            <Pressable accessibilityRole="button" accessibilityLabel="Open photo post" onPress={openPost}>
-              <Image source={{ uri: post.mediaUrl }} style={{ width: '100%', aspectRatio: 1, backgroundColor: t.surfaceHigh }} resizeMode="cover" />
-            </Pressable>
+            <FeedVideo key={post.mediaUrl} uri={post.mediaUrl} active={playing} onActivate={() => { setActivePostId(null); setActiveVideoPostId(post.id); }} /> :
+            <Image resizeMethod="resize" accessibilityLabel={`Photo by ${post.user}`} source={{ uri: post.mediaUrl }} style={{ width: '100%', aspectRatio: 1, backgroundColor: t.surfaceHigh }} resizeMode="cover" />
         )}
-        {post.text ? <Pressable accessibilityRole="button" accessibilityLabel={`Open post: ${post.text}`} onPress={openPost}
+        {post.text ? <Pressable accessibilityRole="button" accessibilityLabel={`${expanded ? 'Collapse' : 'Expand'} replies: ${post.text}`} accessibilityState={{ expanded }} onPress={() => openComments(post.id)}
           style={{ paddingHorizontal: 16, paddingTop: post.mediaUrl ? 12 : 4, paddingBottom: 6 }}>
           <Sans size={post.mediaUrl ? 15 : 19} color={t.text} style={{ lineHeight: post.mediaUrl ? 22 : 28 }}>{post.text}</Sans>
         </Pressable> : null}
@@ -488,7 +511,7 @@ export function FeedScreen({ route, navigation }: any) {
             <FeedGlyph name="heart" color={isLiked ? t.accent : t.text} filled={!!isLiked} />
             <Sans size={13} color={t.textSub}>{likeCount}</Sans>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Open comments" onPress={() => openComments(post.id)} style={actionStyle}>
+          <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Collapse replies' : 'Show replies'} accessibilityState={{ expanded }} onPress={() => openComments(post.id)} style={actionStyle}>
             <FeedGlyph name="comment" color={t.text} /><Sans size={13} color={t.textSub}>{commentCount}</Sans>
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Share post" style={actionStyle}
@@ -501,6 +524,38 @@ export function FeedScreen({ route, navigation }: any) {
             <FeedGlyph name="bookmark" color={saved ? t.accent : t.text} filled={saved} />
           </Pressable>
         </View>
+        {expanded && (
+          <View style={{ borderTopWidth: 1, borderTopColor: t.border, padding: 14, gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Syne size={15} style={{ color: t.text }}>Replies</Syne>
+              {activeComments.length > 1 && <View style={{ flexDirection: 'row', gap: 6 }}>
+                {(['top', 'new'] as const).map(sort => (
+                  <Pressable key={sort} accessibilityRole="button" accessibilityState={{ selected: sort === commentSort }}
+                    onPress={() => setCommentSort(sort)} style={{ paddingHorizontal: 9, paddingVertical: 6 }}>
+                    <Sans size={12} weight="600" color={sort === commentSort ? t.accent : t.textMute}>{sort === 'top' ? 'Top' : 'New'}</Sans>
+                  </Pressable>
+                ))}
+              </View>}
+            </View>
+            {replyTarget && <Pressable accessibilityRole="button" accessibilityLabel="Cancel reply" onPress={() => setReplyToCommentId(null)}>
+              <Sans size={12} color={t.textMute}>Replying to {replyTarget.user} · Cancel</Sans>
+            </Pressable>}
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+              <TextInput accessibilityLabel="Write a reply" placeholder="Write a reply…" value={commentDraft}
+                onChangeText={setCommentDraft} placeholderTextColor={t.textMute} maxLength={300} multiline
+                style={{ flex: 1, borderRadius: 18, backgroundColor: t.surfaceHigh, color: t.text, fontFamily: 'DMSans_1', paddingHorizontal: 14, minHeight: 44, maxHeight: 110 }} />
+              <NeoBtn small invert disabled={isSubmittingComment || !commentDraft.trim()} onPress={submitComment}>{isSubmittingComment ? 'Sending…' : 'Send'}</NeoBtn>
+            </View>
+            {activeComments.length === 0 && loadingThread === post.id && <Sans size={12} color={t.textMute}>Loading replies…</Sans>}
+            {activeComments.length === 0 && loadingThread !== post.id && commentCount > 0 && <Pressable accessibilityRole="button" onPress={() => void fetchPostComments(post.id)}>
+              <Sans size={13} color={t.accent}>Retry loading replies</Sans>
+            </Pressable>}
+            {sortedChildren(null).slice(0, rootLimit).map(c => renderComment(c))}
+            {sortedChildren(null).length > rootLimit && <Pressable accessibilityRole="button" onPress={() => setRootLimit(limit => limit + 8)} style={{ paddingVertical: 8 }}>
+              <Sans size={13} color={t.accent}>Show more replies</Sans>
+            </Pressable>}
+          </View>
+        )}
       </View>
     );
   };
@@ -510,13 +565,12 @@ export function FeedScreen({ route, navigation }: any) {
   /* ═════════════════════════════════════════════════════════════════════ */
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <Header wordmark right={<Pressable accessibilityRole="button" accessibilityLabel="Create post"
-        onPress={() => setComposeVisible(true)} style={{ borderRadius: 24, backgroundColor: t.text, paddingHorizontal: 13,
-          minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-        <FeedGlyph name="add" size={16} color={t.bg} /><Sans size={13} weight="700" color={t.bg}>Post</Sans>
-      </Pressable>} />
+      <Header wordmark />
 
       <FlatList
+        ref={feedRef}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
         data={visiblePosts}
         keyExtractor={(post) => String(post.id)}
         renderItem={renderPostItem}
@@ -529,10 +583,10 @@ export function FeedScreen({ route, navigation }: any) {
         maxToRenderPerBatch={4}
         windowSize={5}
         ListHeaderComponent={<>
-          {session?.user?.id ? <StoryRail key={session.user.id} owner={session.user.id} onOverlayChange={setStoryOpen} /> : null}
+          {session?.user?.id ? <StoryRail key={session.user.id} owner={session.user.id} onOverlayChange={setStoryOpen} openPicker={!!route?.params?.openStory} onPickerOpened={consumeStoryRequest} /> : null}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 10, paddingBottom: 14 }}>
             {feedFilters.map(filter => <Pressable key={filter} accessibilityRole="button" accessibilityState={{ selected: filter === feedFilter }}
-              onPress={() => setFeedFilter(filter)} style={{ minHeight: 44, paddingHorizontal: 15, borderRadius: 22,
+              onPress={() => { if (filter !== feedFilter) { setActivePostId(null); setFeedFilter(filter); } }} style={{ minHeight: 44, paddingHorizontal: 15, borderRadius: 22,
                 justifyContent: 'center', backgroundColor: filter === feedFilter ? t.text : t.surfaceHigh }}>
               <Sans weight="700" size={13} color={filter === feedFilter ? t.bg : t.textSub}>{filter}</Sans>
             </Pressable>)}
@@ -830,56 +884,6 @@ export function FeedScreen({ route, navigation }: any) {
             />
           </KeyboardAvoidingView>
         </SafeAreaView>
-      </Modal>
-
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      {/*  COMMENTS MODAL                                                */}
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      <Modal visible={commentVisible} transparent animationType="slide" onRequestClose={() => setCommentVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: 48 }}>
-          <View style={{ paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <Syne size={18} style={{ color: t.text }}>Comments</Syne>
-              <Pressable onPress={() => setCommentVisible(false)} style={{ padding: 8 }}><Sans size={13} weight="700" color={t.text}>Close</Sans></Pressable>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 6 }}>
-              {(['top', 'new'] as CommentSort[]).map((m) => (
-                <Pressable key={m} onPress={() => setCommentSort(m)} style={{ paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderRadius: 18, borderColor: commentSort === m ? t.text : t.border, backgroundColor: commentSort === m ? t.text : 'transparent' }}>
-                  <Sans size={11} weight="700" color={commentSort === m ? t.bg : t.textSub}>{m === 'top' ? 'Top' : 'New'}</Sans>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-
-          <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 140 }}>
-            {sortedChildren(null).length === 0 ? (
-              <View style={{ alignItems: 'center', paddingVertical: 40 }}>
-                <Sans size={13} color={t.textDim}>No comments yet. Start the conversation.</Sans>
-              </View>
-            ) : null}
-            {sortedChildren(null).map((c) => renderComment(c))}
-          </ScrollView>
-
-          <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg, padding: 14, gap: 8 }}>
-            {replyTarget ? (
-              <View style={{ backgroundColor: t.surfaceHigh, paddingHorizontal: 10, paddingVertical: 8, flexDirection: 'row', justifyContent: 'space-between', borderWidth: 1, borderColor: t.border }}>
-                <Sans size={11} color={t.textSub}>Replying to {replyTarget.user}</Sans>
-                <Pressable onPress={() => setReplyToCommentId(null)}><Sans size={11} weight="700" color={t.textMute}>Clear</Sans></Pressable>
-              </View>
-            ) : null}
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <TextInput
-                value={commentDraft} onChangeText={setCommentDraft}
-                placeholder={replyTarget ? `Reply to ${replyTarget.user}...` : 'Write a comment...'}
-                placeholderTextColor={t.textDim} maxLength={300} multiline
-                style={{ flex: 1, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface, color: t.text, fontFamily: 'DMSans_1', paddingHorizontal: 14, paddingVertical: 10, minHeight: 44 }}
-              />
-              <NeoBtn small invert disabled={isSubmittingComment || !commentDraft.trim()} onPress={submitComment}>
-                {isSubmittingComment ? 'Sending…' : 'Send'}
-              </NeoBtn>
-            </View>
-          </View>
-        </View>
       </Modal>
 
       {/* ═══════════════════════════════════════════════════════════════ */}

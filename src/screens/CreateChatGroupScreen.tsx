@@ -60,7 +60,7 @@ export function CreateChatGroupScreen({ navigation }: any) {
         setNotice(createGroupNotice(result));
         return;
       }
-      navigation.popTo('Main', { screen: 'ChatTab', params: { groupId: result.groupId } });
+      navigation.replace('ChatThread', { groupId: result.groupId });
     } catch {
       setNotice('Could not create the group. Please retry.');
     } finally {

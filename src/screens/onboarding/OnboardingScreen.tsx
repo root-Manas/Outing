@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, ScrollView, Pressable, Linking } from 'react-native';
+import { View, ScrollView, Pressable, Linking, BackHandler } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { NeoBtn } from '../../components/NeoBtn';
 import { ActivityBubblePicker } from '../../components/ActivityBubblePicker';
@@ -67,10 +67,20 @@ export function OnboardingScreen() {
 
   const set = (k: string, v: any) => setForm((f) => ({ ...f, [k]: v }));
   const next = () => { setError(null); setStep((s) => s + 1); };
-  const back = () => {
+  const back = useCallback(() => {
     setError(null);
-    setStep(s => s === 3 && useAppStore.getState().session ? 99 : Math.max(0, s - 1));
-  };
+    setStep(s => s === 99 ? 0 : s === 3 && useAppStore.getState().session ? 99 : Math.max(0, s - 1));
+  }, []);
+
+  useEffect(() => {
+    if (!step) return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (countryDropdownOpen) setCountryDropdownOpen(false);
+      else if (!isSending && !isCheckingUsername) back();
+      return true;
+    });
+    return () => listener.remove();
+  }, [back, countryDropdownOpen, isCheckingUsername, isSending, step]);
 
   const toggleAct = (id: string) =>
     set('activities', form.activities.includes(id) ? form.activities.filter((x) => x !== id) : [...form.activities, id]);

@@ -65,7 +65,7 @@ export function PostDetailsScreen({ route, navigation }: any) {
     (!!session?.user?.id && post.authorUserId === session.user.id) || post.user === 'You';
 
   const openAuthor = () => {
-    if (isOwnPost) navigation.navigate('Main', { screen: 'MeTab' });
+    if (isOwnPost && session?.user.id) navigation.navigate('UserDetails', { userUid: session.user.id });
     else if (post.authorUserId) navigation.navigate('UserDetails', { userUid: post.authorUserId });
   };
 
@@ -109,7 +109,7 @@ export function PostDetailsScreen({ route, navigation }: any) {
               onPress={openAuthor} disabled={!isOwnPost && !post.authorUserId}
               style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
               {post.avatarUrl ? (
-                <Image source={{ uri: post.avatarUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                <Image resizeMethod="resize" source={{ uri: post.avatarUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
               ) : (
                 <Syne size={12} style={{ color: t.text }}>{post.avatar}</Syne>
               )}
@@ -147,7 +147,7 @@ export function PostDetailsScreen({ route, navigation }: any) {
                 <FeedVideo key={post.mediaUrl} uri={post.mediaUrl} active={isFocused && videoInView && !editVisible} />
               </View>
             ) : (
-              <Image source={{ uri: post.mediaUrl }} style={{ width: '100%', height: 280, backgroundColor: t.surfaceHigh }} resizeMode="cover" />
+              <Image resizeMethod="resize" source={{ uri: post.mediaUrl }} style={{ width: '100%', height: 280, backgroundColor: t.surfaceHigh }} resizeMode="cover" />
             )
           ) : null}
 

@@ -12,3 +12,6 @@ verify_jwt = false
 
 [functions.story-media]
 verify_jwt = false
+
+[functions.chat-media]
+verify_jwt = false

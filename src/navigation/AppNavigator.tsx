@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, Pressable, Modal, Keyboard, Platform, PanResponder, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -13,6 +13,7 @@ function BottomTabBar({ state, navigation }: any) {
   const { t } = useTheme();
   const insets = useSafeAreaInsets();
   const [createOpen, setCreateOpen] = useState(false);
+  const afterDismiss = useRef<(() => void) | null>(null);
   const [kbVisible, setKbVisible] = useState(false);
 
   useEffect(() => {
@@ -34,19 +35,17 @@ function BottomTabBar({ state, navigation }: any) {
 
   const closeCreate = () => setCreateOpen(false);
   const openCreateOuting = () => {
-    closeCreate();
     navigation.getParent()?.navigate('CreateOuting');
-  };
-  const openCreatePost = () => {
-    closeCreate();
-    navigation.navigate('FeedTab', { openComposer: true });
   };
   const activeTabName = tabs[state.index]?.name;
   const showFloatingCreate = activeTabName === 'OutingsTab' || activeTabName === 'FeedTab';
 
   const actionsByTab: Record<string, { label: string; run: () => void }[]> = {
     OutingsTab: [{ label: 'Create Outing', run: openCreateOuting }],
-    FeedTab: [{ label: 'Create Post', run: openCreatePost }],
+    FeedTab: [
+      { label: 'Post', run: () => navigation.navigate('FeedTab', { openComposer: true }) },
+      { label: 'Story', run: () => navigation.navigate('FeedTab', { openStory: true }) },
+    ],
     MeTab: [],
   };
   const activeActions = actionsByTab[activeTabName] || [];
@@ -61,13 +60,15 @@ function BottomTabBar({ state, navigation }: any) {
 
   return (
     <View style={{ position: 'relative', backgroundColor: t.bg }}>
-      <Modal visible={createOpen} transparent animationType="fade" onRequestClose={closeCreate}>
+      <Modal visible={createOpen} transparent animationType="fade" onRequestClose={closeCreate} onDismiss={() => { const run = afterDismiss.current; afterDismiss.current = null; run?.(); }}>
         <Pressable onPress={closeCreate} style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
           <Pressable
             onPress={(e) => e.stopPropagation()}
             style={{
               backgroundColor: t.bg,
-              borderTopWidth: 2,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              borderTopWidth: 1,
               borderTopColor: t.border,
               paddingHorizontal: 18,
               paddingTop: 18,
@@ -79,7 +80,11 @@ function BottomTabBar({ state, navigation }: any) {
               Create
             </Text>
             {activeActions.map((action) => (
-              <Pressable key={action.label} onPress={action.run} style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, paddingVertical: 14, paddingHorizontal: 14 }}>
+              <Pressable key={action.label} accessibilityRole="button" onPress={() => {
+                if (Platform.OS === 'ios') afterDismiss.current = action.run;
+                closeCreate();
+                if (Platform.OS !== 'ios') action.run();
+              }} style={{ backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.border, paddingVertical: 14, paddingHorizontal: 14 }}>
                 <Text style={{ fontFamily: 'Syne_0', fontSize: 14, color: t.text }}>{action.label}</Text>
               </Pressable>
             ))}
@@ -89,6 +94,7 @@ function BottomTabBar({ state, navigation }: any) {
 
       {showFloatingCreate ? (
         <Pressable
+          accessibilityRole="button" accessibilityLabel="Create"
           onPress={onFabPress}
           style={{
             position: 'absolute',
@@ -166,6 +172,7 @@ function MainTabsScreen() {
   return (
     <Tab.Navigator
       initialRouteName="OutingsTab"
+      backBehavior="fullHistory"
       screenLayout={({ navigation, children }) => <SwipeTab navigation={navigation}>{children}</SwipeTab>}
       tabBar={(props) => <BottomTabBar {...props} />}
       screenOptions={{ headerShown: false }}
@@ -189,6 +196,7 @@ export function AppNavigator() {
       gestureDirection: 'horizontal'
     }}>
       <Stack.Screen name="Main" component={MainTabsScreen} />
+      <Stack.Screen name="ChatThread" getComponent={() => require('../screens/ChatScreen').ChatScreen} />
       <Stack.Screen name="SharedItem" getComponent={() => require('../screens/details/SharedItemScreen').SharedItemScreen} />
       <Stack.Screen name="GroupDetails" getComponent={() => require('../screens/details/GroupDetailsScreen').GroupDetailsScreen} />
       <Stack.Screen name="OutingDetails" getComponent={() => require('../screens/details/OutingDetailsScreen').OutingDetailsScreen} />

@@ -169,6 +169,9 @@ export interface DirectConversation {
 }
 
 export interface ChatGroupThread {
+  hostUid?: string;
+  photoId?: number;
+  description?: string;
   memberNames?: Record<number, string>;
   id: number;
   name: string;
@@ -1985,6 +1988,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     const chatGroup: ChatGroupThread = {
       id: threadId,
       name: displayName,
+      hostUid: sessionUserId,
       memberIds: allMembers,
       memberUserUids: memberUserUids,
       backendGroupId,
@@ -3424,13 +3428,21 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
         const displayNames = new Map<string, string>();
         const groupNames = new Map<number, string>();
+        const groupDetails = new Map<number, { description?: string; photoId?: number; hostUid?: string }>();
         const participantsByConversation = new Map<number, string[]>();
         (participants || []).forEach((row: any) => {
           const convId = Number(row.conversation_id);
           const uid = String(row.user_id || '');
           if (!uid) return;
           if (row.display_name) displayNames.set(uid, row.display_name);
-          if (row.group_name) groupNames.set(convId, row.group_name);
+          if (row.group_name) {
+            groupNames.set(convId, row.group_name);
+            const details = groupDetails.get(convId) || {};
+            details.description = row.group_description || '';
+            details.photoId = Number(row.group_photo_id) || undefined;
+            if (row.group_owner) details.hostUid = uid;
+            groupDetails.set(convId, details);
+          }
           const existing = participantsByConversation.get(convId) || [];
           existing.push(uid);
           participantsByConversation.set(convId, existing);
@@ -3482,6 +3494,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             const mergedMessages = mergeChatMessages(serverMessages, localGroup?.messages || []);
             mappedGroups.push({
               id: backendGroupId || convId,
+              ...groupDetails.get(convId),
               name: groupNames.get(convId) || existingGroup?.name || localGroup?.name || `Group ${backendGroupId || convId}`,
               memberIds,
               memberNames: Object.fromEntries(conversationParticipants.filter(uid => displayNames.has(uid)).map(uid => [uid === sessionUserId ? state.currentUserId : stableUserIdFromUuid(uid), displayNames.get(uid)!])),

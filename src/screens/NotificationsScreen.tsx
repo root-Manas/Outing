@@ -67,7 +67,7 @@ export function NotificationsScreen({ navigation }: any) {
                   return;
                 }
                 const params = group ? { groupId: group.id } : direct ? { directId: direct.id } : { userUid: notification.actorUid };
-                navigation.navigate('Main', { screen: 'ChatTab', params });
+                navigation.navigate('ChatThread', params);
               } else if (notification.actorUid) {
                 navigation.navigate('UserDetails', { userUid: notification.actorUid });
               } else if (notification.userId) {

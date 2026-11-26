@@ -1,41 +1,38 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SET LOCAL search_path = public, extensions, pg_temp;
+SET LOCAL search_path=public,extensions,pg_temp;
+SELECT plan(13);
+CREATE TEMP TABLE people AS SELECT gen_random_uuid() AS sender, gen_random_uuid() AS recipient,gen_random_uuid() AS outsider;
+INSERT INTO auth.users(id,raw_user_meta_data) SELECT unnest(ARRAY[sender,recipient,outsider]),'{}'::jsonb FROM people;
+SELECT set_config('request.jwt.claim.sub',(SELECT sender::text FROM people),true);
+CREATE TEMP TABLE thread AS SELECT public.get_or_create_direct_conversation_v3(recipient) AS id FROM people;
+GRANT SELECT ON people,thread TO authenticated;
 
-SELECT plan(7);
-SELECT is((SELECT public FROM storage.buckets WHERE id = 'chat-documents'), false, 'document bucket is private');
-SELECT is((SELECT file_size_limit FROM storage.buckets WHERE id = 'chat-documents'), 8388608::bigint, 'document upload limit');
-
-CREATE TEMP TABLE document_users AS SELECT gen_random_uuid() AS sender, gen_random_uuid() AS recipient, gen_random_uuid() AS other_user;
-INSERT INTO auth.users(id,raw_user_meta_data) SELECT id,'{}'::jsonb FROM document_users f
-  CROSS JOIN LATERAL unnest(ARRAY[f.sender,f.recipient,f.other_user]) AS id;
-DO $$ BEGIN PERFORM set_config('request.jwt.claim.sub',(SELECT sender::text FROM document_users),true); END $$;
-CREATE TEMP TABLE document_chat AS SELECT public.get_or_create_direct_conversation_v3(recipient) AS id FROM document_users;
-GRANT SELECT ON document_users, document_chat TO authenticated;
+INSERT INTO storage.objects(bucket_id,name,owner_id) SELECT 'chat-documents',id::text || '/9',(SELECT sender::text FROM people) FROM thread;
+INSERT INTO storage.objects(bucket_id,name,owner_id) SELECT 'chat-photos',id::text || '/1',(SELECT sender::text FROM people) FROM thread;
+INSERT INTO storage.objects(bucket_id,name,user_metadata) SELECT 'chat-photos',id::text || '/2',jsonb_build_object('outing_sender',(SELECT sender FROM people),'outing_format','jpeg-v1') FROM thread;
 SET LOCAL ROLE authenticated;
-
-INSERT INTO storage.objects(bucket_id,name,owner_id)
- SELECT 'chat-documents',id::text || '/123',auth.uid()::text FROM document_chat;
-SELECT is((SELECT count(*) FROM storage.objects WHERE bucket_id='chat-documents' AND name=(SELECT id::text || '/123' FROM document_chat)),1::bigint,'member can upload a document for their chat');
-
-DO $$ BEGIN PERFORM set_config('request.jwt.claim.sub',(SELECT recipient::text FROM document_users),true); END $$;
-SELECT is((SELECT count(*) FROM storage.objects WHERE bucket_id='chat-documents' AND name=(SELECT id::text || '/123' FROM document_chat)),0::bigint,'recipient cannot read an unshared draft');
-
-DO $$ BEGIN
-  PERFORM set_config('request.jwt.claim.sub',(SELECT sender::text FROM document_users),true);
-  PERFORM public.send_chat_message_v3((SELECT id FROM document_chat),'Document',gen_random_uuid(),NULL,'[{"id":123,"type":"file","name":"report.pdf"}]'::jsonb);
-  PERFORM set_config('request.jwt.claim.sub',(SELECT recipient::text FROM document_users),true);
-END $$;
-SELECT is((SELECT count(*) FROM storage.objects WHERE bucket_id='chat-documents' AND name=(SELECT id::text || '/123' FROM document_chat)),1::bigint,'recipient can read a document attached to a message');
-DO $$ BEGIN PERFORM set_config('request.jwt.claim.sub',(SELECT other_user::text FROM document_users),true); END $$;
-SELECT is((SELECT count(*) FROM storage.objects WHERE bucket_id='chat-documents' AND name=(SELECT id::text || '/123' FROM document_chat)),0::bigint,'a nonparticipant cannot read the document');
-
-DO $$ BEGIN
-  PERFORM set_config('request.jwt.claim.sub',(SELECT sender::text FROM document_users),true);
-  PERFORM public.delete_my_chat_message_v1((SELECT id FROM public.messages WHERE conversation_id=(SELECT id FROM document_chat)));
-  PERFORM set_config('request.jwt.claim.sub',(SELECT recipient::text FROM document_users),true);
-END $$;
-SELECT is((SELECT count(*) FROM storage.objects WHERE bucket_id='chat-documents' AND name=(SELECT id::text || '/123' FROM document_chat)),0::bigint,'deleting the message removes recipient access');
+SELECT throws_ok($$INSERT INTO storage.objects(bucket_id,name,owner_id) SELECT 'chat-documents',id::text || '/3',auth.uid()::text FROM thread$$,
+  '42501',NULL,'old clients cannot upload documents');
+SELECT throws_ok($$INSERT INTO storage.objects(bucket_id,name,owner_id,user_metadata) SELECT 'chat-photos',id::text || '/4',auth.uid()::text,'{"outing_format":"jpeg-v1"}' FROM thread$$,
+  '42501',NULL,'direct uploads including forged checks cannot publish photos');
+SELECT throws_ok($$SELECT public.send_chat_message_v3((SELECT id FROM thread),'Document',gen_random_uuid(),NULL,'[{"type":"file","id":9,"name":"file.pdf"}]'::jsonb)$$,
+  '23514',NULL,'cannot send new document attachments');
+SELECT is((SELECT count(*) FROM storage.objects WHERE bucket_id='chat-documents' AND name=(SELECT id::text || '/9' FROM thread)),0::bigint,'old document bytes are unavailable');
+SELECT is((SELECT count(*) FROM storage.objects WHERE bucket_id='chat-photos' AND name=(SELECT id::text || '/1' FROM thread)),0::bigint,'legacy raw photo is withheld even from its uploader');
+SELECT ok(public.can_rebuild_legacy_chat_photo_v1((SELECT id FROM thread),1),'sender can request a legacy photo rebuild');
+SELECT is((SELECT count(*) FROM storage.objects WHERE bucket_id='chat-photos' AND name=(SELECT id::text || '/2' FROM thread)),1::bigint,'sender sees their processed upload');
+SELECT set_config('request.jwt.claim.sub',(SELECT recipient::text FROM people),true);
+SELECT ok(NOT public.can_rebuild_legacy_chat_photo_v1((SELECT id FROM thread),1),'recipient cannot rebuild an unsent photo');
+SELECT is((SELECT count(*) FROM storage.objects WHERE bucket_id='chat-photos' AND name=(SELECT id::text || '/2' FROM thread)),0::bigint,'recipient cannot read processed drafts');
+SELECT set_config('request.jwt.claim.sub',(SELECT sender::text FROM people),true);
+SELECT public.send_chat_message_v3((SELECT id FROM thread),'Photos',gen_random_uuid(),NULL,'[{"type":"image","id":1,"name":"legacy.jpg"},{"type":"image","id":2,"name":"photo.jpg"}]'::jsonb);
+SELECT set_config('request.jwt.claim.sub',(SELECT recipient::text FROM people),true);
+SELECT is((SELECT count(*) FROM storage.objects WHERE bucket_id='chat-photos' AND name=(SELECT id::text || '/2' FROM thread)),1::bigint,'recipient can see shared processed photo');
+SELECT ok(public.can_rebuild_legacy_chat_photo_v1((SELECT id FROM thread),1),'recipient can request rebuild of a shared legacy photo');
+SELECT set_config('request.jwt.claim.sub',(SELECT outsider::text FROM people),true);
+SELECT ok(NOT public.can_rebuild_legacy_chat_photo_v1((SELECT id FROM thread),1),'outsider cannot request legacy photo rebuild');
+SELECT is((SELECT count(*) FROM storage.objects WHERE bucket_id='chat-photos' AND name=(SELECT id::text || '/2' FROM thread)),0::bigint,'outsider cannot fetch processed photo');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

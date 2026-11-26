@@ -10,6 +10,7 @@ jest.mock('react-native', () => ({
 }));
 jest.mock('react-native-svg', () => ({__esModule: true, default: 'Svg', Path: 'Path'}));
 jest.mock('@react-navigation/native', () => ({useIsFocused: () => true}));
+jest.mock('../src/screens/chat/GroupChatDetails', () => ({GroupChatDetails: 'GroupChatDetails'}));
 jest.mock('../src/components/PlaceLink', () => ({PlaceLink: 'PlaceLink'}));
 jest.mock('../src/components/Wordmark', () => ({Sans: 'Sans', Syne: 'Syne'}));
 jest.mock('../src/components/NeoBtn', () => ({NeoBtn: 'NeoBtn'}));
@@ -25,15 +26,10 @@ jest.mock('../src/services/chatPhotoService', () => ({
   validatePhoto: jest.fn(), resolvePhotoConversation: async (id: number) => id,
   uploadChatPhoto: (...args: unknown[]) => mockPhoto(...args),
 }));
-jest.mock('../src/services/chatDocumentService', () => ({
-  pickChatDocument: async () => ({name: 'map.pdf',base64:'YQ=='}),
-  uploadChatDocument: (...args: unknown[]) => mockFile(...args),
-}));
 jest.mock('../src/store/appStore', () => ({
   useAppStore: Object.assign((selector: (s: typeof mockState) => unknown) => selector(mockState), {getState: () => mockState}),
 }));
 const mockPhoto = jest.fn().mockResolvedValue({id:11,type:'image',name:'photo.jpg'});
-const mockFile = jest.fn().mockResolvedValue({id:12,type:'file',name:'map.pdf'});
 const mockState = {
   session: {user:{id:'owner'}}, currentUserId: 1, canMessageUser: () => true,
   markConversationRead: jest.fn(), sendGroupMessage: jest.fn(() => 'sent'), sendDirectMessage: jest.fn(() => 'sent'),
@@ -42,7 +38,7 @@ const mockState = {
 };
 
 describe.each(['direct','group'] as const)('%s attachment picker', type => {
-  it.each(['photo','document','location'])('sends the selected %s to this thread', async kind => {
+  it.each(['photo','location'])('sends the selected %s to this thread', async kind => {
     let tree!:ReactTestRenderer;
     await act(async () => { tree = create(<ChatThreadScreen type={type} id={7} onBack={jest.fn()} />); });
     const press = (label:string) => act(async () => {
@@ -51,6 +47,7 @@ describe.each(['direct','group'] as const)('%s attachment picker', type => {
       await button.props.onPress();
     });
     await press('Attachments');
+    expect(tree.root.findAllByProps({accessibilityLabel:'Attach document'})).toHaveLength(0);
     await press('Attach ' + kind);
     expect(tree.root.findAllByProps({accessibilityLabel:'Attach ' + kind})).toHaveLength(0);
     await press('Send message');
@@ -58,9 +55,9 @@ describe.each(['direct','group'] as const)('%s attachment picker', type => {
     if (kind === 'location') {
       expect(send).toHaveBeenCalledWith(7, 'Surat\nhttps://www.google.com/maps?q=21,73', undefined, expect.anything());
     } else {
-      expect(kind === 'photo' ? mockPhoto : mockFile).toHaveBeenCalledWith(type === 'group' ? 90 : 80, expect.anything());
-      expect(send).toHaveBeenCalledWith(7, kind === 'photo' ? 'Photo' : 'Document', undefined,
-        expect.objectContaining({attachments:[expect.objectContaining({type:kind === 'photo' ? 'image' : 'file'})]}));
+      expect(mockPhoto).toHaveBeenCalledWith(type === 'group' ? 90 : 80, expect.anything());
+      expect(send).toHaveBeenCalledWith(7, 'Photo', undefined,
+        expect.objectContaining({attachments:[expect.objectContaining({type:'image'})]}));
     }
     await act(async () => { tree.unmount(); });
     jest.clearAllMocks();

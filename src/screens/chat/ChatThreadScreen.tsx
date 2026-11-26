@@ -1,14 +1,15 @@
+import { ChatPhotoPreview } from './ChatPhotoPreview';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, FlatList, Image, TextInput, Pressable, Text, Modal, Alert, NativeModules, Keyboard, Platform } from 'react-native';
 import { getResolvedCurrentLocation, requestLocationPermissionOS } from '../../services/locationService';
+import { GroupChatDetails } from './GroupChatDetails';
 import { PlaceLink } from '../../components/PlaceLink';
 import { chatLocationParts, chatPreviewText } from './chatLocation';
 import Svg, { Path } from 'react-native-svg';
 import { readMediaArea } from '../../services/mediaArea';
 import { postAreaLabel, type PostArea } from '../../services/postMedia';
 import { launchImageLibrary, type Asset } from 'react-native-image-picker';
-import { type ChatDocument, discardChatDocument, pickChatDocument, saveChatDocument, uploadChatDocument } from '../../services/chatDocumentService';
-import { discardChatPhoto, readChatPhoto, resolvePhotoConversation, uploadChatPhoto, validatePhoto } from '../../services/chatPhotoService';
+import { chatPhotoSource, discardChatPhoto, resolvePhotoConversation, uploadChatPhoto, validatePhoto } from '../../services/chatPhotoService';
 import { threadPreferenceKey, useThreadPreferences } from './threadPreferences';
 import { useIsFocused } from '@react-navigation/native';
 import { useTheme } from '../../theme/ThemeContext';
@@ -57,6 +58,8 @@ const Bubble = React.memo(function Bubble({
   onLongPress,
   onRetry,
   onOpenAttachment,
+  conversationId,
+  viewer,
   t,
 }: {
   msg: DirectMessage;
@@ -68,6 +71,8 @@ const Bubble = React.memo(function Bubble({
   onLongPress: () => void;
   onRetry?: () => void;
   onOpenAttachment: (attachment: MessageAttachment) => void;
+  conversationId?: number;
+  viewer?: string;
   t: any;
 }) {
   const reactions = Object.entries(msg.reactions || {}).filter(([, u]) => u.length > 0);
@@ -121,10 +126,11 @@ const Bubble = React.memo(function Bubble({
 
             {/* Attachments */}
             {!msg.deleted && (msg.attachments || []).map((attachment) => (
-              <View key={attachment.id}><Pressable disabled={attachment.type !== 'image' && attachment.type !== 'file'} onPress={() => onOpenAttachment(attachment)} style={{ paddingVertical: 4 }}>
-                <Sans size={13} weight="700" color={mine ? t.bg : t.text}>
-                  {attachment.type === 'image' ? 'Open photo · ' : attachment.type === 'file' ? 'Save document · ' : ''}{attachment.name}
-                </Sans>
+              <View key={attachment.id}><Pressable disabled={attachment.type !== 'image'} onPress={() => onOpenAttachment(attachment)} style={{ paddingVertical: 4 }}>
+                {attachment.type === 'image' && conversationId && viewer ? <ChatPhotoPreview key={`${viewer}/${conversationId}/${attachment.id}`} viewer={viewer}
+                  conversationId={conversationId} attachmentId={attachment.id} color={mine ? t.bg : t.text} /> : <Sans size={13} weight="700" color={mine ? t.bg : t.text}>
+                  {attachment.type === 'image' ? 'Open photo · ' : attachment.type === 'file' ? 'Document unavailable · ' : ''}{attachment.name}
+                </Sans>}
                 </Pressable>{attachment.area && <PlaceLink label={postAreaLabel(attachment.area)} coords={attachment.area} size={12} color={mine ? t.bg : t.text} />}</View>
             ))}
 
@@ -202,6 +208,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const [replyToId, setReplyToId] = useState<number | null>(null);
   const [editMessageId, setEditMessageId] = useState<number | null>(null);
   const [actionMsg, setActionMsg] = useState<DirectMessage | null>(null);
+  const [groupDetailsVisible, setGroupDetailsVisible] = useState(false);
   const [prefsVisible, setPrefsVisible] = useState(false);
   const frame = useRef<View>(null);
   const keyboardTop = useRef<number | null>(null);
@@ -213,8 +220,8 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     });
   }, []);
   const [deleteConfirm, setDeleteConfirm] = useState<DirectMessage | null>(null);
-  const [draftAttachment, setDraftAttachment] = useState<{ type: 'image'; asset: Asset; area?: PostArea; locating?: boolean } | { type: 'file'; document: ChatDocument } | null>(null);
-  const [photoPreview, setPhotoPreview] = useState('');
+  const [draftAttachment, setDraftAttachment] = useState<{ type: 'image'; asset: Asset; area?: PostArea; locating?: boolean } | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<{ viewer: string; source: Awaited<ReturnType<typeof chatPhotoSource>> }>();
   const [sendingAttachment, setSendingAttachment] = useState(false);
   const attachmentSendInFlight = useRef(false);
   const mounted = useRef(true);
@@ -323,7 +330,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const messageMap = useMemo(() => messages.reduce<Record<number, DirectMessage>>((acc, m) => { acc[m.id] = m; return acc; }, {}), [messages]);
 
   const activeTitle = activeType === 'group' ? (activeGroup?.name || 'Group Chat') : (activeUser?.name || 'Chat');
-  const activeInitials = activeType === 'group' ? 'GRP' : (activeUser?.avatar || '??');
+  const activeInitials = activeType === 'group' ? activeTitle.trim().split(/\s+/).slice(0, 2).map(word => word.charAt(0)).join('').toUpperCase() : (activeUser?.avatar || '??');
   const activeThreadType: RetryThreadType | null = activeType === 'direct' || activeType === 'group' ? activeType : null;
 
   const backendId = activeGroup?.backendConversationId ?? activeDirect?.backendConversationId;
@@ -363,32 +370,13 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     }
   };
 
-  const pickDocument = async () => {
-    if (picking.current) return;
-    picking.current = true;
-    setAttachMenuVisible(false);
-    try {
-      const document = await pickChatDocument();
-      if (document && mounted.current) {
-        setDraftAttachment({ type: 'file', document });
-      }
-    } catch (error) {
-      if (mounted.current) Alert.alert(error instanceof Error ? error.message : 'Could not select a document.');
-    } finally {
-      picking.current = false;
-    }
-  };
-
   const openAttachment = useCallback(async (attachment: MessageAttachment) => {
     const stillOpen = () => mounted.current && useAppStore.getState().session?.user?.id === sessionUid;
     try {
       const conversation = await resolvePhotoConversation(backendId, targetUid);
-      if (attachment.type === 'file') {
-        await saveChatDocument(conversation, attachment, stillOpen);
-      } else {
-        const data = await readChatPhoto(conversation, attachment.id);
-        if (stillOpen()) setPhotoPreview(data);
-      }
+      if (attachment.type !== 'image' || !sessionUid) return;
+      const source = await chatPhotoSource(conversation, attachment.id, sessionUid);
+      if (stillOpen()) setPhotoPreview({viewer: sessionUid, source});
     } catch (error) {
       if (stillOpen()) Alert.alert(error instanceof Error ? error.message : 'This attachment is unavailable.');
     }
@@ -418,16 +406,14 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     try {
       const content = draftPlace
         ? [input.trim(), draftPlace.label, `https://www.google.com/maps?q=${draftPlace.latitude},${draftPlace.longitude}`].filter(Boolean).join('\n')
-        : input.trim() || (draftAttachment?.type === 'file' ? 'Document' : 'Photo');
+        : input.trim() || 'Photo';
       if (content.length > 2000) throw new Error('Shorten the message before sending.');
       if (draftAttachment) {
         attachmentSendInFlight.current = true;
         setSendingAttachment(true);
         attachmentConversation = await resolvePhotoConversation(backendId, targetUid);
         if (!mounted.current || useAppStore.getState().session?.user?.id !== sessionUid) return;
-        attachment = draftAttachment.type === 'file'
-          ? await uploadChatDocument(attachmentConversation, draftAttachment.document)
-          : await uploadChatPhoto(attachmentConversation, draftAttachment.asset);
+        attachment = await uploadChatPhoto(attachmentConversation, draftAttachment.asset);
         if (draftAttachment.type === 'image' && draftAttachment.area) attachment.area = draftAttachment.area;
         if (!mounted.current || useAppStore.getState().session?.user?.id !== sessionUid) return;
       }
@@ -449,8 +435,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
       if (mounted.current) Alert.alert(error instanceof Error ? error.message : 'Could not send this message.');
     } finally {
       if (!queued && attachmentConversation && attachment) {
-        const discard = attachment.type === 'file' ? discardChatDocument : discardChatPhoto;
-        void discard(attachmentConversation, attachment.id).catch(() => undefined);
+        void discardChatPhoto(attachmentConversation, attachment.id).catch(() => undefined);
       }
       attachmentSendInFlight.current = false;
       if (mounted.current) setSendingAttachment(false);
@@ -494,6 +479,8 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     return (
       <Bubble
         msg={msg}
+        conversationId={backendId}
+        viewer={sessionUid}
         mine={mine}
         showAvatar={showAvatar}
         senderName={activeType === 'group' && !mine ? sender?.name : undefined}
@@ -505,7 +492,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         t={t}
       />
     );
-  }, [openAttachment, currentUserId, reversed, messageMap, activeType, t, getPerson, activeThreadType, retryMessage, activeId, threadId]);
+  }, [backendId, sessionUid, openAttachment, currentUserId, reversed, messageMap, activeType, t, getPerson, activeThreadType, retryMessage, activeId, threadId]);
 
   const keyExtractor = useCallback((m: DirectMessage) => String(m.id), []);
 
@@ -519,12 +506,15 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         <Pressable onPress={onBack} hitSlop={10} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
           <View style={{ width: 10, height: 10, borderLeftWidth: 2.5, borderBottomWidth: 2.5, borderColor: t.text, transform: [{ rotate: '45deg' }] }} />
         </Pressable>
-        <ChatAvatar initials={activeInitials} size={40} t={t} />
-        <Pressable onPress={() => setPrefsVisible(true)} style={{ flex: 1 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={activeGroup ? 'View group details' : 'Conversation settings'}
+          onPress={() => activeGroup ? setGroupDetailsVisible(true) : setPrefsVisible(true)}
+          style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <ChatAvatar initials={activeInitials} size={40} photoId={activeGroup?.photoId} conversationId={backendId} t={t} />
+          <View style={{ flex: 1 }}>
           <Syne size={16} style={{ color: t.text }} numberOfLines={1}>{activeTitle}</Syne>
           <Sans size={10} color={t.textDim}>
             {activeType === 'group' ? `${activeGroup?.memberIds.length || 0} members` : 'Direct message'}
-          </Sans>
+          </Sans></View>
         </Pressable>
         <Pressable onPress={() => setPrefsVisible(true)} style={{ width: 36, height: 36, backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
           <Sans size={16} weight="700" color={t.text}>⋯</Sans>
@@ -583,7 +573,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
             <View style={{flexDirection: 'row', gap: 8, padding: 12}}>
               {([
                 ['Photo', 'M3 5h18v14H3z M4 16l5-6 4 4 3-3 5 6 M16 8h.1', pickPhoto],
-                ['Document', 'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h5', pickDocument],
+
                 ['Location', 'M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z M14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z', addLocation],
               ] as const).map(([label, path, action]) => (
                 <Pressable key={label} accessibilityRole="button" accessibilityLabel={`Attach ${label.toLowerCase()}`} onPress={action}
@@ -602,7 +592,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
           </View>}
           {draftAttachment ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8 }}>
             {draftAttachment.type === 'image' ? <Image source={{ uri: draftAttachment.asset.uri }} style={{ width: 48, height: 48 }} /> : null}
-            <Sans size={12} color={t.textDim}>{sendingAttachment ? 'Uploading attachment...' : draftAttachment.type === 'file' ? draftAttachment.document.name : 'Photo attached'}</Sans>
+            <Sans size={12} color={t.textDim}>{sendingAttachment ? 'Uploading attachment...' : 'Photo attached'}</Sans>
             {draftAttachment.type === 'image' && <Pressable disabled={sendingAttachment} style={{flex: 1}} onPress={() => {
               if (draftAttachment.locating || draftAttachment.area) {
                 ++areaRevision.current;
@@ -723,25 +713,33 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         t={t}
       />
 
-      <Modal visible={!!photoPreview} transparent animationType="fade" onRequestClose={() => setPhotoPreview('')}>
+      <Modal visible={!!photoPreview && photoPreview.viewer === sessionUid} transparent animationType="fade" onRequestClose={() => setPhotoPreview(undefined)}>
         <View style={{ flex: 1, backgroundColor: t.bg, padding: 20 }}>
-          {photoPreview ? <Image source={{ uri: photoPreview }} resizeMode="contain" style={{ flex: 1 }} /> : null}
-          <NeoBtn onPress={() => setPhotoPreview('')}>Close photo</NeoBtn>
+          {photoPreview && photoPreview.viewer === sessionUid ? <Image source={photoPreview.source} resizeMethod="resize" resizeMode="contain"
+            onError={() => { setPhotoPreview(undefined); Alert.alert('This photo is unavailable.'); }} style={{ flex: 1 }} /> : null}
+          <NeoBtn onPress={() => setPhotoPreview(undefined)}>Close photo</NeoBtn>
         </View>
       </Modal>
 
+      {activeGroup && groupDetailsVisible && <GroupChatDetails key={`${sessionUid}-${activeGroup.id}`} group={activeGroup} onClose={() => setGroupDetailsVisible(false)} />}
       <Modal visible={prefsVisible} transparent animationType="fade" onRequestClose={() => setPrefsVisible(false)}>
         <Pressable onPress={() => setPrefsVisible(false)} style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
           <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.bg, borderTopWidth: 2, borderTopColor: t.border, padding: 20, paddingBottom: 40 }}>
             <View style={{ height: 4, backgroundColor: t.border, width: 40, alignSelf: 'center', marginBottom: 20, borderRadius: 2 }} />
             <View style={{ alignItems: 'center', marginBottom: 24 }}>
-              <ChatAvatar initials={activeInitials} size={60} t={t} />
+              <ChatAvatar initials={activeInitials} photoId={activeGroup?.photoId} conversationId={backendId} size={60} t={t} />
               <Syne size={18} style={{ color: t.text, marginTop: 10 }}>{activeTitle}</Syne>
               <Sans size={12} color={t.textDim}>
                 {activeType === 'group' ? `${activeGroup?.memberIds.length || 0} members` : 'Direct message'}
               </Sans>
             </View>
             <View style={{ gap: 6 }}>
+              {activeGroup && <Pressable accessibilityRole="button" onPress={() => {
+                setPrefsVisible(false);
+                setGroupDetailsVisible(true);
+              }} style={{ padding: 14, borderRadius: 14, backgroundColor: t.surfaceHigh }}>
+                <Sans weight="600">Group details and members</Sans>
+              </Pressable>}
               {preferenceKey && ([
                 { key: 'pinned', label: prefs?.pinned ? 'Unpin thread' : 'Pin thread' },
                 { key: 'muted', label: prefs?.muted ? 'Show unread badge' : 'Mute unread badge' },

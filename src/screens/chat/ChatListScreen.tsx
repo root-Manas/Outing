@@ -79,6 +79,8 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
       const key = threadPreferenceKey(account, 'group', group.backendGroupId ?? group.id);
       return {
         type: 'group' as const,
+        photoId: group.photoId,
+        conversationId: group.backendConversationId,
         id: group.id,
         name: group.name,
         avatar: group.name.trim().split(/\s+/).slice(0, 2).map(word => word.charAt(0)).join('').toUpperCase() || 'G',
@@ -177,6 +179,7 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
           refreshing={refreshing}
           onRefresh={onRefresh}
           renderItem={({ item }) => <ThreadRow
+            photoId={item.type === 'group' ? item.photoId : undefined} conversationId={item.type === 'group' ? item.conversationId : undefined}
             name={item.name} avatar={item.avatar} preview={item.preview} time={item.time}
             unreadCount={item.muted ? 0 : item.unreadCount} pinned={item.pinned} muted={item.muted}
             onPress={() => onOpenThread(item.type, item.id)} t={t}

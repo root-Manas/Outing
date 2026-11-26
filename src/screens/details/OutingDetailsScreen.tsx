@@ -221,7 +221,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const onOrganizerPress = () => {
     if (!outing) return;
     if (outing.createdBy === currentUserId || (!!outing.hostUserId && outing.hostUserId === currentUserUid)) {
-      navigation.navigate('Main', { screen: 'MeTab' });
+      navigation.navigate('UserDetails', { userUid: currentUserUid, userId: currentUserId });
       return;
     }
     if (outing.hostUserId) {

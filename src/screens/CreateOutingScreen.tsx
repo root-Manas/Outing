@@ -1,7 +1,8 @@
 import { OutingVenueInput } from '../components/OutingVenueInput';
 import { venueError } from '../services/outingVenue';
 import React, { useMemo, useState } from 'react';
-import { View, ScrollView, Text, TextInput, Pressable } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { BackHandler, View, ScrollView, Text, TextInput, Pressable } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
@@ -239,6 +240,16 @@ export function CreateOutingScreen({ navigation }: any) {
     if (currentStepIdx > 0) setStep(STEPS[currentStepIdx - 1].key);
     else navigation.goBack();
   };
+
+  const previousStep = STEPS[currentStepIdx - 1]?.key;
+  useFocusEffect(React.useCallback(() => {
+    if (!previousStep) return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!publishLock.current) setStep(previousStep);
+      return true;
+    });
+    return () => listener.remove();
+  }, [previousStep]));
 
   const submit = async () => {
     if (publishLock.current) return;

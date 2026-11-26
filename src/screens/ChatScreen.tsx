@@ -67,9 +67,13 @@ export function ChatScreen({ route, navigation }: any) {
   }, [syncChatData, startChatRealtime, stopChatRealtime]));
 
   const closeThread = React.useCallback(() => {
+    if (route?.name === 'ChatThread') {
+      navigation.goBack();
+      return;
+    }
     setActive(null);
     navigation.setParams?.({ userId: undefined, userUid: undefined, groupId: undefined, directId: undefined });
-  }, [navigation]);
+  }, [navigation, route?.name]);
 
   useFocusEffect(React.useCallback(() => {
     if (!active) return;

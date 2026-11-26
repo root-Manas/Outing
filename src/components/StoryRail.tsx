@@ -11,9 +11,9 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { launchImageLibrary, type Asset } from 'react-native-image-picker';
-import Video from 'react-native-video';
+import { BoundedVideo } from './BoundedVideo';
 import { useTheme } from '../theme/ThemeContext';
 import { readMediaArea } from '../services/mediaArea';
 import { postAreaLabel } from '../services/postMedia';
@@ -29,8 +29,9 @@ import { FeedGlyph } from './FeedGlyph';
 import { PlaceLink } from './PlaceLink';
 import { Sans, Syne } from './Wordmark';
 
-export function StoryRail({ owner, onOverlayChange }: { owner: string; onOverlayChange?: (open: boolean) => void }) {
+export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }: { owner: string; onOverlayChange?: (open: boolean) => void; openPicker?: boolean; onPickerOpened?: () => void }) {
   const { t } = useTheme();
+  const focused = useIsFocused();
   const [stories, setStories] = useState<Story[]>([]);
   const [draft, setDraft] = useState<Asset>();
   const [active, setActive] = useState<Story>();
@@ -130,7 +131,7 @@ export function StoryRail({ owner, onOverlayChange }: { owner: string; onOverlay
         setError('This story is unavailable.');
     }
   };
-  const pick = async () => {
+  const pick = useCallback(async () => {
     if (locking.current) return;
     locking.current = true;
     setError('');
@@ -158,7 +159,13 @@ export function StoryRail({ owner, onOverlayChange }: { owner: string; onOverlay
     } finally {
       locking.current = false;
     }
-  };
+  }, []);
+  useEffect(() => {
+    if (openPicker) {
+      onPickerOpened?.();
+      void pick();
+    }
+  }, [openPicker, onPickerOpened, pick]);
   const save = async () => {
     if (locking.current || (!draft && !active)) return;
     locking.current = true;
@@ -235,7 +242,7 @@ export function StoryRail({ owner, onOverlayChange }: { owner: string; onOverlay
               ]}
             >
               {s.avatar_url ? (
-                <Image source={{ uri: s.avatar_url }} style={styles.avatar} />
+                <Image resizeMethod="resize" source={{ uri: s.avatar_url }} style={styles.avatar} />
               ) : (
                 <Syne size={18} style={{ color: t.text }}>
                   {s.author_name.slice(0, 2).toUpperCase()}
@@ -292,18 +299,16 @@ export function StoryRail({ owner, onOverlayChange }: { owner: string; onOverlay
                 backgroundColor: t.surface,
               }}
             >
-              {source ? (
+              {source && overlayOpen && focused ? (
                 isVideo ? (
                   <>
-                    <Video
+                    <BoundedVideo
                       key={source}
-                      source={{ uri: source }}
+                      uri={source}
                       resizeMode="contain"
                       controls={false}
                       muted={muted}
                       paused={paused || busy || confirm}
-                      playInBackground={false}
-                      playWhenInactive={false}
                       repeat={!!draft}
                       onEnd={() => {
                         if (!draft && !locking.current && !confirm)
@@ -345,6 +350,7 @@ export function StoryRail({ owner, onOverlayChange }: { owner: string; onOverlay
                   </>
                 ) : (
                   <Image
+                    resizeMethod="resize"
                     source={{ uri: source }}
                     resizeMode="contain"
                     style={StyleSheet.absoluteFill}
