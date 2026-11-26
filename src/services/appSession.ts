@@ -35,7 +35,13 @@ export function restoreAppSession(): Promise<RestoreStatus> {
         currentUserUid: uid,
         currentUserId: stableUserIdFromUuid(uid),
       });
-      await useAppStore.getState().syncBackendData();
+      const sync = useAppStore.getState().syncBackendData();
+      if (state.currentUserUid === uid && state.onboardingComplete) {
+        // This account's cached profile can render while outings and chat refresh.
+        void sync.catch(() => {});
+      } else {
+        await sync;
+      }
       return 'signedIn';
     } catch {
       return 'unavailable';

@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, ScrollView, TextInput, Pressable, Text, RefreshControl } from 'react-native';
+import { View, FlatList, ScrollView, TextInput, Pressable, Text, RefreshControl } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 
 import { Header } from '../../components/Header';
@@ -22,9 +22,9 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
   const incomingRequests = useAppStore((s) => s.incomingRequests);
   const acceptChatRequest = useAppStore((s) => s.acceptChatRequest);
   const declineChatRequest = useAppStore((s) => s.declineChatRequest);
-  const syncBackendData = useAppStore((s) => s.syncBackendData);
+  const syncChatData = useAppStore((s) => s.syncChatData);
 
-  const [tab, setTab] = useState<'direct' | 'groups' | 'requests'>('direct');
+  const [tab, setTab] = useState<'all' | 'groups' | 'requests'>('all');
   const [search, setSearch] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
@@ -35,13 +35,12 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await syncBackendData({ force: true });
+      await syncChatData({ force: true });
     } finally {
       setRefreshing(false);
     }
-  }, [syncBackendData]);
+  }, [syncChatData]);
 
-  // Use a fallback generator for now since we don't have a backend returning profiles
   const getNumericUserId = useCallback((id: UserRef) => (
     typeof id === 'number' ? id : stableUserIdFromUuid(id)
   ), []);
@@ -52,7 +51,7 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
       const p = useAppStore.getState().profile;
       return { id, num, name: p.name || 'You', avatar: p.initials || 'ME' };
     }
-    return { id, num, name: `User ${num}`, avatar: '👥' };
+    return { id, num, name: 'Member', avatar: 'M' };
   }, [currentUserId, getNumericUserId]);
 
   // Direct conversation rows
@@ -63,8 +62,8 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
     return {
       type: 'direct' as const,
       id: conv.id,
-      name: person.name,
-      avatar: person.avatar,
+      name: conv.displayName || person.name,
+      avatar: conv.displayName?.trim().slice(0, 1).toUpperCase() || person.avatar,
       preview: lastMsg?.deleted ? 'Message deleted' : (lastMsg?.text || 'Start a conversation'),
       time: lastMsg?.time || '',
       updatedAt: conv.updatedAt,
@@ -110,21 +109,24 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
         return (b.updatedAt - a.updatedAt) || (b.id - a.id);
       });
 
-  const visibleDirect = filterSort(directRows);
-  const visibleGroups = filterSort(groupRows);
+  const visible = filterSort(tab === 'groups' ? groupRows : [...directRows, ...groupRows]);
 
   const unreadDirectCount = directRows.reduce((s, r) => s + (r.muted || r.archived ? 0 : r.unreadCount), 0);
   const unreadGroupCount = groupRows.reduce((s, r) => s + (r.muted || r.archived ? 0 : r.unreadCount), 0);
 
   const tabs = [
-    { key: 'direct' as const, label: 'Direct', badge: unreadDirectCount },
+    { key: 'all' as const, label: 'All chats', badge: unreadDirectCount + unreadGroupCount },
     { key: 'groups' as const, label: 'Groups', badge: unreadGroupCount },
     { key: 'requests' as const, label: 'Requests', badge: incomingRequests.length },
   ];
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <Header wordmark showNotification={false} />
+      <Header title="Messages" showNotification={false} right={
+        <Pressable accessibilityRole="button" onPress={() => navigation.navigate('CreateChatGroup')} style={{ padding: 8 }}>
+          <Sans size={13} weight="700" color={t.text}>New group</Sans>
+        </Pressable>
+      } />
 
       {/* Tab bar with badges */}
       <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: t.border }}>
@@ -155,7 +157,7 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
           <TextInput
             value={search}
             onChangeText={setSearch}
-            placeholder={tab === 'direct' ? 'Search conversations...' : 'Search groups...'}
+            placeholder={tab === 'all' ? 'Search all chats' : 'Search groups'}
             placeholderTextColor={t.textDim}
             style={{
               flex: 1,
@@ -189,87 +191,26 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
         </View>
       )}
 
-      <ScrollView
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
-        contentContainerStyle={{ paddingBottom: 100 }}
-      >
-        {/* Direct tab */}
-        {tab === 'direct' && (
-          visibleDirect.length > 0 ? visibleDirect.map((conv) => (
-            <ThreadRow
-              key={`d-${conv.id}`}
-              name={conv.name}
-              avatar={conv.avatar}
-              preview={conv.preview}
-              time={conv.time}
-              unreadCount={conv.muted ? 0 : conv.unreadCount}
-              pinned={conv.pinned}
-              muted={conv.muted}
-              onPress={() => onOpenThread('direct', conv.id)}
-              t={t}
-            />
-          )) : (
-            <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 80, paddingHorizontal: 40 }}>
-              <Text style={{ fontSize: 48, marginBottom: 16 }}>💬</Text>
-              <Syne size={20} style={{ color: t.text, marginBottom: 8, textAlign: 'center' }}>No Messages Yet</Syne>
-              <Sans size={14} color={t.textDim} style={{ textAlign: 'center', lineHeight: 22 }}>
-                When you connect with friends or request a chat, your conversations will appear here.
-              </Sans>
-            </View>
-          )
-        )}
-
-        {/* Groups tab */}
-        {tab === 'groups' && (
-          <>
-            {/* Create group button */}
-            <Pressable
-              onPress={() => navigation.getParent()?.navigate('CreateChatGroup')}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 12,
-                paddingHorizontal: 16,
-                paddingVertical: 14,
-                borderBottomWidth: 1,
-                borderBottomColor: t.border,
-              }}
-            >
-              <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: t.text, alignItems: 'center', justifyContent: 'center' }}>
-                <Sans size={22} weight="700" color={t.bg}>+</Sans>
-              </View>
-              <Syne size={14} style={{ color: t.text }}>Create New Group</Syne>
-            </Pressable>
-
-            {visibleGroups.length > 0 ? visibleGroups.map((conv) => (
-              <ThreadRow
-                key={`g-${conv.id}`}
-                name={conv.name}
-                avatar={conv.avatar}
-                preview={conv.preview}
-                time={conv.time}
-                unreadCount={conv.muted ? 0 : conv.unreadCount}
-                pinned={conv.pinned}
-                muted={conv.muted}
-                isGroup
-                onPress={() => onOpenThread('group', conv.id)}
-                t={t}
-              />
-            )) : (
-              <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 60, paddingHorizontal: 40 }}>
-                <Text style={{ fontSize: 48, marginBottom: 16 }}>👥</Text>
-                <Syne size={20} style={{ color: t.text, marginBottom: 8, textAlign: 'center' }}>No Group Chats</Syne>
-                <Sans size={14} color={t.textDim} style={{ textAlign: 'center', lineHeight: 22, marginBottom: 20 }}>
-                  Create an outing or start a crew to coordinate plans.
-                </Sans>
-              </View>
-            )}
-          </>
-        )}
-
-        {/* Requests tab */}
-        {tab === 'requests' && (
-          incomingRequests.length > 0 ? incomingRequests.map((req) => {
+      {tab !== 'requests' ? (
+        <FlatList
+          data={visible}
+          keyExtractor={row => `${row.type}-${row.id}`}
+          keyboardShouldPersistTaps="handled"
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          renderItem={({ item }) => <ThreadRow
+            isGroup={item.type === 'group'} name={item.name} avatar={item.avatar} preview={item.preview} time={item.time}
+            unreadCount={item.muted ? 0 : item.unreadCount} pinned={item.pinned} muted={item.muted}
+            onPress={() => onOpenThread(item.type, item.id)} t={t}
+          />}
+          ListEmptyComponent={<View style={{ paddingHorizontal: 24, paddingVertical: 56, alignItems: 'center', gap: 8 }}>
+            <Syne size={20} style={{ color: t.text }}>{search.trim() ? 'No matching chats' : showArchived ? 'No archived chats' : unreadOnly ? 'All caught up' : tab === 'groups' ? 'No group chats yet' : 'Your inbox is empty'}</Syne>
+            <Sans size={14} color={t.textDim} style={{ textAlign: 'center' }}>{search.trim() ? 'Try another name or message.' : 'Start a conversation from a profile or create a group.'}</Sans>
+          </View>}
+        />
+      ) : (
+        <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}>
+        {incomingRequests.length > 0 ? incomingRequests.map((req) => {
             const person = getPerson(req.userId);
             if (!person) return null;
             return (
@@ -322,9 +263,9 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
                 You have no pending message requests.
               </Sans>
             </View>
-          )
-        )}
-      </ScrollView>
+          )}
+        </ScrollView>
+      )}
     </View>
   );
 }

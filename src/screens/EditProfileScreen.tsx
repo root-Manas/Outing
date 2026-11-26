@@ -179,6 +179,9 @@ export function EditProfileScreen({ navigation }: any) {
       const result = await launchImageLibrary({
         mediaType: 'photo',
         selectionLimit: 1,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        assetRepresentationMode: 'compatible',
         quality: 0.8,
         includeBase64: false,
       });

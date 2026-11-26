@@ -1,6 +1,8 @@
+import { shareContent } from '../services/shareContent';
 import { useActivityCatalog } from '../services/activityService';
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, ScrollView, Pressable, Text, Share, Image, RefreshControl, Modal } from 'react-native';
+import { View, ScrollView, Pressable, Text, Image, RefreshControl, Modal, Linking, Switch } from 'react-native';
+import { useLocalMetrics } from '../services/localMetrics';
 import { useTheme } from '../theme/ThemeContext';
 import { skillInfo } from '../data/catalog';
 import { Header } from '../components/Header';
@@ -26,7 +28,7 @@ function SectionTitle({ label, right, t }: { label: string; right?: React.ReactN
 /* ─── Settings Row ────────────────────────────────────────────────────────── */
 function SettingsRow({ icon, label, onPress, right, danger, t }: { icon: string; label: string; onPress: () => void; right?: React.ReactNode; danger?: boolean; t: any }) {
   return (
-    <Pressable onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
+    <Pressable accessibilityRole="button" onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
       <Text style={{ fontSize: 16, marginRight: 12 }}>{icon}</Text>
       <Sans size={14} weight="500" color={danger ? '#ef4444' : t.text} style={{ flex: 1 }}>{label}</Sans>
       {right || (!danger ? <View style={{ width: 8, height: 8, borderRightWidth: 2, borderBottomWidth: 2, borderColor: t.textDim, transform: [{ rotate: '-45deg' }] }} /> : null)}
@@ -39,6 +41,9 @@ export function MeScreen() {
   const nav = useNavigation<any>();
   const profile = useAppStore((s) => s.getProfile());
   const sessionUserId = useAppStore((s) => s.session?.user?.id);
+  const localMetrics = useLocalMetrics(sessionUserId);
+  const scroll = React.useRef<ScrollView>(null);
+  const settingsY = React.useRef(0);
   const follows = useAppStore((s) => s.follows);
   const posts = useAppStore((s) => s.posts);
   const savedPosts = useAppStore((s) => s.savedPosts);
@@ -87,7 +92,7 @@ export function MeScreen() {
     try {
       const { error } = await supabase.from('user_settings').upsert({ user_id: sessionUserId, profile_private: !privacy.hidden });
       if (error) throw error;
-      setPrivacy(null);
+      setPrivacy({ hidden: !privacy.hidden });
     } catch {
       setPrivacy(null);
       setPrompt({ visible: true, title: 'Privacy', message: 'Your privacy setting could not be changed.' });
@@ -99,15 +104,17 @@ export function MeScreen() {
   const [pushBusy, setPushBusy] = useState(false);
   const openPushSettings = async () => {
     if (!sessionUserId || pushBusy) return;
-    try { setPushPreference(await pushEnabled(sessionUserId)); }
+    setPushBusy(true);
+    try { const enabled = await pushEnabled(sessionUserId); if (sessionUserId === useAppStore.getState().session?.user?.id) setPushPreference(enabled); }
     catch { setPrompt({ visible: true, title: 'Device notifications', message: 'Could not read your device settings.' }); }
+    finally { setPushBusy(false); }
   };
   const changePush = async () => {
     if (!sessionUserId || pushPreference === null || pushBusy) return;
     setPushBusy(true);
     try {
       await setPushEnabled(sessionUserId, !pushPreference);
-      setPushPreference(null);
+      setPushPreference(!pushPreference);
     } catch (error) {
       setPushPreference(null);
       setPrompt({ visible: true, title: 'Device notifications', message: error instanceof Error ? error.message : 'Registration failed. Please try again.' });
@@ -156,21 +163,17 @@ export function MeScreen() {
     nav.getParent()?.navigate(screen, params);
   };
 
-  const shareProfile = async () => {
-    try {
-      await Share.share({ message: `Check out ${profile.name}'s profile on Outing! 🎯`, title: 'Share Profile' });
-    } catch {}
-  };
+  const shareProfile = () => void shareContent('profile', sessionUserId, `${profile.name} on Outing`);
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header title="Profile" showNotification={false} right={
-        <Pressable onPress={() => go('Notifications')} style={{ padding: 4 }}>
-          <Text style={{ fontSize: 18 }}>🔔</Text>
+        <Pressable accessibilityRole="button" onPress={() => scroll.current?.scrollTo({ y: settingsY.current, animated: true })} style={{ padding: 8 }}>
+          <Sans size={13} weight="700" color={t.text}>Settings</Sans>
         </Pressable>
       } />
 
-      <ScrollView
+      <ScrollView ref={scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
         contentContainerStyle={{ paddingBottom: 100, paddingHorizontal: 16 }}
       >
@@ -400,7 +403,7 @@ export function MeScreen() {
         ) : null}
 
         {/* ── Settings ───────────────────────────────────── */}
-        <View style={{ marginTop: 24 }}>
+        <View onLayout={event => { settingsY.current = event.nativeEvent.layout.y; }} style={{ marginTop: 24 }}>
           <SectionTitle label="Settings" t={t} />
           <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, overflow: 'hidden' }}>
             {/* Appearance */}
@@ -422,14 +425,22 @@ export function MeScreen() {
 
             {/* Social */}
             <SettingsRow icon="📨" label="Invite Friends" onPress={async () => {
-              try { await Share.share({ message: 'Join me on Outing - the app for finding your crew! 🎯 https://outing.app/invite' }); } catch {}
+              void shareContent('invite');
             }} t={t} />
 
-            {/* Support */}
-            <SettingsRow icon="❓" label="Help & Support" onPress={() => setPrompt({ visible: true, title: 'Help & Support', message: 'Need help? Reach us at support@outing.app\n\nFAQ, community guidelines, and tutorials available soon.' })} t={t} />
-            <SettingsRow icon="📜" label="Terms & Privacy Policy" onPress={() => setPrompt({ visible: true, title: 'Terms of Service', message: 'By using Outing, you agree to our Terms of Service and Privacy Policy.\n\nFull policies at outing.app/legal' })} t={t} />
-            <SettingsRow icon="⭐" label="Rate the App" onPress={() => setPrompt({ visible: true, title: 'Rate Us ⭐', message: 'Thanks for using Outing! Your rating helps us grow.\n\nApp Store and Play Store links coming soon.' })} t={t} />
-
+            <SettingsRow icon="⚙" label="On-device usage timing" t={t}
+              onPress={() => void localMetrics.setEnabled(!localMetrics.enabled)}
+              right={<Switch accessibilityLabel="On-device usage timing" value={localMetrics.enabled} onValueChange={value => void localMetrics.setEnabled(value)} />} />
+            <Sans size={12} color={t.textDim} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>
+              Save aggregate action timings on this device. Message text and post content are excluded.
+            </Sans>
+            <SettingsRow icon="✉" label="Contact support" t={t} onPress={() => {
+              void Linking.openURL('mailto:support@outing.app?subject=Outing%20support').catch(() =>
+                setPrompt({ visible: true, title: 'Contact support', message: 'Email support@outing.app from your preferred mail app.' }));
+            }} />
+            <SettingsRow icon="⚙" label="System permissions" t={t} onPress={() => {
+              void Linking.openSettings().catch(() => setPrompt({ visible: true, title: 'System permissions', message: 'Open Outing in your phone’s app settings to manage permissions.' }));
+            }} />
             {/* Danger zone */}
             <SettingsRow icon="🚪" label="Sign Out" danger onPress={() => setPrompt({ visible: true, title: 'Sign out?', message: 'This will clear your session and return you to the welcome screen.' })} t={t} />
           </View>
@@ -465,7 +476,7 @@ export function MeScreen() {
       </Modal>
 
       <CustomPrompt visible={pushPreference !== null} title="Device notifications"
-        message={pushPreference ? 'This account is enrolled for push notifications on this device.' : 'Allow push notifications for this account on this device?'}
+        message={pushPreference ? 'This account is enrolled for push notifications on this device.' : 'Enable alerts on this device. You can change Android or iOS notification permissions in System permissions.'}
         primaryAction={pushBusy ? 'Saving...' : pushPreference ? 'Disable' : 'Enable'} secondaryAction="Close"
         onPrimary={changePush} onSecondary={() => setPushPreference(null)} onClose={() => setPushPreference(null)} />
 

@@ -1,0 +1,11 @@
+BEGIN;
+CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
+SET LOCAL search_path = public, extensions, pg_temp;
+SELECT plan(5);
+SELECT ok(NOT has_function_privilege('anon', 'public.get_public_outings_v1(integer)', 'EXECUTE'), 'sign-in required for outing discovery');
+SELECT ok(has_function_privilege('authenticated', 'public.get_public_outings_v1(integer)', 'EXECUTE'), 'members can discover outings');
+SELECT ok(NOT has_function_privilege('authenticated', 'public.increment_user_points(uuid,integer)', 'EXECUTE'), 'points cannot be awarded by a client');
+SELECT ok(NOT has_function_privilege('anon', 'public.get_nearby_outings(double precision,double precision,double precision)', 'EXECUTE'), 'nearby RPC requires sign-in');
+SELECT ok(has_function_privilege('authenticated', 'public.get_feed_v1(uuid,double precision,double precision,double precision,integer,integer)', 'EXECUTE'), 'members can load the ranked feed');
+SELECT * FROM finish();
+ROLLBACK;

@@ -1,6 +1,6 @@
-import React, { createContext, useContext, useState, ReactNode } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState, ReactNode } from 'react';
 import { ThemeTokens, themes } from './tokens';
-import { DevLogger } from '../components/dev/DevLogger';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 interface ThemeContextType {
   theme: 'light' | 'dark';
@@ -18,15 +18,22 @@ export const useTheme = () => useContext(ThemeCtx);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
-  const t = theme === 'dark' ? themes.dark : themes.light;
-  const toggle = () => {
-    setTheme((currentTheme) => {
-      const next = currentTheme === 'light' ? 'dark' : 'light';
-      if (__DEV__) {
-        DevLogger.logLifecycle(`theme_toggle ${currentTheme} -> ${next}`);
+  const selected = useRef<'light' | 'dark' | null>(null);
+  useEffect(() => {
+    let mounted = true;
+    void AsyncStorage.getItem('@outing.theme').then(value => {
+      if (mounted && selected.current === null && (value === 'dark' || value === 'light')) {
+        setTheme(value);
       }
-      return next;
-    });
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
+  const t = themes[theme];
+  const toggle = () => {
+    const next = (selected.current ?? theme) === 'dark' ? 'light' : 'dark';
+    selected.current = next;
+    setTheme(next);
+    void AsyncStorage.setItem('@outing.theme', next).catch(() => {});
   };
 
   return (

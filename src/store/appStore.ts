@@ -32,6 +32,9 @@ export type ParticipantStatus = 'invited' | 'pending' | 'confirmed' | 'attended'
 export type ProfileVisibility = 'public' | 'private';
 export type UserRef = number | string;
 export type NotificationType =
+  | 'chat'
+  | 'like'
+  | 'comment'
   | 'follow'
   | 'follow_request'
   | 'chat_request'
@@ -150,6 +153,7 @@ export interface DirectMessage {
 }
 
 export interface DirectConversation {
+  displayName?: string;
   id: number;
   userId: number;
   targetUserUid?: string;
@@ -160,6 +164,7 @@ export interface DirectConversation {
 }
 
 export interface ChatGroupThread {
+  memberNames?: Record<number, string>;
   id: number;
   name: string;
   memberIds: number[];
@@ -420,7 +425,7 @@ interface AppState {
   getMyPastOutings: () => Outing[];
   fetchFeed: (lat?: number, lng?: number, options?: { force?: boolean }) => Promise<void>;
   fetchNearbyOutings: (lat: number, lng: number, radius_m?: number, options?: { force?: boolean }) => Promise<void>;
-  signUpWithEmailPassword: (payload: { firstName: string; lastName: string; email: string; password: string }) => Promise<AuthResult>;
+  signUpWithEmailPassword: (payload: { firstName: string; lastName: string; email: string; password: string; mobile: string }) => Promise<AuthResult & { signedIn?: boolean }>;
   signInWithEmailPassword: (email: string, password: string) => Promise<AuthResult>;
   signInWithOAuth: (provider: 'google') => Promise<{ error: string | null; errorCode: AuthErrorCode | null; url: string | null }>;
   signOut: () => Promise<AuthResult>;
@@ -444,7 +449,7 @@ const unique = (list: number[]) => Array.from(new Set(list));
 const timeLabel = () => new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 const dateLabel = () => new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const outingStart = (outing: Pick<Outing, 'date' | 'time'>) => new Date(`${outing.date}T${outing.time}`);
-const localOutingSchedule = (timestamp: string) => {
+export const localOutingSchedule = (timestamp: string) => {
   const start = new Date(timestamp);
   return {
     date: `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`,
@@ -854,7 +859,7 @@ let chatRealtimeChannel: any | null = null;
 let chatRealtimeSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let chatMessagesRpcVersion: 3 | 2 | 1 | 0 | null = null;
 
-const normalizeMediaUrl = (url?: string | null): string => {
+export const normalizeMediaUrl = (url?: string | null): string => {
   if (!url) return '';
   if (url.startsWith('https://cdn.outing.app/')) {
     const key = url.replace('https://cdn.outing.app/', '');
@@ -872,7 +877,7 @@ export const stableUserIdFromUuid = (uuid?: string | null): number => {
   return Math.abs(hash) + 1000;
 };
 
-const parseOutingDescription = (description?: string | null): { location: string; details: string } => {
+export const parseOutingDescription = (description?: string | null): { location: string; details: string } => {
   const value = (description || '').trim();
   if (!value) return { location: '', details: '' };
   try {
@@ -887,7 +892,7 @@ const parseOutingDescription = (description?: string | null): { location: string
   } catch {
     // Keep backward compatibility for legacy plain-text descriptions.
   }
-  return { location: value, details: value };
+  return { location: '', details: value };
 };
 
 const resolveUserRef = (state: Pick<AppState, 'currentUserId' | 'currentUserUid' | 'session'>, ref?: UserRef): number => {
@@ -1961,8 +1966,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       }
     }
 
+    if (get().session?.user?.id !== sessionUserId) return { status: 'backend_error' as const };
+    const threadId = backendGroupId ?? groupId;
     const chatGroup: ChatGroupThread = {
-      id: groupId,
+      id: threadId,
       name: displayName,
       memberIds: allMembers,
       memberUserUids: memberUserUids,
@@ -1979,8 +1986,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         },
       ],
     };
-    set({
-      chatGroups: sortThreadsByRecent([chatGroup, ...state.chatGroups]),
+    set(current => ({
+      chatGroups: sortThreadsByRecent([chatGroup, ...current.chatGroups]),
       notifications: [
         {
           id: nextId(),
@@ -1989,11 +1996,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           createdAt: dateLabel(),
           read: false,
         },
-        ...state.notifications,
+        ...current.notifications,
       ],
-    });
-    if (sessionUserId) await get().syncChatData({ force: true });
-    return { status: 'created', groupId, conversationId: backendConversationId };
+    }));
+    if (sessionUserId) void get().syncChatData({ force: true });
+    return { status: 'created', groupId: threadId, conversationId: backendConversationId };
   },
 
   sendGroupMessage: (groupId, text, userId, options) => {
@@ -2991,6 +2998,13 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   },
 
   fetchFeed: async (lat, lng, options) => {
+    if (lat == null && lng == null) {
+      const { latitude, longitude } = get().profile;
+      if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+        lat = latitude;
+        lng = longitude;
+      }
+    }
     const sessionUserId = get().session?.user?.id;
     if (!sessionUserId) return;
     const force = !!options?.force;
@@ -3124,7 +3138,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             host: existing?.host,
             groupId: o.group_id,
             ...localOutingSchedule(o.start_time),
-            location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || parsed.details || 'TBD',
+            location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || 'TBD',
             attendees: typeof o.attendance_count === 'number' ? o.attendance_count : existing?.attendees ?? 0,
             max: o.max_attendees,
             visibility: typeof o.is_private === 'boolean' ? (o.is_private ? 'private' : 'public') : existing?.visibility ?? 'public',
@@ -3199,13 +3213,13 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     return 'cancelled';
   },
 
-  signUpWithEmailPassword: async ({ firstName, lastName, email, password }) => {
+  signUpWithEmailPassword: async ({ firstName, lastName, email, password, mobile }) => {
     const auth = supabase.auth as any;
     const fullName = `${firstName} ${lastName}`.trim();
     const normalizedEmail = email.trim().toLowerCase();
     logAuthEvent('signup_attempt', { email: redactEmail(normalizedEmail) });
     try {
-      const { error } = await auth.signUp({
+      const { data, error } = await auth.signUp({
         email: normalizedEmail,
         password,
         options: {
@@ -3213,6 +3227,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             first_name: firstName,
             last_name: lastName,
             full_name: fullName,
+            contact_phone: mobile,
           },
         },
       });
@@ -3221,8 +3236,12 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         logAuthEvent('signup_failed', { email: redactEmail(normalizedEmail), code: normalized.code });
         return { error: normalized.message, errorCode: normalized.code };
       }
+      if (data?.session) {
+        const uid = data.session.user.id;
+        set({ session: data.session, currentUserUid: uid, currentUserId: stableUserIdFromUuid(uid) });
+      }
       logAuthEvent('signup_success', { email: redactEmail(normalizedEmail) });
-      return { error: null, errorCode: null };
+      return { error: null, errorCode: null, signedIn: !!data?.session };
     } catch (error: any) {
       const normalized = normalizeAuthError(error);
       logAuthEvent('signup_exception', { email: redactEmail(normalizedEmail), code: normalized.code });
@@ -3372,10 +3391,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             .from('conversations')
             .select('id, type, group_id, created_at')
             .in('id', conversationIds),
-          supabase
-            .from('conversation_participants')
-            .select('conversation_id, user_id')
-            .in('conversation_id', conversationIds),
+          (async () => {
+            const result = await supabase.rpc('get_my_chat_participants_v1', { p_conversation_ids: conversationIds });
+            if (!result.error || !isChatRpcSchemaCacheMiss(result.error)) return result;
+            return supabase.from('conversation_participants').select('conversation_id, user_id').in('conversation_id', conversationIds);
+          })(),
         ]);
 
         if (conversationsError) throw conversationsError;
@@ -3439,11 +3459,15 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           messages = legacyMessages || [];
         }
 
+        const displayNames = new Map<string, string>();
+        const groupNames = new Map<number, string>();
         const participantsByConversation = new Map<number, string[]>();
         (participants || []).forEach((row: any) => {
           const convId = Number(row.conversation_id);
           const uid = String(row.user_id || '');
           if (!uid) return;
+          if (row.display_name) displayNames.set(uid, row.display_name);
+          if (row.group_name) groupNames.set(convId, row.group_name);
           const existing = participantsByConversation.get(convId) || [];
           existing.push(uid);
           participantsByConversation.set(convId, existing);
@@ -3495,9 +3519,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             const mergedMessages = mergeChatMessages(serverMessages, localGroup?.messages || []);
             mappedGroups.push({
               id: backendGroupId || convId,
-              name: localGroup?.name || existingGroup?.name || `Group ${backendGroupId || convId}`,
+              name: groupNames.get(convId) || existingGroup?.name || localGroup?.name || `Group ${backendGroupId || convId}`,
               memberIds,
-              memberUserUids: localGroup?.memberUserUids,
+              memberNames: Object.fromEntries(conversationParticipants.filter(uid => displayNames.has(uid)).map(uid => [uid === sessionUserId ? state.currentUserId : stableUserIdFromUuid(uid), displayNames.get(uid)!])),
+              memberUserUids: conversationParticipants.filter(uid => uid !== sessionUserId),
               backendGroupId: backendGroupId || localGroup?.backendGroupId,
               backendConversationId: convId,
               messages: mergedMessages,
@@ -3522,6 +3547,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             id: convId,
             userId: targetId || (localDirect?.targetUserUid ? stableUserIdFromUuid(localDirect.targetUserUid) : 0),
             targetUserUid: targetUid || localDirect?.targetUserUid,
+            displayName: displayNames.get(targetUid),
             backendConversationId: convId,
             messages: mergedMessages,
             updatedAt: Number.isFinite(serverUpdatedAt) ? Math.max(serverUpdatedAt, localDirect?.updatedAt || 0) : (localDirect?.updatedAt || Date.now()),
@@ -3775,7 +3801,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
                 group: byId.get(Number(o.id))?.group || 'Group',
                 groupId: Number(o.group_id || 0),
                 ...schedule,
-                location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || parsed.details || 'TBD',
+                location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || 'TBD',
                 attendees: byId.get(Number(o.id))?.attendees || 0,
                 max: Number(o.max_attendees || 0),
                 visibility: o.is_private ? 'private' : 'public',
@@ -3883,7 +3909,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
               group: groupName,
               groupId: o.group_id || 0,
               ...schedule,
-              location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || parsed.details || 'TBD',
+              location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || 'TBD',
               attendees: attendanceMap[o.id] === 'confirmed' || attendanceMap[o.id] === 'attended' ? 1 : 0,
               max: o.max_attendees || 0,
               visibility: isPrivate ? 'private' : 'public',
@@ -4004,17 +4030,9 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     if (!normalized || !/^[a-z0-9_]{3,20}$/.test(normalized)) {
       return { available: false, error: 'Username must be 3-20 chars (letters, numbers, underscore).' };
     }
-    const sessionUserId = get().session?.user?.id;
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('id')
-      .eq('username', normalized)
-      .limit(1);
+    const { data, error } = await supabase.rpc('is_username_available_v1', { p_username: normalized });
     if (error) return { available: false, error: error.message };
-    if (!data || data.length === 0) return { available: true, error: null };
-    const existingId = data[0]?.id;
-    const available = !!sessionUserId && existingId === sessionUserId;
-    return { available, error: available ? null : 'Username is already taken.' };
+    return { available: data === true, error: null };
   },
 
   setUsername: async (username) => {

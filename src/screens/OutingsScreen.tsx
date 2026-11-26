@@ -1,6 +1,6 @@
 import { useActivityCatalog } from '../services/activityService';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, ScrollView, Pressable, Text, Modal, RefreshControl } from 'react-native';
+import { View, FlatList, ScrollView, Pressable, Text, Modal, RefreshControl } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { sp } from '../theme/tokens';
 import { DAY_NAMES, MONTH_NAMES, MONTH_SHORT, addDays, fmt } from '../data/catalog';
@@ -12,15 +12,26 @@ import { FadeInUp } from '../components/FadeInUp';
 import { useAppStore } from '../store/appStore';
 
 import { joinOuting, useOutingInvitations } from '../services/outingAttendance';
+import { outingScheduleWindow } from '../services/outingSchedule';
+import { outingLocationScore } from '../services/outingDiscovery';
+import { useOutingDistances } from '../services/useOutingDistances';
 import { useOutingClock } from '../services/useOutingClock';
 
 export function OutingsScreen({ navigation }: any) {
   const { t } = useTheme();
   const now = useOutingClock();
-  const signedIn = useAppStore(s => !!s.session?.user?.id);
+  const owner = useAppStore(s => s.session?.user?.id);
+  const signedIn = !!owner;
   const invitations = useOutingInvitations();
   const today = new Date(now);
-  const days = Array.from({ length: 90 }, (_, i) => addDays(today, i));
+  const todayKey = fmt(today);
+  const days = useMemo(() => {
+    const firstDay = new Date(todayKey + 'T00:00');
+    const { max } = outingScheduleWindow(firstDay);
+    const result: Date[] = [];
+    for (let day = firstDay; day <= max; day = addDays(day, 1)) result.push(day);
+    return result;
+  }, [todayKey]);
   const [viewMode, setViewMode] = useState<'all' | 'for_you' | 'by_date'>('all');
   const [selDate, setSelDate] = useState(fmt(today));
 
@@ -38,6 +49,17 @@ export function OutingsScreen({ navigation }: any) {
   const groupMembers = useAppStore((s) => s.groupMembers);
   const syncBackendData = useAppStore((s) => s.syncBackendData);
 
+  const profile = useAppStore(s => s.profile);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const upcoming = useMemo(() => outings.filter(o => new Date(o.date + 'T' + o.time).getTime() >= now
+    && (o.visibility === 'public' || invitations.has(o.id) || canSeeOuting(o.id, currentUserId))),
+    [outings, now, invitations, canSeeOuting, currentUserId, outingParticipants]);
+  const distanceIds = useMemo(() => upcoming.slice().sort((a, b) =>
+    a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.id - b.id
+  ).slice(0, 200).map(o => o.id).join(','), [upcoming]);
+  const locationKey = owner ? JSON.stringify([owner, profile.latitude, profile.longitude, distanceIds, refreshVersion]) : '';
+  const distances = useOutingDistances(locationKey, distanceIds, viewMode === 'for_you');
+
   const [consentVisible, setConsentVisible] = useState(false);
   const [pendingOutingId, setPendingOutingId] = useState<number | null>(null);
   const [consentChecked, setConsentChecked] = useState(false);
@@ -48,6 +70,7 @@ export function OutingsScreen({ navigation }: any) {
     setRefreshing(true);
     try {
       await syncBackendData({ force: true });
+      setRefreshVersion(n => n + 1);
     } finally {
       setRefreshing(false);
     }
@@ -63,12 +86,12 @@ export function OutingsScreen({ navigation }: any) {
   const scoreOuting = useMemo(() => {
     // Activities the user engages with (from their groups)
     const userGroupIds = groups.filter((g) => (groupMembers[g.id] || []).includes(currentUserId)).map((g) => g.id);
-    const preferredActivities = new Set(groups.filter((g) => userGroupIds.includes(g.id)).map((g) => g.activity));
+    const preferredActivities = new Set([...profile.activities, ...groups.filter((g) => userGroupIds.includes(g.id)).map((g) => g.activity)]);
     // People in the user's social graph
     const followSet = new Set(follows);
 
     return (o: typeof outings[0]) => {
-      let score = 0;
+      let score = outingLocationScore(profile.city, o.location, distances.get(o.id), profile.radius);
       // +30 if the activity matches user's group interests
       if (preferredActivities.has(o.activity)) score += 30;
       // +25 if hosted by someone the user follows
@@ -80,28 +103,29 @@ export function OutingsScreen({ navigation }: any) {
       // +10 for high availability (more spots left = more relevant)
       if (o.max - o.attendees > 5) score += 10;
       // Time proximity bonus: closer outings score higher (max +20)
-      const daysAway = Math.max(0, (new Date(`${o.date}T${o.time}`).getTime() - Date.now()) / 86400000);
+      const daysAway = Math.max(0, (new Date(`${o.date}T${o.time}`).getTime() - now) / 86400000);
       if (daysAway <= 7) score += 20;
       else if (daysAway <= 14) score += 10;
       return score;
     };
-  }, [currentUserId, follows, groupMembers, groups]);
+  }, [currentUserId, follows, groupMembers, groups, profile, distances, now]);
 
   const visibleOutings = useMemo(() => {
-    const scoped = outings.filter((outing) => new Date(`${outing.date}T${outing.time}`).getTime() >= now && (invitations.has(outing.id) || canSeeOuting(outing.id, currentUserId)));
+    const scoped = upcoming.slice();
     if (viewMode === 'all') {
       return scoped.sort((a, b) => `${a.date}-${a.time}`.localeCompare(`${b.date}-${b.time}`));
     }
     if (viewMode === 'for_you') {
       return scoped
         .map((o) => ({ ...o, _score: scoreOuting(o) }))
-        .filter((o) => o._score > 0)
-        .sort((a, b) => b._score - a._score);
+        .sort((a, b) => b._score - a._score || a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.id - b.id);
     }
     return scoped
       .filter((outing) => outing.date === selDate)
       .sort((a, b) => a.time.localeCompare(b.time));
-  }, [canSeeOuting, currentUserId, outings, scoreOuting, selDate, viewMode, now, invitations]);
+  }, [upcoming, scoreOuting, selDate, viewMode]);
+
+  const upcomingDates = useMemo(() => new Set(upcoming.map(o => o.date)), [upcoming]);
 
   const fmtFullDate = (d: string) => {
     const dt = new Date(`${d}T00:00`);
@@ -152,16 +176,19 @@ export function OutingsScreen({ navigation }: any) {
             {/* Date strip */}
             <View style={{ paddingHorizontal: sp.lg, paddingTop: 14, paddingBottom: sp.sm, borderBottomWidth: 1, borderBottomColor: t.border }}>
               <Sans size={11} color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 1.1 }}>
-                {MONTH_NAMES[today.getMonth()]} {today.getFullYear()}
+                {MONTH_NAMES[Number(selDate.slice(5, 7)) - 1]} {selDate.slice(0, 4)}
               </Sans>
             </View>
 
             <View style={{ flexDirection: 'row', borderBottomWidth: 2, borderBottomColor: t.border }}>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1, maxHeight: 80 }}>
-                {days.map((d) => {
+              <FlatList horizontal data={days} keyExtractor={fmt}
+                initialNumToRender={8} windowSize={5}
+                getItemLayout={(_data, index) => ({ length: 62, offset: index * 62, index })}
+                showsHorizontalScrollIndicator={false} style={{ flex: 1, maxHeight: 80 }}
+                renderItem={({ item: d }) => {
                   const key = fmt(d);
                   const active = key === selDate;
-                  const hasOutings = outings.some((outing) => outing.date === key && new Date(`${outing.date}T${outing.time}`).getTime() >= now && (invitations.has(outing.id) || canSeeOuting(outing.id, currentUserId)));
+                  const hasOutings = upcomingDates.has(key);
                   return (
                     <Pressable
                       key={key}
@@ -184,8 +211,7 @@ export function OutingsScreen({ navigation }: any) {
                       <View style={{ width: 5, height: 5, backgroundColor: hasOutings ? (active ? t.bg : t.text) : 'transparent' }} />
                     </Pressable>
                   );
-                })}
-              </ScrollView>
+                }} />
             </View>
           </>
         )}
@@ -286,7 +312,7 @@ export function OutingsScreen({ navigation }: any) {
                         <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', alignItems: 'center' }}>
                           <View style={{ flex: 1 }}>
                             <Sans size={10} color={t.textDim} style={{ textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 }}>Location</Sans>
-                            <Sans size={13} weight="500" color={t.text} numberOfLines={1}>{outing.location}</Sans>
+                            <Sans size={13} weight="500" color={t.text} numberOfLines={1}>{outing.location}{viewMode === 'for_you' && distances.has(outing.id) ? ' · ' + (distances.get(outing.id)! / 1000).toFixed(1) + ' km' : ''}</Sans>
                           </View>
                         </View>
 

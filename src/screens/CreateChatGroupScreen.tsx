@@ -96,7 +96,7 @@ export function CreateChatGroupScreen({ navigation }: any) {
         pushNotice(createGroupNotice(result));
         return;
       }
-      setCreatedGroupId(result.conversationId || result.groupId);
+      setCreatedGroupId(result.groupId);
       setPromptVisible(true);
     } catch {
       pushNotice('Could not create the group. Please retry.');

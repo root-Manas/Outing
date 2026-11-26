@@ -1,23 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, Pressable, Modal, Keyboard, Platform } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { View, Text, Pressable, Modal, Keyboard, Platform, PanResponder, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useTheme } from '../theme/ThemeContext';
-import { OutingsScreen } from '../screens/OutingsScreen';
-import { FeedScreen } from '../screens/FeedScreen';
-import { ChatScreen } from '../screens/ChatScreen';
-import { MeScreen } from '../screens/MeScreen';
-import { GroupDetailsScreen } from '../screens/details/GroupDetailsScreen';
-import { UserDetailsScreen } from '../screens/details/UserDetailsScreen';
-import { OutingDetailsScreen } from '../screens/details/OutingDetailsScreen';
-import { PostDetailsScreen } from '../screens/details/PostDetailsScreen';
-import { CreateOutingScreen } from '../screens/CreateOutingScreen';
-import { CreateChatGroupScreen } from '../screens/CreateChatGroupScreen';
-import { SearchOverlayScreen } from '../screens/SearchOverlayScreen';
-import { NotificationsScreen } from '../screens/NotificationsScreen';
-import { MyOutingsScreen } from '../screens/MyOutingsScreen';
-import { EditProfileScreen } from '../screens/EditProfileScreen';
 
 
 const Tab = createBottomTabNavigator();
@@ -159,18 +145,36 @@ function BottomTabBar({ state, navigation }: any) {
   );
 }
 
+function SwipeTab({ navigation, children }: { navigation: any; children: React.ReactNode }) {
+  const { width } = useWindowDimensions();
+  const responder = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, g) => {
+      if (Keyboard.isVisible() || g.numberActiveTouches !== 1 || Math.abs(g.dx) < 20 || Math.abs(g.dx) < 2.5 * Math.abs(g.dy)) return false;
+      return (g.dx > 0 && g.x0 <= 36) || (g.dx < 0 && g.x0 >= width - 36);
+    },
+    onPanResponderRelease: (_, g) => {
+      if (Math.abs(g.dx) < 55 || Math.abs(g.dx) < 2 * Math.abs(g.dy)) return;
+      const state = navigation.getState();
+      const next = state.routes[state.index + (g.dx < 0 ? 1 : -1)];
+      if (next) navigation.navigate(next.name);
+    },
+  }), [navigation, width]);
+  return <View style={{ flex: 1 }} {...responder.panHandlers}>{children}</View>;
+}
+
 function MainTabsScreen() {
   return (
     <Tab.Navigator
       initialRouteName="OutingsTab"
+      screenLayout={({ navigation, children }) => <SwipeTab navigation={navigation}>{children}</SwipeTab>}
       tabBar={(props) => <BottomTabBar {...props} />}
       screenOptions={{ headerShown: false }}
     >
-      <Tab.Screen name="OutingsTab" component={OutingsScreen} />
-      <Tab.Screen name="FeedTab" component={FeedScreen} />
-      <Tab.Screen name="SearchTab" component={SearchOverlayScreen} />
-      <Tab.Screen name="ChatTab" component={ChatScreen} />
-      <Tab.Screen name="MeTab" component={MeScreen} />
+      <Tab.Screen name="OutingsTab" getComponent={() => require('../screens/OutingsScreen').OutingsScreen} />
+      <Tab.Screen name="FeedTab" getComponent={() => require('../screens/FeedScreen').FeedScreen} />
+      <Tab.Screen name="SearchTab" getComponent={() => require('../screens/SearchOverlayScreen').SearchOverlayScreen} />
+      <Tab.Screen name="ChatTab" getComponent={() => require('../screens/ChatScreen').ChatScreen} />
+      <Tab.Screen name="MeTab" getComponent={() => require('../screens/MeScreen').MeScreen} />
     </Tab.Navigator>
   );
 }
@@ -185,15 +189,16 @@ export function AppNavigator() {
       gestureDirection: 'horizontal'
     }}>
       <Stack.Screen name="Main" component={MainTabsScreen} />
-      <Stack.Screen name="GroupDetails" component={GroupDetailsScreen} />
-      <Stack.Screen name="OutingDetails" component={OutingDetailsScreen} />
-      <Stack.Screen name="PostDetails" component={PostDetailsScreen} />
-      <Stack.Screen name="UserDetails" component={UserDetailsScreen} />
-      <Stack.Screen name="CreateOuting" component={CreateOutingScreen} />
-      <Stack.Screen name="CreateChatGroup" component={CreateChatGroupScreen} />
-      <Stack.Screen name="Notifications" component={NotificationsScreen} />
-      <Stack.Screen name="MyOutings" component={MyOutingsScreen} />
-      <Stack.Screen name="EditProfile" component={EditProfileScreen} />
+      <Stack.Screen name="SharedItem" getComponent={() => require('../screens/details/SharedItemScreen').SharedItemScreen} />
+      <Stack.Screen name="GroupDetails" getComponent={() => require('../screens/details/GroupDetailsScreen').GroupDetailsScreen} />
+      <Stack.Screen name="OutingDetails" getComponent={() => require('../screens/details/OutingDetailsScreen').OutingDetailsScreen} />
+      <Stack.Screen name="PostDetails" getComponent={() => require('../screens/details/PostDetailsScreen').PostDetailsScreen} />
+      <Stack.Screen name="UserDetails" getComponent={() => require('../screens/details/UserDetailsScreen').UserDetailsScreen} />
+      <Stack.Screen name="CreateOuting" getComponent={() => require('../screens/CreateOutingScreen').CreateOutingScreen} />
+      <Stack.Screen name="CreateChatGroup" getComponent={() => require('../screens/CreateChatGroupScreen').CreateChatGroupScreen} />
+      <Stack.Screen name="Notifications" getComponent={() => require('../screens/NotificationsScreen').NotificationsScreen} />
+      <Stack.Screen name="MyOutings" getComponent={() => require('../screens/MyOutingsScreen').MyOutingsScreen} />
+      <Stack.Screen name="EditProfile" getComponent={() => require('../screens/EditProfileScreen').EditProfileScreen} />
 
     </Stack.Navigator>
   );

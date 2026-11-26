@@ -1,3 +1,4 @@
+import { OutingVenueInput } from '../components/OutingVenueInput';
 import React, { useMemo, useState } from 'react';
 import { View, ScrollView, Text, TextInput, Pressable } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
@@ -10,6 +11,7 @@ import { CustomPrompt } from '../components/CustomPrompt';
 import { useAppStore } from '../store/appStore';
 import { supabase } from '../services/supabaseClient';
 import { usePeopleSearch } from '../services/usePeopleSearch';
+import { outingScheduleWindow, validNewOutingDate } from '../services/outingSchedule';
 import { Validation } from '../services/validation';
 
 type AccessType = 'public_open' | 'public_review' | 'private';
@@ -51,7 +53,7 @@ function StepIndicator({ steps, current, t }: { steps: { key: Step; label: strin
 
 /* ─── DateTimeSelector ──────────────────────────────────────────────── */
 function DateTimeSelector({ date, onChange, t, minDate }: { date: Date; onChange: (d: Date) => void; t: any; minDate: Date }) {
-  const now = minDate;
+  const { min: now, max: maxDate } = outingScheduleWindow(minDate);
   const y = date.getFullYear(), mo = date.getMonth(), d = date.getDate(), h = date.getHours(), mi = date.getMinutes();
   const days = buildDays(y, mo);
 
@@ -60,7 +62,6 @@ function DateTimeSelector({ date, onChange, t, minDate }: { date: Date; onChange
   React.useEffect(() => setHourDraft(pad(h)), [h]);
   React.useEffect(() => setMinuteDraft(pad(mi)), [mi]);
 
-  const maxDate = new Date(now); maxDate.setMonth(maxDate.getMonth() + 6);
 
   const isDisabledMonth = (monthIdx: number) => {
     const candidateYear = monthIdx < now.getMonth() ? now.getFullYear() + 1 : now.getFullYear();
@@ -68,10 +69,10 @@ function DateTimeSelector({ date, onChange, t, minDate }: { date: Date; onChange
     return candidate < new Date(now.getFullYear(), now.getMonth(), 1) || candidate > maxDate;
   };
   const pastDay = (day: number) => {
-    if (mo !== now.getMonth() || y !== now.getFullYear()) return false;
-    return day < now.getDate();
+    const value = new Date(y, mo, day);
+    return value < now || value > maxDate;
   };
-  const minHour = (y === now.getFullYear() && mo === now.getMonth() && d === now.getDate()) ? now.getHours() : 0;
+  const minHour = 0;
 
   const set = (field: string, val: number) => {
     const next = new Date(date);
@@ -82,8 +83,9 @@ function DateTimeSelector({ date, onChange, t, minDate }: { date: Date; onChange
     if (field === 'd') next.setDate(val);
     if (field === 'h') next.setHours(val);
     if (field === 'mi') next.setMinutes(val);
-    const earliest = new Date(Math.ceil((now.getTime() + 1) / 900000) * 900000);
-    onChange(next <= now ? earliest : next);
+    if (next < now) next.setFullYear(now.getFullYear(), now.getMonth(), now.getDate());
+    if (next > maxDate) next.setFullYear(maxDate.getFullYear(), maxDate.getMonth(), maxDate.getDate());
+    onChange(next);
   };
 
   const stepHour = (delta: number) => set('h', Math.min(23, Math.max(minHour, h + delta)));
@@ -144,7 +146,7 @@ function DateTimeSelector({ date, onChange, t, minDate }: { date: Date; onChange
               <Sans size={16} weight="700" color={t.text}>−</Sans>
             </Pressable>
             <TextInput value={minuteDraft} onChangeText={v => { const d = v.replace(/\D/g, ''); setMinuteDraft(d === '' ? '' : String(Math.min(59, parseInt(d, 10)))); }}
-              onBlur={() => { const n = parseInt(minuteDraft.replace(/\D/g, ''), 10); const r = isNaN(n) ? mi : Math.round(Math.min(59, Math.max(0, n)) / 15) * 15; set('mi', r); setMinuteDraft(pad(r)); }}
+              onBlur={() => { const n = parseInt(minuteDraft.replace(/\D/g, ''), 10); const r = isNaN(n) ? mi : Math.min(59, Math.max(0, n)); set('mi', r); setMinuteDraft(pad(r)); }}
               keyboardType="numeric" maxLength={2} selectTextOnFocus
               style={{ fontSize: 24, fontFamily: 'Syne_800ExtraBold', color: t.text, minWidth: 40, textAlign: 'center', borderBottomWidth: 1, borderBottomColor: t.border }} />
             <Pressable onPress={() => stepMinute(1)} style={{ width: 32, height: 32, borderWidth: 1, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
@@ -216,8 +218,7 @@ export function CreateOutingScreen({ navigation }: any) {
     if (step === 'when') {
       const vDate = Validation.outingDate(fmtDate(dateTime), fmtTime(dateTime));
       if (!vDate.isValid) return vDate.error;
-      const max = new Date(); max.setMonth(max.getMonth() + 6);
-      if (dateTime > max) return 'Max 6 months ahead.';
+      if (!validNewOutingDate(dateTime)) return 'Choose a date from tomorrow through six months ahead.';
     }
     if (step === 'access') {
       const vCap = Validation.maxAttendees(validCapacity);
@@ -243,6 +244,11 @@ export function CreateOutingScreen({ navigation }: any) {
 
   const submit = async () => {
     if (publishLock.current) return;
+    if (!validNewOutingDate(dateTime)) {
+      setStep('when');
+      setPrompt({ visible: true, title: 'Choose a new date', message: 'Choose a date from tomorrow through six months ahead.' });
+      return;
+    }
     publishLock.current = true;
     setPublishing(true);
     try {
@@ -259,7 +265,8 @@ export function CreateOutingScreen({ navigation }: any) {
         return;
       }
       const [activity] = await resolveActivityIds(currentUserUid, [form.activity]);
-      const { data, error } = await supabase.rpc('create_outing_v1', {
+      const { data, error } = await supabase.rpc('create_outing_v2', {
+        p_time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         p_request_id: requestId,
         p_title: form.title.trim(),
         p_activity: activity,
@@ -276,7 +283,7 @@ export function CreateOutingScreen({ navigation }: any) {
       if (error) throw error;
       const outingId = Number(data.outing_id);
       const invitedCount = Number(data.invited_count);
-      await syncBackendData({ force: true }).catch(() => undefined);
+      void syncBackendData({ force: true }).catch(() => undefined);
       setPrompt({ visible: true, success: true, outingId, title: "You're live 🎉", message:
         invitedCount ? `Your outing was published and ${invitedCount} invitation(s) sent.` : 'Your outing was published.' });
     } catch (error) {
@@ -295,7 +302,7 @@ export function CreateOutingScreen({ navigation }: any) {
       <Header back onBack={back} title="New Outing" showNotification={false} />
       <StepIndicator steps={STEPS} current={step} t={t} />
 
-      <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 120 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, paddingBottom: 120 }}>
 
         {/* ═══════════ STEP: DETAILS ═══════════ */}
         {step === 'details' && (
@@ -328,11 +335,7 @@ export function CreateOutingScreen({ navigation }: any) {
               single title="Pick an Activity" showAddCustom />
 
             <Label t={t}>Location</Label>
-            <TextInput
-              placeholder="e.g. Pune Race Course" placeholderTextColor={t.textDim} value={form.location}
-              onChangeText={location => setForm(p => ({ ...p, location: location.slice(0, 120) }))} maxLength={120}
-              style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, fontFamily: 'DMSans_1', marginBottom: 8 }}
-            />
+            <OutingVenueInput value={form.location} onChange={location => setForm(p => ({ ...p, location }))} />
             {form.location.length > 0 && form.location.trim().length < 2 && (
               <Sans size={11} color={t.danger} style={{ marginBottom: 12 }}>Please enter a specific location.</Sans>
             )}
@@ -411,7 +414,8 @@ export function CreateOutingScreen({ navigation }: any) {
               <View style={{ borderTopWidth: 1, borderTopColor: t.border, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 8 }}>
                 <Sans size={11} color={t.textDim} style={{ paddingVertical: 10 }}>Custom:</Sans>
                 <TextInput placeholder="e.g. 75" placeholderTextColor={t.textDim} keyboardType="numeric"
-                  value={[5,10,20,50,100].map(String).includes(form.capacity) ? '' : form.capacity}
+                  value={form.capacity}
+                  selectTextOnFocus
                   onChangeText={v => setForm(p => ({ ...p, capacity: v.replace(/\D/g, '') }))}
                   style={{ flex: 1, color: t.text, fontFamily: 'DMSans_1', fontSize: 14, paddingVertical: 8 }} />
                 {form.capacity ? <Sans size={12} weight="700" color={t.accent}>{form.capacity} spots</Sans> : null}
@@ -504,7 +508,10 @@ export function CreateOutingScreen({ navigation }: any) {
       <CustomPrompt visible={prompt.visible} title={prompt.title} message={prompt.message}
         primaryAction={prompt.success ? 'View Your Outing' : 'Got It'}
         secondaryAction={prompt.success ? 'Back' : undefined}
-        onPrimary={() => { setPrompt(p => ({ ...p, visible: false })); if (prompt.success && prompt.outingId) navigation.replace('OutingDetails', { outingId: prompt.outingId }); }}
+        onPrimary={() => { setPrompt(p => ({ ...p, visible: false })); if (prompt.success && prompt.outingId) {
+          if (currentUserUid) navigation.replace('SharedItem', { kind: 'outing', id: prompt.outingId });
+          else navigation.replace('OutingDetails', { outingId: prompt.outingId });
+        } }}
         onSecondary={prompt.success ? () => { setPrompt(p => ({ ...p, visible: false })); navigation.goBack(); } : undefined}
         onClose={() => { setPrompt(p => ({ ...p, visible: false })); if (prompt.success) navigation.goBack(); }} />
     </View>

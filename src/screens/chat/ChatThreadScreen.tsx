@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, FlatList, Image, TextInput, Pressable, Text, Modal, Alert, Linking, Animated, Easing, Keyboard, Platform } from 'react-native';
+import { View, FlatList, Image, TextInput, Pressable, Text, Modal, Alert, Linking, Animated, Easing, Keyboard } from 'react-native';
 import { getResolvedCurrentLocation, requestLocationPermissionOS } from '../../services/locationService';
 import { launchImageLibrary, type Asset } from 'react-native-image-picker';
 import { type ChatDocument, discardChatDocument, pickChatDocument, saveChatDocument, uploadChatDocument } from '../../services/chatDocumentService';
 import { discardChatPhoto, readChatPhoto, resolvePhotoConversation, uploadChatPhoto, validatePhoto } from '../../services/chatPhotoService';
 import { threadPreferenceKey, useThreadPreferences } from './threadPreferences';
 import { useIsFocused } from '@react-navigation/native';
+import { recordLocalTiming } from '../../services/localMetrics';
 import { useTheme } from '../../theme/ThemeContext';
 
 import { Syne, Sans } from '../../components/Wordmark';
@@ -199,6 +200,8 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
 
   const [activeType, setActiveType] = useState<ThreadType>(type);
   const [activeId, setActiveId] = useState(id);
+  const compositionStart = useRef<number | null>(null);
+  const deleteStart = useRef(0);
   const [input, setInput] = useState('');
   const [replyToId, setReplyToId] = useState<number | null>(null);
   const [editMessageId, setEditMessageId] = useState<number | null>(null);
@@ -206,7 +209,15 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const [noteVisible, setNoteVisible] = useState(false);
   const [noteText, setNoteText] = useState('');
   const [prefsVisible, setPrefsVisible] = useState(false);
-  const [kbHeight, setKbHeight] = useState(0);
+  const frame = useRef<View>(null);
+  const keyboardTop = useRef<number | null>(null);
+  const [keyboardOverlap, setKeyboardOverlap] = useState(0);
+  const measureKeyboardOverlap = useCallback(() => {
+    frame.current?.measureInWindow((_x, y, _width, height) => {
+      const top = keyboardTop.current;
+      if (mounted.current) setKeyboardOverlap(top === null ? 0 : Math.max(0, y + height - top));
+    });
+  }, []);
   const [deleteConfirm, setDeleteConfirm] = useState<DirectMessage | null>(null);
   const [draftAttachment, setDraftAttachment] = useState<{ type: 'image'; asset: Asset } | { type: 'file'; document: ChatDocument } | null>(null);
   const [photoPreview, setPhotoPreview] = useState('');
@@ -234,14 +245,21 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   }, [attachMenuVisible, attachSlide]);
 
 
-  // Track keyboard height
   useEffect(() => {
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvent, (e) => setKbHeight(e.endCoordinates.height));
-    const hideSub = Keyboard.addListener(hideEvent, () => setKbHeight(0));
-    return () => { showSub.remove(); hideSub.remove(); };
-  }, []);
+    const show = Keyboard.addListener('keyboardDidShow', event => {
+      keyboardTop.current = event.endCoordinates.screenY;
+      measureKeyboardOverlap();
+    });
+    const change = Keyboard.addListener('keyboardWillChangeFrame', event => {
+      keyboardTop.current = event.endCoordinates.screenY;
+      measureKeyboardOverlap();
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => {
+      keyboardTop.current = null;
+      setKeyboardOverlap(0);
+    });
+    return () => { show.remove(); change.remove(); hide.remove(); };
+  }, [measureKeyboardOverlap]);
   // Resolve thread
   useEffect(() => {
     if (type === 'user') {
@@ -269,8 +287,9 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     const num = getNumericUserId(userId);
     if (typeof userId === 'string' && !isUuid(userId)) return { id: userId, num, name: 'Member', avatar: '👤' };
     if (String(userId) === String(currentUserId)) return { id: userId, num, name: 'You', avatar: 'YOU' };
-    return { id: userId, num, name: `User ${num}`, avatar: '👤' };
-  }, [currentUserId, getNumericUserId]);
+    const name = chatGroups.find(group => group.id === Number(activeId))?.memberNames?.[num] || directConversations.find(conv => conv.userId === num)?.displayName;
+    return { id: userId, num, name: name || 'Member', avatar: name?.trim().slice(0, 1).toUpperCase() || 'M' };
+  }, [activeId, chatGroups, currentUserId, directConversations, getNumericUserId]);
 
   const activeDirect = activeType === 'direct' ? directConversations.find((c) => c.id === Number(activeId) || c.backendConversationId === Number(activeId)) : null;
   const activeGroup = activeType === 'group'
@@ -390,6 +409,8 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
       const send = activeType === 'group' ? sendGroupMessage : sendDirectMessage;
       if (send(idToSend, content, undefined, options) !== 'sent') throw new Error('Could not send this message.');
       queued = true;
+      if (compositionStart.current !== null) void recordLocalTiming(sessionUid, 'sendMessage', Date.now() - compositionStart.current);
+      compositionStart.current = null;
       if (activeType === 'user') { setActiveType('direct'); setActiveId(idToSend); }
       setDraftAttachment(null);
       setInput('');
@@ -427,6 +448,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   };
 
   const onDeleteMsg = useCallback((msg: DirectMessage) => {
+    deleteStart.current = Date.now();
     setDeleteConfirm(msg);
   }, []);
 
@@ -459,10 +481,10 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const keyExtractor = useCallback((m: DirectMessage) => String(m.id), []);
 
   const hasInput = (input.trim().length > 0 || !!draftAttachment) && !sendingAttachment;
-  const bottomPad = Platform.OS === 'ios' ? kbHeight : 0;
+
 
   return (
-    <View style={{ flex: 1, backgroundColor: t.bg, paddingBottom: bottomPad }}>
+    <View ref={frame} collapsable={false} onLayout={measureKeyboardOverlap} style={{ flex: 1, backgroundColor: t.bg, paddingBottom: keyboardOverlap }}>
       {/* ── Header ─────────────────────────────────────────────── */}
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 2, borderBottomColor: t.border, gap: 10 }}>
         <Pressable onPress={onBack} hitSlop={10} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
@@ -594,6 +616,8 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
               ref={inputRef}
               value={input}
               onChangeText={(text) => {
+                if (!text) compositionStart.current = null;
+                else if (compositionStart.current === null) compositionStart.current = Date.now();
                 setInput(text);
                 if (attachMenuVisible) toggleAttachMenu();
               }}
@@ -749,7 +773,9 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
               </Pressable>
               <Pressable
                 onPress={() => {
-                  if (activeType !== 'user' && deleteConfirm) deleteMessage(threadId ?? Number(activeId), activeType, deleteConfirm.id);
+                  if (activeType !== 'user' && deleteConfirm && deleteMessage(threadId ?? Number(activeId), activeType, deleteConfirm.id) === 'deleted') {
+                    void recordLocalTiming(sessionUid, 'deleteMessage', Date.now() - deleteStart.current);
+                  }
                   setDeleteConfirm(null);
                 }}
                 style={{ flex: 1, paddingVertical: 12, alignItems: 'center', backgroundColor: '#ef4444' }}

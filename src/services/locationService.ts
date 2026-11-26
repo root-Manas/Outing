@@ -1,3 +1,4 @@
+import { Platform, PermissionsAndroid } from 'react-native';
 import {
   checkLocationPermissionSilent,
   requestLocationPermissionOS,
@@ -44,63 +45,50 @@ export function clearLocationCache(): void {
 }
 
 // ── GPS ─────────────────────────────────────────────
-function getCurrentPosition(): Promise<GeoPosition> {
-  return new Promise((resolve, reject) => {
-    try {
-      // Lazy-load to avoid app startup/runtime crashes when native module linkage is missing.
-      const module = require('@react-native-community/geolocation');
-      const Geolocation = module?.default ?? module;
-      if (Geolocation?.getCurrentPosition) {
-        Geolocation.getCurrentPosition(
-          resolve,
-          reject,
-          {
-            enableHighAccuracy: true,
-            timeout: 15000,
-            maximumAge: 10000,
-          },
-        );
-        return;
-      }
-    } catch {
-      // fallback below
-    }
-
-    const fallback = (globalThis as any)?.navigator?.geolocation;
-    if (fallback?.getCurrentPosition) {
-      fallback.getCurrentPosition(
-        resolve,
-        reject,
-        {
-          enableHighAccuracy: true,
-          timeout: 15000,
-          maximumAge: 10000,
-        },
-      );
-      return;
-    }
-
-    reject(new Error('Geolocation module unavailable. Rebuild app after native dependency install.'));
+async function getCurrentPosition(): Promise<GeoPosition> {
+  const { default: geolocation } = require('@react-native-community/geolocation') as typeof import('@react-native-community/geolocation');
+  const precise = Platform.OS !== 'android'
+    || await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
+  if (Platform.OS === 'android') {
+    // The permission gate already handled fine/coarse permission.
+    geolocation.setRNConfiguration({ skipPermissionRequests: true, locationProvider: 'android' });
+  }
+  const read = (highAccuracy: boolean) => new Promise<GeoPosition>((resolve, reject) => {
+    const timeout = highAccuracy ? 9000 : 6000;
+    const timer = setTimeout(() => reject(new Error('Location timed out. Check that device location is switched on, then retry.')), timeout + 500);
+    geolocation.getCurrentPosition(
+      position => { clearTimeout(timer); resolve(position); },
+      error => { clearTimeout(timer); reject(error); },
+      { enableHighAccuracy: highAccuracy, timeout, maximumAge: 60_000 },
+    );
   });
+  if (precise) {
+    try { return await read(true); }
+    catch (error) { if ((error as { code?: number }).code === 1) throw error; }
+  }
+  return read(false);
 }
 
-// ── Reverse Geocoding ───────────────────────────────
+export async function getCurrentCoordinates(): Promise<Coordinates> {
+  const { coords } = await getCurrentPosition();
+  return { latitude: coords.latitude, longitude: coords.longitude };
+}
+
 async function reverseGeocode(latitude: number, longitude: number): Promise<string> {
   const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(latitude))}&lon=${encodeURIComponent(String(longitude))}&zoom=10&addressdetails=1`;
-  const response = await fetch(url, {
-    headers: {
-      Accept: 'application/json',
-      'User-Agent': 'Outing-App/1.0 (https://outing.app)',
-    },
-  });
-
-  if (!response.ok) {
-    throw new Error('Failed to resolve city from coordinates.');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json', 'User-Agent': 'Outing-App/1.0 (https://outing.app)' },
+    });
+    if (!response.ok) throw new Error('Failed to resolve city from coordinates.');
+    const { address = {} } = await response.json();
+    return address.city || address.town || address.village || address.state_district || address.state || '';
+  } finally {
+    clearTimeout(timer);
   }
-
-  const payload = await response.json();
-  const address = payload?.address || {};
-  return address.city || address.town || address.village || address.state_district || address.state || '';
 }
 
 // ── Public API ──────────────────────────────────────

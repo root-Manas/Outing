@@ -1,3 +1,4 @@
+import { shareContent } from '../../services/shareContent';
 import React, { useState } from 'react';
 import { View, ScrollView, Text, Pressable, Modal, Linking } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
@@ -6,7 +7,7 @@ import { Syne, Sans } from '../../components/Wordmark';
 import { NeoBtn } from '../../components/NeoBtn';
 import { sp } from '../../theme/tokens';
 import { useActivityCatalog } from '../../services/activityService';
-import { useAppStore } from '../../store/appStore';
+import { useAppStore, type Group } from '../../store/appStore';
 
 export function GroupDetailsScreen({ navigation, route }: any) {
   const { t } = useTheme();
@@ -17,7 +18,8 @@ export function GroupDetailsScreen({ navigation, route }: any) {
   const currentUserId = useAppStore((s) => s.currentUserId);
   const currentUserUid = useAppStore((s) => s.currentUserUid);
 
-  const group = getGroupById(groupId);
+  const viewerUid = useAppStore(s => s.session?.user.id);
+  const group = getGroupById(groupId) || (viewerUid && route.params.sharedFor === viewerUid ? route.params.sharedGroup as Group : undefined);
   const [membersVisible, setMembersVisible] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -61,6 +63,9 @@ export function GroupDetailsScreen({ navigation, route }: any) {
           <View style={{ width: 80, height: 80, backgroundColor: t.surface, borderWidth: 3, borderColor: t.border, alignItems: 'center', justifyContent: 'center', marginBottom: sp.md }}>
             <Text style={{ fontSize: 40 }}>{act?.emoji}</Text>
           </View>
+          <Pressable accessibilityRole="button" onPress={() => void shareContent('group', group.id, group.name)} style={{ padding: 12 }}>
+            <Sans size={13} weight="700" color={t.accent}>Share group</Sans>
+          </Pressable>
           <Syne size={24} style={{ color: t.text, textAlign: 'center', marginBottom: 6 }}>{group.name}</Syne>
           <Sans size={14} color={t.textMute}>Organized by {group.host}</Sans>
         </View>

@@ -6,3 +6,6 @@ verify_jwt = false
 
 [functions.keepalive]
 verify_jwt = false
+
+[functions.dispatch-push]
+verify_jwt = false

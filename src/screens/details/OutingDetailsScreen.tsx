@@ -1,7 +1,9 @@
+import { OutingVenueInput } from '../../components/OutingVenueInput';
+import { outingVenue } from '../../services/outingVenue';
+import { shareContent } from '../../services/shareContent';
 import { useActivityCatalog } from '../../services/activityService';
-import React, { useEffect, useState, useRef } from 'react';
-import { View, ScrollView, Pressable, Text, Modal, Share, TextInput, Animated, Easing, Linking } from 'react-native';
-import Svg, { Defs, Pattern, Path, Rect } from 'react-native-svg';
+import React, { useEffect, useState } from 'react';
+import { View, ScrollView, Pressable, Text, Modal, TextInput, Linking } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { navigateToChatThread } from '../../navigation/routeHelpers';
@@ -14,60 +16,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { supabase } from '../../services/supabaseClient';
 import { joinOuting, useOutingInvitations } from '../../services/outingAttendance';
 import { useOutingClock } from '../../services/useOutingClock';
-import { useAppStore } from '../../store/appStore';
-
-const AbstractMap = () => {
-  const { t } = useTheme();
-  const pulseAnim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 1,
-          duration: 2000,
-          easing: Easing.out(Easing.ease),
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 0,
-          duration: 0,
-          useNativeDriver: true,
-        })
-      ])
-    );
-    animation.start();
-    return () => animation.stop();
-  }, [pulseAnim]);
-
-  return (
-    <View style={{ flex: 1, backgroundColor: t.surfaceHigh, overflow: 'hidden' }}>
-      <Svg width="100%" height="100%">
-        <Defs>
-          <Pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
-            <Path d="M 20 0 L 0 0 0 20" fill="none" stroke={t.border} strokeWidth="1" strokeDasharray="2,2" />
-          </Pattern>
-        </Defs>
-        <Rect width="100%" height="100%" fill="url(#grid)" />
-        <Path d="M-50,50 Q100,0 250,80 T450,50" fill="none" stroke={t.border} strokeWidth="12" opacity="0.5" />
-        <Path d="M50,-20 L150,200" fill="none" stroke={t.border} strokeWidth="8" opacity="0.4" />
-      </Svg>
-      {/* Central Marker */}
-      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
-        <Animated.View style={{
-          position: 'absolute',
-          width: 60,
-          height: 60,
-          borderRadius: 30,
-          backgroundColor: t.accent,
-          opacity: pulseAnim.interpolate({ inputRange: [0, 1], outputRange: [0.4, 0] }),
-          transform: [{ scale: pulseAnim.interpolate({ inputRange: [0, 1], outputRange: [0.2, 1.5] }) }]
-        }} />
-        <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: t.accent, borderWidth: 2, borderColor: t.bg, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.2, shadowRadius: 3, elevation: 3 }} />
-      </View>
-    </View>
-  );
-};
+import { useAppStore, type Outing } from '../../store/appStore';
 
 export function OutingDetailsScreen({ navigation, route }: any) {
   const { t } = useTheme();
@@ -79,7 +28,8 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const currentUserId = useAppStore((s) => s.currentUserId);
   const currentUserUid = useAppStore((s) => s.currentUserUid);
   const profile = useAppStore((s) => s.profile);
-  const outing = useAppStore((s) => s.outings.find((item) => item.id === outingId));
+  const outing = useAppStore((s) => s.outings.find((item) => item.id === outingId))
+    || (sessionUid && route.params.sharedFor === sessionUid ? route.params.sharedOuting as Outing : undefined);
   const getOutingStatus = useAppStore((s) => s.getOutingStatus);
   const isUserInvited = useAppStore((s) => s.isUserInvited);
   const outingParticipants = useAppStore((s) => s.outingParticipants);
@@ -248,15 +198,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     }
   };
 
-  const onShare = async () => {
-    try {
-      await Share.share({
-        message: `Check out ${outing?.title} at ${outing?.location} on Outing!`,
-      });
-    } catch {
-      setNotice('Error sharing outing.');
-    }
-  };
+  const onShare = () => void shareContent('outing', outing.id, outing.title);
 
   const submitReport = async () => {
     if (!reportReason) return;
@@ -384,10 +326,15 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           </View>
           <View style={{ flex: 1, paddingLeft: sp.md }}>
             <Sans size={11} color={t.textDim} style={{ marginBottom: 4 }}>Venue</Sans>
-            <Pressable onPress={() => Linking.openURL(`https://maps.google.com/?q=${encodeURIComponent(outing.location)}`)} style={{ height: 100, backgroundColor: t.surfaceHigh, borderRadius: 8, borderWidth: 1, borderColor: t.border, overflow: 'hidden', marginBottom: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, elevation: 1 }}>
-              <AbstractMap />
-            </Pressable>
-            <Sans size={14} weight="600" color={t.text}>{outing.location}</Sans>
+            <Sans size={14} weight="600" color={t.text}>{outing.location && outing.location !== 'TBD' ? outingVenue(outing.location).label : 'Venue to be announced'}</Sans>
+            {outing.location && outing.location !== 'TBD' ? (
+              <Pressable accessibilityRole="link" onPress={() => {
+                void Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(outingVenue(outing.location).query)}`)
+                  .catch(() => setNotice('Maps could not open. You can search for the venue by name.'));
+              }} style={{ minHeight: 44, justifyContent: 'center' }}>
+                <Sans size={13} weight="700" color={t.accent}>Open in Maps ↗</Sans>
+              </Pressable>
+            ) : null}
           </View>
         </View>
 
@@ -610,7 +557,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
                 <TextInput value={editDate} onChangeText={setEditDate} placeholder="YYYY-MM-DD" placeholderTextColor={t.textDim} style={{ flex: 1, borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface }} />
                 <TextInput value={editTime} onChangeText={setEditTime} placeholder="HH:MM" placeholderTextColor={t.textDim} style={{ flex: 1, borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface }} />
               </View>
-              <TextInput value={editLocation} onChangeText={setEditLocation} placeholder="Location" placeholderTextColor={t.textDim} style={{ borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface }} />
+              <OutingVenueInput value={editLocation} onChange={setEditLocation} />
               <TextInput value={editDetails} onChangeText={setEditDetails} multiline placeholder="Details" placeholderTextColor={t.textDim} style={{ borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface, minHeight: 96, textAlignVertical: 'top' }} />
               <TextInput value={editMax} onChangeText={setEditMax} keyboardType="number-pad" placeholder="Capacity" placeholderTextColor={t.textDim} style={{ borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface }} />
 

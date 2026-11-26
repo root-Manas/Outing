@@ -6,7 +6,7 @@ import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { Syne, Sans } from '../../components/Wordmark';
 import { ActTag } from '../../components/Tags';
-import { useAppStore } from '../../store/appStore';
+import { useAppStore, type Post } from '../../store/appStore';
 
 export function PostDetailsScreen({ route, navigation }: any) {
   const { t } = useTheme();
@@ -31,7 +31,8 @@ export function PostDetailsScreen({ route, navigation }: any) {
   const [editBusy, setEditBusy] = useState(false);
   const [commentBusy, setCommentBusy] = useState(false);
 
-  const post = useMemo(() => posts.find((p) => p.id === postId) || null, [posts, postId]);
+  const sharedPost: Post | null = session?.user?.id && route.params.sharedFor === session.user.id ? route.params.sharedPost : null;
+  const post = useMemo(() => posts.find((p) => p.id === postId) || sharedPost || null, [posts, postId, sharedPost]);
 
   const loadedPostId = post?.id;
   useEffect(() => {

@@ -84,6 +84,8 @@ android {
 
     namespace "com.outing"
     defaultConfig {
+        manifestPlaceholders.outingShareHost = new groovy.json.JsonSlurper()
+            .parse(rootProject.file('../share-config.json')).host ?: 'unconfigured.invalid'
         applicationId "com.outing"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion

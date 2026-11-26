@@ -1,5 +1,6 @@
+import { shareContent } from '../services/shareContent';
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { Alert, FlatList, Image, LayoutAnimation, Modal, Pressable, ScrollView, Share, Text, TextInput, View, ViewToken } from 'react-native';
+import { Alert, FlatList, Image, LayoutAnimation, Modal, Pressable, ScrollView, Text, TextInput, View, ViewToken } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { useActivityCatalog } from '../services/activityService';
 import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
@@ -10,6 +11,7 @@ import { ActTag } from '../components/Tags';
 import { useAppStore, FeedComment, Post, stableUserIdFromUuid } from '../store/appStore';
 import { joinOuting, useOutingInvitations } from '../services/outingAttendance';
 import { uploadMedia } from '../services/uploadService';
+import { recordLocalTiming } from '../services/localMetrics';
 import { Validation } from '../services/validation';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { ComposerMediaKind, ComposerMode, getComposerValidationError } from './feedComposerValidation';
@@ -70,6 +72,10 @@ export function FeedScreen({ route, navigation }: any) {
 
   /* ── Local state ───────────────────────────────────── */
   const [composeVisible, setComposeVisible] = useState(false);
+  const composerOpenedAt = useRef(0);
+  useEffect(() => {
+    composerOpenedAt.current = composeVisible ? Date.now() : 0;
+  }, [composeVisible]);
   const [composerMode, setComposerMode] = useState<ComposerMode>('post');
   const [selectedActivity, setSelectedActivity] = useState('running');
   const [selectedOutingId, setSelectedOutingId] = useState<number | null>(null);
@@ -136,7 +142,8 @@ export function FeedScreen({ route, navigation }: any) {
 
   const profile = useAppStore((s) => s.profile);
 
-  const visiblePosts = useMemo(() => [...posts].sort((a, b) => b.id - a.id), [posts]);
+  // get_feed_v1 orders by interest, proximity, engagement and freshness.
+  const visiblePosts = posts;
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -209,6 +216,7 @@ export function FeedScreen({ route, navigation }: any) {
       pushNotice('Could not publish the post. Your draft is still here.');
       return;
     }
+    if (composerOpenedAt.current) recordLocalTiming(session?.user?.id, 'composePost', Date.now() - composerOpenedAt.current);
     setComposeVisible(false);
     resetComposer();
     pushNotice('Published.');
@@ -281,7 +289,7 @@ export function FeedScreen({ route, navigation }: any) {
             mimeType: image?.mime || 'image/jpeg',
           });
         } else {
-          const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, quality: 0.8, includeBase64: false });
+          const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, maxWidth: 1600, maxHeight: 1600, quality: 0.8, includeBase64: false, assetRepresentationMode: 'compatible' });
           if (result.didCancel) return;
           const asset = result.assets?.[0];
           if (!asset?.uri) { pushNotice('No media selected.'); return; }
@@ -606,7 +614,7 @@ export function FeedScreen({ route, navigation }: any) {
             <Sans size={12} weight="500" color={t.textDim}>{commentCount}</Sans>
           </Pressable>
           <Pressable
-            onPress={async () => { try { await Share.share({ message: `${post.user}: ${post.text}` }); } catch {} }}
+            onPress={() => void shareContent('post', post.id, `${post.user} on Outing: ${post.text || 'Shared a post'}`.slice(0, 220))}
             style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 6, borderRightWidth: 1, borderRightColor: t.border }}
           >
             <Sans size={12} weight="500" color={t.textDim}>Share</Sans>

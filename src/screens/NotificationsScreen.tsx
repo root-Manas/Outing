@@ -1,7 +1,7 @@
 import React, { useCallback } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { InboxNotification, refreshNotifications, markInboxRead } from '../services/notificationService';
-import { View, ScrollView, Pressable } from 'react-native';
+import { View, ScrollView, Pressable, Alert } from 'react-native';
 import { Header } from '../components/Header';
 import { useTheme } from '../theme/ThemeContext';
 import { sp } from '../theme/tokens';
@@ -40,7 +40,7 @@ export function NotificationsScreen({ navigation }: any) {
         {notifications.map((notification: InboxNotification) => (
           <Pressable
             key={notification.id}
-            onPress={() => {
+            onPress={async () => {
               void markInboxRead(notification.id);
               if (notification.postId) {
                 navigation.navigate('PostDetails', { postId: notification.postId });
@@ -49,11 +49,23 @@ export function NotificationsScreen({ navigation }: any) {
               } else if (notification.groupId) {
                 navigation.navigate('GroupDetails', { groupId: notification.groupId });
               } else if (notification.type === 'chat_request' || notification.type === 'note' || notification.chatId) {
+                if (notification.id < 0 && notification.chatId) {
+                  const lookup = useAppStore.getState();
+                  if (!lookup.chatGroups.some(item => item.backendConversationId === notification.chatId)
+                    && !lookup.directConversations.some(item => item.backendConversationId === notification.chatId)) {
+                    await lookup.syncChatData({ force: true });
+                    if (useAppStore.getState().session?.user?.id !== owner || !navigation.isFocused()) return;
+                  }
+                }
                 const state = useAppStore.getState();
                 const group = state.chatGroups.find(item => notification.chatId && item.backendConversationId === notification.chatId);
                 const direct = state.directConversations.find(item => notification.chatId
                   ? (notification.id < 0 ? item.backendConversationId : item.id) === notification.chatId
                   : item.userId === notification.userId);
+                if (notification.chatId && notification.id < 0 && !group && !direct) {
+                  Alert.alert('Conversation unavailable', 'Refresh your inbox and try again.');
+                  return;
+                }
                 const params = group ? { groupId: group.id } : direct ? { directId: direct.id } : { userUid: notification.actorUid };
                 navigation.navigate('Main', { screen: 'ChatTab', params });
               } else if (notification.actorUid) {

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, BackHandler } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { ChatListScreen } from './chat/ChatListScreen';
 import { ChatThreadScreen } from './chat/ChatThreadScreen';
 import { UserRef, useAppStore } from '../store/appStore';
@@ -57,13 +58,27 @@ export function ChatScreen({ route, navigation }: any) {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  useEffect(() => {
+  useFocusEffect(React.useCallback(() => {
     void syncChatData();
     startChatRealtime();
     return () => {
       stopChatRealtime();
     };
-  }, [syncChatData, startChatRealtime, stopChatRealtime]);
+  }, [syncChatData, startChatRealtime, stopChatRealtime]));
+
+  const closeThread = React.useCallback(() => {
+    setActive(null);
+    navigation.setParams?.({ userId: undefined, userUid: undefined, groupId: undefined, directId: undefined });
+  }, [navigation]);
+
+  useFocusEffect(React.useCallback(() => {
+    if (!active) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeThread();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [active, closeThread]));
 
   return (
     <View style={{ flex: 1 }}>
@@ -78,10 +93,7 @@ export function ChatScreen({ route, navigation }: any) {
           key={`${active.type}:${active.id}`}
           type={active.type}
           id={active.id}
-          onBack={() => {
-            setActive(null);
-            navigation.setParams?.({ userId: undefined, userUid: undefined, groupId: undefined, directId: undefined });
-          }}
+          onBack={closeThread}
         />
       ) : (
         <ChatListScreen
