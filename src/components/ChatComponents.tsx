@@ -397,20 +397,17 @@ export function MessageActionMenu({ visible, mine, deleted, onClose, onReply, on
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <Pressable onPress={onClose} style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
-        <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 40 }}>
+        <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, paddingBottom: 28 }}>
           {/* Reactions row */}
-          <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 8, marginBottom: 20 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 }}>
             {REACTION_SET.map((emoji) => (
               <Pressable
                 key={emoji}
+                accessibilityRole="button" accessibilityLabel={`React ${emoji}`}
                 onPress={() => { onReact(emoji); onClose(); }}
                 style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: 21,
-                  backgroundColor: t.surface,
-                  borderWidth: 1,
-                  borderColor: t.border,
+                  flex: 1,
+                  minHeight: 44,
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
@@ -425,7 +422,7 @@ export function MessageActionMenu({ visible, mine, deleted, onClose, onReply, on
             {!deleted && (
               <Pressable
                 onPress={() => { onReply(); onClose(); }}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 12 }}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44, paddingHorizontal: 6 }}
               >
                 <Text style={{ fontSize: 16 }}>↩️</Text>
                 <Sans size={15} weight="600" color={t.text}>Reply</Sans>
@@ -434,7 +431,7 @@ export function MessageActionMenu({ visible, mine, deleted, onClose, onReply, on
             {mine && !deleted && onEdit && (
               <Pressable
                 onPress={() => { onEdit(); onClose(); }}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 12 }}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44, paddingHorizontal: 6 }}
               >
                 <Text style={{ fontSize: 16 }}>✏️</Text>
                 <Sans size={15} weight="600" color={t.text}>Edit</Sans>
@@ -443,7 +440,7 @@ export function MessageActionMenu({ visible, mine, deleted, onClose, onReply, on
             {mine && !deleted && onDelete && (
               <Pressable
                 onPress={() => { onDelete(); onClose(); }}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 12 }}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44, paddingHorizontal: 6 }}
               >
                 <Text style={{ fontSize: 16 }}>🗑️</Text>
                 <Sans size={15} weight="600" color="#ef4444">Delete</Sans>

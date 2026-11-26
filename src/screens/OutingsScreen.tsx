@@ -1,6 +1,6 @@
 import { useActivityCatalog } from '../services/activityService';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, FlatList, ScrollView, Pressable, Text, Modal, RefreshControl } from 'react-native';
+import { View, FlatList, Pressable, Text, Modal, RefreshControl } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { sp } from '../theme/tokens';
 import { DAY_NAMES, MONTH_NAMES, MONTH_SHORT, addDays, fmt } from '../data/catalog';
@@ -8,7 +8,6 @@ import { NeoCard } from '../components/NeoCard';
 import { NeoBtn } from '../components/NeoBtn';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
-import { FadeInUp } from '../components/FadeInUp';
 import { useAppStore } from '../store/appStore';
 
 import { joinOuting, useOutingInvitations } from '../services/outingAttendance';
@@ -64,7 +63,8 @@ export function OutingsScreen({ navigation }: any) {
 
   const [consentVisible, setConsentVisible] = useState(false);
   const [pendingOutingId, setPendingOutingId] = useState<number | null>(null);
-  const [consentChecked, setConsentChecked] = useState(false);
+  const [joiningId, setJoiningId] = useState<number | null>(null);
+  const joiningLock = React.useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -136,12 +136,13 @@ export function OutingsScreen({ navigation }: any) {
 
   const openConsent = (outingId: number) => {
     setPendingOutingId(outingId);
-    setConsentChecked(false);
     setConsentVisible(true);
   };
 
   const confirmAction = async () => {
-    if (!pendingOutingId || !consentChecked) return;
+    if (!pendingOutingId || joiningLock.current) return;
+    joiningLock.current = true;
+    setJoiningId(pendingOutingId);
     const invited = isUserInvited(pendingOutingId, currentUserId);
     setConsentVisible(false);
     let result;
@@ -150,7 +151,7 @@ export function OutingsScreen({ navigation }: any) {
     } catch {
       setNotice('Could not save your RSVP. Please try again.');
       return;
-    }
+    } finally { joiningLock.current = false; setJoiningId(null); }
     setPendingOutingId(null);
 
     if (result === 'confirmed') setNotice('Your place is confirmed. You are in!');
@@ -165,6 +166,7 @@ export function OutingsScreen({ navigation }: any) {
     if (status === 'confirmed') return '✓ Joined';
     if (status === 'pending') return '⌚ Requested';
     const outing = outings.find((item) => item.id === outingId);
+    if (outing && outing.attendees >= outing.max) return 'Full';
     if (!outing || invitations.has(outing.id)) return 'Join';
     return outing.joinMode === 'host_review' ? 'Request to Join' : 'Join';
   };
@@ -239,11 +241,15 @@ export function OutingsScreen({ navigation }: any) {
           </Syne>
         </View>
 
-        <ScrollView
+        <FlatList
+          data={visibleOutings}
+          keyExtractor={item => String(item.id)}
+          initialNumToRender={4}
+          maxToRenderPerBatch={5}
+          windowSize={5}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
           contentContainerStyle={{ padding: sp.lg, paddingBottom: 120 }}
-        >
-          {visibleOutings.length === 0 ? (
+          ListEmptyComponent={(
             <NeoCard style={{ padding: 36, alignItems: 'center' }}>
               <Syne size={15} style={{ color: t.textDim, marginBottom: 6 }}>
                 {viewMode === 'all' ? 'No outings available right now.' : viewMode === 'for_you' ? 'No outings for you yet.' : 'No outings listed for this date.'}
@@ -252,8 +258,8 @@ export function OutingsScreen({ navigation }: any) {
                 {viewMode === 'by_date' ? 'Try another date or create a new outing.' : 'Check back shortly or create a new outing.'}
               </Sans>
             </NeoCard>
-          ) : (
-            visibleOutings.map((outing, index) => {
+          )}
+          renderItem={({ item: outing }) => {
               const act = activityCatalog.find((activity) => activity.id === outing.activity);
               const hr = parseInt(outing.time.split(':')[0], 10);
               const mn = outing.time.split(':')[1];
@@ -265,7 +271,7 @@ export function OutingsScreen({ navigation }: any) {
               const dt = d.getDate();
 
               const ctaLabel = getCtaLabel(outing.id);
-              const disabled = ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested';
+              const disabled = joiningId !== null || ctaLabel === 'Full' || ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested';
 
               
               const hostName = outing.host || 'Host';
@@ -278,8 +284,7 @@ export function OutingsScreen({ navigation }: any) {
               const avatarCount = Math.min(confirmedIds.length, 3);
 
               return (
-                <FadeInUp key={outing.id} delay={index * 100}>
-                  <NeoCard style={{ marginBottom: sp.md, padding: 0 }}>
+                  <NeoCard style={{ marginBottom: sp.md, padding: 0, borderRadius: 16, overflow: 'hidden', borderWidth: 1, elevation: 0, shadowOpacity: 0 }}>
                     <View style={{ flexDirection: 'row' }}>
                       {/* Left Sidebar: Calendar Tear-off Badge */}
                       <View style={{ width: 65, borderRightWidth: 1, borderRightColor: t.border, backgroundColor: t.surface, alignItems: 'center', paddingTop: sp.md, paddingBottom: sp.md }}>
@@ -296,7 +301,9 @@ export function OutingsScreen({ navigation }: any) {
                           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
                             <View style={{ flex: 1, paddingRight: 8 }}>
                               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                                <Syne size={17} style={{ color: t.text }} numberOfLines={1}>{outing.title}</Syne>
+                                <Pressable style={{ flexShrink: 1 }} accessibilityRole="button" accessibilityLabel={outing.title} onPress={() => navigation.navigate('OutingDetails', { outingId: outing.id })}>
+                                  <Syne size={17} style={{ color: t.text }} numberOfLines={2}>{outing.title}</Syne>
+                                </Pressable>
                                 {outing.visibility === 'private' && (
                                   <View style={{ backgroundColor: t.text, paddingHorizontal: 6, paddingVertical: 1, borderWidth: 1, borderColor: t.text }}>
                                     <Sans size={8} weight="700" color={t.bg}>PVT</Sans>
@@ -336,11 +343,11 @@ export function OutingsScreen({ navigation }: any) {
                                 </Sans>
                               </>
                             ) : (
-                              <Sans size={12} color={t.textMute}>Be the first to join</Sans>
+                              <Sans size={12} color={t.textMute}>{outing.attendees > 0 ? `${outing.attendees} going` : 'Be the first to join'}</Sans>
                             )}
                           </View>
                           <Sans size={12} weight="600" color={outing.attendees >= outing.max ? t.danger : t.textSub}>
-                            {outing.max - outing.attendees} spots left
+                            {Math.max(0, outing.max - outing.attendees)} spots left
                           </Sans>
                         </View>
 
@@ -349,7 +356,7 @@ export function OutingsScreen({ navigation }: any) {
                             full
                             small
                             onPress={() => navigation.navigate('OutingDetails', { outingId: outing.id })}
-                            style={{ flex: 1 }}
+                            style={{ flex: 1, borderRadius: 12, elevation: 0, shadowOpacity: 0 }}
                           >
                             Details
                           </NeoBtn>
@@ -359,19 +366,17 @@ export function OutingsScreen({ navigation }: any) {
                             invert={disabled}
                             disabled={disabled}
                             onPress={() => openConsent(outing.id)}
-                            style={{ flex: 1.5 }}
+                            style={{ flex: 1.5, borderRadius: 12, elevation: 0, shadowOpacity: 0 }}
                           >
-                            {ctaLabel}
+                            {joiningId === outing.id ? 'Saving…' : ctaLabel}
                           </NeoBtn>
                         </View>
                       </View>
                     </View>
                   </NeoCard>
-                </FadeInUp>
               );
-            })
-          )}
-        </ScrollView>
+            }}
+        />
       </View>
 
       {notice ? (
@@ -382,28 +387,12 @@ export function OutingsScreen({ navigation }: any) {
 
       <Modal visible={consentVisible} transparent animationType="fade" onRequestClose={() => setConsentVisible(false)}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: sp.lg }}>
-          <View style={{ backgroundColor: t.bg, borderWidth: 2, borderColor: t.border }}>
-            <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
-              <Syne size={18} style={{ color: t.text, marginBottom: 8 }}>Confirm Participation</Syne>
-              <Sans size={13} color={t.textSub} style={{ lineHeight: 20 }}>
-                Please confirm your participation details to complete this request.
-              </Sans>
-            </View>
-            <View style={{ padding: sp.lg }}>
-              <Pressable onPress={() => setConsentChecked((v) => !v)} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: sp.lg }}>
-                <View style={{ width: 22, height: 22, borderWidth: 2, borderColor: t.border, backgroundColor: consentChecked ? t.text : t.surface, alignItems: 'center', justifyContent: 'center', marginTop: 2 }}>
-                  {consentChecked ? <Text style={{ color: t.bg, fontSize: 14 }}>✓</Text> : null}
-                </View>
-                <Sans size={13} color={t.textSub} style={{ flex: 1, lineHeight: 20 }}>
-                  I understand the group guidelines and consent to the participation terms.
-                </Sans>
-              </Pressable>
-              <View style={{ flexDirection: 'row', gap: sp.sm }}>
-                <NeoBtn full small onPress={() => setConsentVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
-                <NeoBtn full small invert onPress={confirmAction} disabled={!consentChecked} style={{ flex: 1 }}>
-                  Confirm
-                </NeoBtn>
-              </View>
+          <View style={{ backgroundColor: t.bg, borderRadius: 18, padding: sp.lg, gap: 12 }}>
+            <Syne size={20} style={{ color: t.text }}>{pendingOutingId && getCtaLabel(pendingOutingId) === 'Join' ? 'Join this outing?' : 'Send a join request?'}</Syne>
+            <Sans size={14} color={t.textSub}>{outings.find(o => o.id === pendingOutingId)?.title}</Sans>
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: sp.md }}>
+              <Pressable accessibilityRole="button" onPress={() => setConsentVisible(false)} style={{ padding: 12 }}><Sans color={t.text}>Cancel</Sans></Pressable>
+              <NeoBtn small invert onPress={confirmAction} style={{ borderRadius: 12 }}>{pendingOutingId && getCtaLabel(pendingOutingId) === 'Join' ? 'Join outing' : 'Send request'}</NeoBtn>
             </View>
           </View>
         </View>

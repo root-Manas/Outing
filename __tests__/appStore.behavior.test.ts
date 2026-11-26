@@ -32,6 +32,8 @@ jest.mock('../src/services/supabaseClient', () => {
         signOut: jest.fn(async () => ({ error: null })),
         signInWithOAuth: jest.fn(),
       },
+      channel: jest.fn(),
+      removeChannel: jest.fn(async () => "ok"),
       from: jest.fn(() => chain),
       rpc: jest.fn(async () => ({ data: null, error: { code: 'PGRST202', message: 'not found' } })),
     },
@@ -433,4 +435,59 @@ it('marks only the selected local group when its ID overlaps a different convers
   useAppStore.getState().markConversationRead(77,'group');
   expect(useAppStore.getState().chatGroups.map(group => group.unreadCount)).toEqual([2,0]);
   expect(supabase.rpc).toHaveBeenCalledWith('mark_my_conversation_read_v1',{p_conversation_id:90});
+});
+
+
+describe('live chat delivery', () => {
+  const owner = '11111111-1111-4111-8111-111111111111';
+  const peer = '22222222-2222-4222-8222-222222222222';
+  const rows = (id: number, conversation_id: number) => ({ id, conversation_id, sender_id: peer, text: 'Delivered',
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' });
+  let receive: (payload: any) => void;
+  let status: (value: string) => void;
+  let sync: jest.SpyInstance;
+  beforeEach(() => {
+    useAppStore.getState().resetStore();
+    jest.useFakeTimers();
+    const channel = {
+      on: jest.fn((_event, _config, cb) => { receive = cb; return channel; }),
+      subscribe: jest.fn(cb => { status = cb; return channel; }),
+    };
+    (supabase.channel as jest.Mock).mockReturnValue(channel);
+    useAppStore.setState({ session: { user: { id: owner } } as any, currentUserId: 1,
+      directConversations: [{id: 10, backendConversationId: 10, messages: [], updatedAt: 0, unreadCount: 0, userId: 2}],
+      chatGroups: [{id: 20, backendConversationId: 42, messages: [], updatedAt: 0, unreadCount: 0, name: 'Group', memberIds: [1,2], createdBy: 2}],
+    });
+    sync = jest.spyOn(useAppStore.getState(),'syncChatData').mockResolvedValue(undefined);
+    useAppStore.getState().startChatRealtime();
+  });
+  afterEach(() => {
+    useAppStore.getState().stopChatRealtime();
+    sync.mockRestore();
+    jest.useRealTimers();
+  });
+  it('hydrates a burst into the direct and group threads without a manual or full inbox refresh', async () => {
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({data: [rows(71,10), rows(72,42)], error: null});
+    const event = (id: number) => receive({ new: { id, text: 'enc:v1:k2:opaque' } });
+    event(71); event(71); event(72);
+    await jest.advanceTimersByTimeAsync(65);
+    expect(supabase.rpc).toHaveBeenCalledWith('read_live_chat_messages_v1', { p_message_ids: [71,72] });
+    const state = useAppStore.getState();
+    expect(state.directConversations[0]).toMatchObject({ unreadCount: 1, messages: [{id:71,text:'Delivered'}] });
+    expect(state.chatGroups[0]).toMatchObject({ unreadCount: 1, messages: [{id:72,text:'Delivered'}] });
+    expect(sync).not.toHaveBeenCalled();
+  });
+  it('catches up on reconnect, falls back while disconnected, and stops work on blur', async () => {
+    status('CHANNEL_ERROR');
+    await jest.advanceTimersByTimeAsync(20000);
+    expect(sync).toHaveBeenCalledTimes(2);
+    status('SUBSCRIBED');
+    await jest.advanceTimersByTimeAsync(20000);
+    expect(sync).toHaveBeenCalledTimes(3);
+    useAppStore.getState().stopChatRealtime();
+    status('CLOSED');
+    receive({new:{id:72}});
+    await jest.advanceTimersByTimeAsync(20000);
+    expect(sync).toHaveBeenCalledTimes(3);
+  });
 });

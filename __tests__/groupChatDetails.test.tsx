@@ -7,7 +7,7 @@ jest.mock('react-native', () => ({ View:'View', TextInput:'TextInput', Image:'Im
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView:'SafeAreaView' }));
 jest.mock('react-native-image-picker', () => ({ launchImageLibrary: async () => ({assets:[{uri:'content://input.heic',type:'image/heic'}]}) }));
 jest.mock('../src/components/ChatComponents', () => ({ ChatAvatar:'ChatAvatar' }));
-jest.mock('../src/components/Header', () => ({ Header:'Header' }));
+jest.mock('../src/components/Header', () => ({ Header: ({right}: {right: React.ReactNode}) => right || null }));
 jest.mock('../src/components/NeoBtn', () => ({ NeoBtn:'NeoBtn' }));
 jest.mock('../src/components/Wordmark', () => ({ Sans:'Sans', Syne:'Syne' }));
 jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => ({ t:{} }) }));
@@ -31,7 +31,7 @@ const group: ChatGroupThread = { id:5, name:'Runners', hostUid:'owner', backendC
 it('shows the roster read-only to members',async () => {
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(<GroupChatDetails group={{...group,hostUid:'different'}} onClose={jest.fn()} />); });
-  expect(tree.root.findAll(node => node.type === ('NeoBtn' as any))).toHaveLength(0);
+  expect(tree.root.findAllByProps({accessibilityLabel:'Edit group'})).toHaveLength(0);
   expect(tree.root.findAll(node => node.props.children === 'Maya').length).toBeGreaterThan(0);
   await act(async () => { tree.unmount(); });
 });
@@ -40,9 +40,9 @@ it('saves a trimmed group name through the owner RPC and stays in the current th
   let tree!: ReactTestRenderer;
   const close = jest.fn();
   await act(async () => { tree = create(<GroupChatDetails group={group} onClose={close} />); });
-  await act(async () => tree.root.findByProps({ children:'Edit group' }).props.onPress());
+  await act(async () => tree.root.findByProps({ accessibilityLabel:'Edit group' }).props.onPress());
   await act(async () => tree.root.findByProps({ accessibilityLabel:'Group name' }).props.onChangeText(' Hiking crew '));
-  await act(async () => tree.root.findByProps({ children:'Save changes' }).props.onPress());
+  await act(async () => tree.root.findByProps({ accessibilityLabel:'Save changes' }).props.onPress());
   expect(mockRpc).toHaveBeenCalledWith('edit_my_chat_group_v1',{ p_conversation_id:17,p_name:'Hiking crew',p_description:'',p_photo_id:null });
   expect(mockUpdate).toHaveBeenCalledTimes(1);
   expect(close).not.toHaveBeenCalled();
@@ -52,10 +52,10 @@ it('saves a trimmed group name through the owner RPC and stays in the current th
 it('prepares a group photo as JPEG and deletes the temporary file after upload', async () => {
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(<GroupChatDetails group={group} onClose={jest.fn()} />); });
-  await act(async () => tree.root.findByProps({ children:'Edit group' }).props.onPress());
-  const picker = tree.root.findAll(node => node.type === ('Pressable' as any) && node.props.accessibilityRole === 'button')[0];
+  await act(async () => tree.root.findByProps({ accessibilityLabel:'Edit group' }).props.onPress());
+  const picker = tree.root.findByProps({accessibilityLabel:'Change group photo'});
   await act(async () => picker.props.onPress());
-  await act(async () => tree.root.findByProps({ children:'Save changes' }).props.onPress());
+  await act(async () => tree.root.findByProps({ accessibilityLabel:'Save changes' }).props.onPress());
   expect(mockPrepare).toHaveBeenCalledWith('content://input.heic','image','Original');
   expect(mockUpload).toHaveBeenCalledWith(17,{ uri:'file:///group.jpg',type:'image/jpeg',fileName:'group.jpg' });
   expect(mockDiscard).toHaveBeenCalledWith('file:///group.jpg');

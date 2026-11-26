@@ -8,8 +8,10 @@ jest.mock('react-native', () => ({
   NativeModules: {OutingPostMedia: {prepare: async () => 'file:///prepared.jpg', discard: jest.fn()}},
   Platform: {OS: 'android'},
 }));
+jest.mock('react-native-safe-area-context', () => ({SafeAreaView:'SafeAreaView'}));
 jest.mock('react-native-svg', () => ({__esModule: true, default: 'Svg', Path: 'Path'}));
 jest.mock('@react-navigation/native', () => ({useIsFocused: () => true}));
+jest.mock('../src/screens/chat/ChatPhotoPreview', () => ({ChatPhotoPreview: 'ChatPhotoPreview'}));
 jest.mock('../src/screens/chat/GroupChatDetails', () => ({GroupChatDetails: 'GroupChatDetails'}));
 jest.mock('../src/components/PlaceLink', () => ({PlaceLink: 'PlaceLink'}));
 jest.mock('../src/components/Wordmark', () => ({Sans: 'Sans', Syne: 'Syne'}));
@@ -23,6 +25,7 @@ jest.mock('../src/services/locationService', () => ({
 }));
 jest.mock('react-native-image-picker', () => ({launchImageLibrary: async () => ({assets: [{uri:'content://photo'}]})}));
 jest.mock('../src/services/chatPhotoService', () => ({
+  chatPhotoSource: async () => ({uri:'https://photos.invalid/photo',headers:{ Authorization:'Bearer test' }}),
   validatePhoto: jest.fn(), resolvePhotoConversation: async (id: number) => id,
   uploadChatPhoto: (...args: unknown[]) => mockPhoto(...args),
 }));
@@ -62,4 +65,26 @@ describe.each(['direct','group'] as const)('%s attachment picker', type => {
     await act(async () => { tree.unmount(); });
     jest.clearAllMocks();
   });
+});
+
+it('shows the photograph inline, keeps its place out of the bubble and closes the viewer with the cross', async () => {
+  let tree!: ReactTestRenderer;
+  let bubble!: ReactTestRenderer;
+  await act(async () => { tree = create(<ChatThreadScreen type="direct" id={7} onBack={jest.fn()} />); });
+  const item = {
+    id: 51, fromUserId: 2, text: 'Photo', createdAt: Date.now(),
+    attachments: [{id: 42, type: 'image', area: {latitude: 21, longitude: 73, label: 'Surat'}}],
+  };
+  const renderItem = tree.root.find(node => typeof node.props.renderItem === 'function').props.renderItem;
+  await act(async () => { bubble = create(renderItem({item, index: 0})); });
+  expect(bubble.root.findAllByProps({children:'Photo'})).toHaveLength(0);
+  expect(bubble.root.findAllByType('PlaceLink' as any)).toHaveLength(0);
+  await act(async () => { await bubble.root.findByProps({accessibilityLabel:'View photo'}).props.onPress(); });
+  const image = tree.root.findByProps({accessibilityLabel:'Full size photo'});
+  expect(image.props.source.headers.Authorization).toBe('Bearer test');
+  const close = tree.root.findByProps({accessibilityLabel:'Close photo'});
+  expect(close.props.style.height).toBeGreaterThanOrEqual(44);
+  await act(async () => { close.props.onPress(); });
+  expect(tree.root.findAllByProps({accessibilityLabel:'Full size photo'})).toHaveLength(0);
+  await act(async () => { bubble.unmount(); tree.unmount(); });
 });

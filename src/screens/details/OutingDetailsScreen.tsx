@@ -45,7 +45,8 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const updateOuting = useAppStore((s) => s.updateOuting);
 
   const [consentVisible, setConsentVisible] = useState(false);
-  const [consentChecked, setConsentChecked] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const joiningLock = React.useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [hostActionBusyId, setHostActionBusyId] = useState<string | number | null>(null);
 
@@ -112,7 +113,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  useEffect(() => {
+  const openEdit = () => {
     if (!outing) return;
     setEditTitle(outing.title);
     setEditDate(outing.date);
@@ -122,7 +123,8 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     setEditMax(String(outing.max || 0));
     setEditVisibility(outing.visibility);
     setEditJoinMode(outing.joinMode);
-  }, [outing]);
+    setEditVisible(true);
+  };
 
   if (!outing) {
     return (
@@ -142,25 +144,28 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     if (hasStarted) return 'Outing has started';
     if (status === 'confirmed') return '✓ Joined';
     if (status === 'pending') return '⌚ Requested';
+    if (outing.attendees >= outing.max) return 'Full';
     if (invited) return 'Join';
     return outing.joinMode === 'host_review' ? 'Request to Join' : 'Join';
   })();
 
   const confirm = async () => {
-    if (!consentChecked) return;
+    if (joiningLock.current) return;
     if (start.getTime() <= Date.now()) {
       setConsentVisible(false);
       setNotice('This outing has already started.');
       return;
     }
     setConsentVisible(false);
+    joiningLock.current = true;
+    setJoining(true);
     let result;
     try {
       result = sessionUid ? await joinOuting(outing.id) : invited ? acceptInvitation(outing.id, currentUserId) : rsvpOuting(outing.id, currentUserId);
     } catch {
       setNotice('Could not save your RSVP. Please try again.');
       return;
-    }
+    } finally { joiningLock.current = false; setJoining(false); }
 
     if (result === 'confirmed') setNotice('Your place is confirmed. You are in!');
     if (result === 'pending') setNotice('Request sent. Waiting for host approval.');
@@ -285,25 +290,25 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <ScrollView contentContainerStyle={{ paddingBottom: 110 }} bounces={false} showsVerticalScrollIndicator={false}>
         {/* Immersive Borderless Hero Section */}
-        <View style={{ paddingTop: 60, paddingBottom: 40, paddingHorizontal: sp.lg, backgroundColor: t.text, overflow: 'hidden', position: 'relative' }}>
+        <View style={{ paddingTop: 12, paddingBottom: 24, paddingHorizontal: sp.lg, backgroundColor: t.text, overflow: 'hidden', position: 'relative' }}>
           <Text style={{ position: 'absolute', right: -30, top: 40, fontSize: 180, opacity: 0.15, color: t.bg }}>
             {activity?.emoji}
           </Text>
           
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', zIndex: 10, marginBottom: sp.xl }}>
-            <Pressable onPress={() => navigation.goBack()} style={{ width: 44, height: 44, backgroundColor: t.bg, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()} style={{ width: 44, height: 44, backgroundColor: t.bg, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
               <Syne size={20} style={{ color: t.text }}>←</Syne>
             </Pressable>
             {isHost ? (
-              <Pressable onPress={() => setEditVisible(true)} style={{ minWidth: 44, height: 44, paddingHorizontal: 12, backgroundColor: t.bg, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
-                <Syne size={18} style={{ color: t.text }}>⋯</Syne>
+              <Pressable accessibilityRole="button" accessibilityLabel="Edit outing" onPress={openEdit} style={{ minWidth: 44, height: 44, paddingHorizontal: 12, backgroundColor: t.bg, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
+                <Sans size={13} weight="700" color={t.text}>Edit</Sans>
               </Pressable>
             ) : <View style={{ width: 44, height: 44 }} />}
           </View>
 
           <View style={{ flexDirection: 'row', gap: sp.md, alignItems: 'flex-end' }}>
             <View style={{ width: 70, height: 80, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center', borderRadius: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 10, elevation: 4 }}>
-              <Sans size={12} weight="700" color={t.accent} style={{ textTransform: 'uppercase', marginBottom: 2 }}>
+              <Sans size={12} weight="700" color={t.accent} style={{ marginBottom: 2 }}>
                 {MONTH_SHORT[start.getMonth()]}
               </Sans>
               <Syne size={28} style={{ color: t.text }}>{start.getDate()}</Syne>
@@ -313,12 +318,12 @@ export function OutingDetailsScreen({ navigation, route }: any) {
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
                 {outing.visibility === 'private' && (
                   <View style={{ backgroundColor: t.surfaceHigh, borderRadius: 4, paddingHorizontal: 8, paddingVertical: 4 }}>
-                    <Sans size={10} weight="700" color={t.text}>PRIVATE</Sans>
+                    <Sans size={10} weight="700" color={t.text}>Private</Sans>
                   </View>
                 )}
                 <View style={{ backgroundColor: t.bg, borderRadius: 4, paddingHorizontal: 8, paddingVertical: 4 }}>
                   <Sans size={10} weight="700" color={t.text}>
-                    {outing.joinMode === 'host_review' ? 'HOST APPROVAL' : 'INSTANT JOIN'}
+                    {outing.joinMode === 'host_review' ? 'Host approval' : 'Open to join'}
                   </Sans>
                 </View>
               </View>
@@ -327,24 +332,25 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           </View>
         </View>
 
-        {/* Minimal Schedule and Venue rows */}
-        <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row' }}>
-          <View style={{ flex: 1, borderRightWidth: 1, borderRightColor: t.border, paddingRight: sp.md }}>
-            <Sans size={11} color={t.textDim} style={{ marginBottom: 4 }}>Schedule</Sans>
-            <Sans size={14} weight="600" color={t.text}>{outing.date}</Sans>
-            <Sans size={13} color={t.textMute} style={{ marginTop: 2 }}>{outing.time}</Sans>
+        <View style={{ padding: sp.lg, gap: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
+          <View style={{ gap: 3 }}>
+            <Sans size={12} color={t.textMute}>When</Sans>
+            <Sans size={15} weight="600" color={t.text}>
+              {start.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}{' at '}
+              {start.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+            </Sans>
           </View>
-          <View style={{ flex: 1, paddingLeft: sp.md }}>
-            <Sans size={11} color={t.textDim} style={{ marginBottom: 4 }}>Venue</Sans>
+          <View style={{ gap: 3 }}>
+            <Sans size={12} color={t.textMute}>Meeting place</Sans>
             {outing.location && outing.location !== 'TBD'
-              ? <PlaceLink value={outing.location} color={t.text} size={14} />
+              ? <PlaceLink value={outing.location} color={t.text} size={15} />
               : <Sans size={14} color={t.textMute}>Venue to be announced</Sans>}
           </View>
         </View>
 
         {/* Organizer Section */}
         <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
-          <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>About the Organizer</Syne>
+          <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>Organizer</Syne>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: t.surfaceHigh, padding: sp.md, borderRadius: 12, borderWidth: 1, borderColor: t.border }}>
             <Pressable onPress={onOrganizerPress} style={{ flexDirection: 'row', alignItems: 'center', gap: sp.md, flex: 1 }}>
               <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: t.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: t.border }}>
@@ -368,18 +374,17 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           </View>
         </View>
 
-        {/* Details section */}
-        <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
+        {!!outing.outingDetails?.trim() && <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
           <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>Details</Syne>
           <Sans size={14} color={t.textSub} style={{ lineHeight: 22 }}>{outing.outingDetails}</Sans>
-        </View>
+        </View>}
 
         {/* Elegant Attendee Cluster */}
         <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: sp.md }}>
             <Syne size={16} style={{ color: t.text }}>Attendees</Syne>
             <Sans size={13} weight="600" color={outing.attendees >= outing.max ? t.danger : t.textSub}>
-              {outing.max - outing.attendees} spots left
+              {Math.max(0, outing.max - outing.attendees)} spots left
             </Sans>
           </View>
           
@@ -429,9 +434,9 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           </View>
         ) : null}
 
-        <View style={{ padding: sp.lg, flexDirection: 'row', gap: sp.md }}>
-          <NeoBtn style={{ flex: 1 }} onPress={onShare}>Share</NeoBtn>
-          <NeoBtn style={{ flex: 1 }} invert onPress={() => setReportVisible(true)}>Report</NeoBtn>
+        <View style={{ paddingHorizontal: sp.lg, flexDirection: 'row', gap: sp.lg }}>
+          <Pressable accessibilityRole="button" onPress={onShare} style={{ minHeight: 44, justifyContent: 'center' }}><Sans size={13} weight="700" color={t.text}>Share outing</Sans></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => setReportVisible(true)} style={{ minHeight: 44, justifyContent: 'center' }}><Sans size={13} color={t.textMute}>Report</Sans></Pressable>
         </View>
       </ScrollView>
 
@@ -443,41 +448,27 @@ export function OutingDetailsScreen({ navigation, route }: any) {
 
       {/* Elegant Bottom Action Bar */}
       {!isHost ? (
-        <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: sp.lg, borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg }}>
+        <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: sp.lg, paddingVertical: 10, borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg }}>
           <NeoBtn
             full
-            disabled={hasStarted || ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested'}
-            onPress={() => { setConsentChecked(false); setConsentVisible(true); }}
+            small invert style={{ borderRadius: 14, minHeight: 44, elevation: 0, shadowOpacity: 0 }}
+            disabled={joining || ctaLabel === 'Full' || hasStarted || ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested'}
+            onPress={() => setConsentVisible(true)}
           >
-            {ctaLabel}
+            {joining ? 'Saving…' : ctaLabel}
           </NeoBtn>
         </View>
       ) : null}
 
       <Modal visible={consentVisible} transparent animationType="fade" onRequestClose={() => setConsentVisible(false)}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: sp.lg }}>
-          <View style={{ backgroundColor: t.bg, borderWidth: 2, borderColor: t.border }}>
-            <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
-              <Syne size={18} style={{ color: t.text, marginBottom: 8 }}>Confirm Participation</Syne>
-              <Sans size={13} color={t.textSub} style={{ lineHeight: 20 }}>
-                Please confirm to continue.
-              </Sans>
-            </View>
-            <View style={{ padding: sp.lg }}>
-              <Pressable onPress={() => setConsentChecked((v) => !v)} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: sp.lg }}>
-                <View style={{ width: 22, height: 22, borderWidth: 2, borderColor: t.border, backgroundColor: consentChecked ? t.text : t.surface, alignItems: 'center', justifyContent: 'center', marginTop: 2 }}>
-                  {consentChecked ? <Text style={{ color: t.bg, fontSize: 14 }}>✓</Text> : null}
-                </View>
-                <Sans size={13} color={t.textSub} style={{ flex: 1, lineHeight: 20 }}>
-                  Confirm joining {outing.title} at {outingVenue(outing.location).label}.
-                </Sans>
-              </Pressable>
-              <View style={{ flexDirection: 'row', gap: sp.sm }}>
-                <NeoBtn full small onPress={() => setConsentVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
-                <NeoBtn full small invert onPress={confirm} disabled={!consentChecked} style={{ flex: 1 }}>
-                  Confirm
-                </NeoBtn>
-              </View>
+          <View style={{ backgroundColor: t.bg, borderRadius: 18, padding: sp.lg, gap: 12 }}>
+            <Syne size={20} style={{ color: t.text }}>{ctaLabel === 'Join' ? 'Join this outing?' : 'Send a join request?'}</Syne>
+            <Sans size={14} color={t.textSub}>{outing.title}</Sans>
+            <Sans size={13} color={t.textMute}>{outingVenue(outing.location).label}</Sans>
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: sp.md }}>
+              <Pressable accessibilityRole="button" onPress={() => setConsentVisible(false)} style={{ padding: 12 }}><Sans color={t.text}>Cancel</Sans></Pressable>
+              <NeoBtn small invert onPress={confirm} style={{ borderRadius: 12 }}>{ctaLabel === 'Join' ? 'Join outing' : 'Send request'}</NeoBtn>
             </View>
           </View>
         </View>

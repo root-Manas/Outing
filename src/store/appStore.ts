@@ -1,6 +1,7 @@
+import { persistChangedState } from './persistChangedState';
 import { canBrowseOuting } from '../services/outingDiscovery';
 import { create } from 'zustand';
-import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
+import { persist, StateStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Activity } from '../data/catalog';
 import { approximatePostArea, readPostPoint, type PostArea } from '../services/postMedia';
@@ -628,6 +629,7 @@ const mergeChatMessageFields = (serverMessage: DirectMessage, localMessage?: Dir
 };
 
 const mergeChatMessages = (serverMessages: DirectMessage[], localMessages: DirectMessage[]) => {
+  if (serverMessages.length === 0) return localMessages;
   if (localMessages.length === 0) return serverMessages;
 
   const localByClientRequestId = new Map<string, DirectMessage>();
@@ -654,7 +656,7 @@ const mergeChatMessages = (serverMessages: DirectMessage[], localMessages: Direc
   localMessages.forEach((message) => {
     const matchedById = mergedById.has(message.id);
     const matchedByClientRequestId = message.clientRequestId
-      ? matchedClientRequestIds.has(message.clientRequestId) || Array.from(mergedById.values()).some((item) => item.clientRequestId === message.clientRequestId)
+      ? matchedClientRequestIds.has(message.clientRequestId)
       : false;
     if (!matchedById && !matchedByClientRequestId) {
       mergedById.set(message.id, message);
@@ -683,16 +685,6 @@ const updateMessageSyncStatusInList = (
     };
   });
   return { messages: updated ? nextMessages : messages, updated };
-};
-
-const mergeChatMessageInThread = (messages: DirectMessage[], serverMessage: DirectMessage) => {
-  let matched = false;
-  const nextMessages = messages.map((message) => {
-    if (message.id !== serverMessage.id) return message;
-    matched = true;
-    return mergeChatMessageFields(serverMessage, message);
-  });
-  return { messages: nextMessages, matched };
 };
 
 const createOptimisticChatMessage = (
@@ -870,10 +862,12 @@ let lastNearbyFetchKey = '';
 const MIN_NEARBY_FETCH_INTERVAL_MS = 20000;
 let chatSyncInFlight: Promise<void> | null = null;
 let lastChatSyncAt = 0;
+let chatServerCursor = 0;
 const MIN_CHAT_SYNC_INTERVAL_MS = 20000;
 let chatSyncTrailingTimer: ReturnType<typeof setTimeout> | null = null;
 let chatSyncPending = false;
-let chatRealtimeChannel: any | null = null;
+let chatRealtimeChannel: ReturnType<typeof supabase.channel> | null = null;
+let chatFallbackTimer: ReturnType<typeof setInterval> | null = null;
 let chatRealtimeSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let chatMessagesRpcVersion: 3 | 2 | 1 | 0 | null = null;
 
@@ -1922,7 +1916,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
                 : conversation
             )),
           }));
-          await get().syncChatData({ force: true });
+          if (!serverMessage) await get().syncChatData({ force: true });
         } catch (error) {
           const errorReason = getChatMessageErrorReason(error);
           set((prev) => ({
@@ -2059,7 +2053,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
                 : group
             )),
           }));
-          await get().syncChatData({ force: true });
+          if (!serverMessage) await get().syncChatData({ force: true });
         } catch (error) {
           const errorReason = getChatMessageErrorReason(error);
           set((prev) => ({
@@ -2162,7 +2156,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
                 : conversation
             )),
           }));
-          await get().syncChatData({ force: true });
+          if (!serverMessage) await get().syncChatData({ force: true });
         } catch (error) {
           const errorReason = getChatMessageErrorReason(error);
           set((prev) => ({
@@ -2237,7 +2231,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
               : group
           )),
         }));
-        await get().syncChatData({ force: true });
+        if (!serverMessage) await get().syncChatData({ force: true });
       } catch (error) {
         const errorReason = getChatMessageErrorReason(error);
         set((prev) => ({
@@ -3328,8 +3322,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
     const revision = accountRevision;
     const request = (async () => {
-      const state = get();
-      const sessionUserId = state.session?.user?.id as string | undefined;
+      const session = get().session;
+      const sessionUserId = session?.user?.id as string | undefined;
       if (!sessionUserId) return;
 
       try {
@@ -3369,7 +3363,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         if (participantsError) throw participantsError;
 
         const messagesSelect = 'id, conversation_id, sender_id, text, created_at, parent_id, attachments, reactions, is_edited, is_deleted, client_request_id';
-        const deltaUpdatedAfter = lastChatSyncAt > 0 ? new Date(lastChatSyncAt).toISOString() : null;
+        const previousThreads = [...get().directConversations, ...get().chatGroups];
+        const knownConversations = new Set(previousThreads.map(thread => thread.backendConversationId));
+        const needHistory = conversationIds.some(id => !knownConversations.has(id));
+        const deltaUpdatedAfter = chatServerCursor && !needHistory
+          ? new Date(Math.max(0, chatServerCursor - 1000)).toISOString() : null;
         let messages: any[] | null = null;
 
         if (chatMessagesRpcVersion !== 0 && chatMessagesRpcVersion !== 1) {
@@ -3426,6 +3424,9 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           messages = legacyMessages || [];
         }
 
+        if (revision !== accountRevision || get().session?.user?.id !== sessionUserId) return;
+        // Optimistic sends and read receipts may have changed while the requests were in flight.
+        const state = get();
         const displayNames = new Map<string, string>();
         const groupNames = new Map<number, string>();
         const groupDetails = new Map<number, { description?: string; photoId?: number; hostUid?: string }>();
@@ -3551,6 +3552,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           directConversations,
           chatGroups,
         });
+        for (const row of messages || []) {
+          const timestamp = Date.parse(row.updated_at || row.created_at);
+          if (Number.isFinite(timestamp)) chatServerCursor = Math.max(chatServerCursor, timestamp);
+        }
         lastChatSyncAt = Date.now();
       } catch (error: any) {
         console.warn('syncChatData failed:', error);
@@ -3566,153 +3571,100 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   },
 
   startChatRealtime: () => {
-    const state = get();
-    if (!state.session?.user?.id) return;
-    if (chatRealtimeChannel) return;
-    const sessionUserId = String(state.session.user.id);
-    const scheduleChatSync = () => {
-      if (chatRealtimeSyncTimer) clearTimeout(chatRealtimeSyncTimer);
-      chatRealtimeSyncTimer = setTimeout(() => {
-        void get().syncChatData();
-      }, 800);
+    const owner = get().session?.user?.id;
+    if (!owner || chatRealtimeChannel) return;
+    const channel = supabase.channel(`chat-messages-${owner}`);
+    chatRealtimeChannel = channel;
+    const active = () => chatRealtimeChannel === channel && get().session?.user?.id === owner;
+    const pending = new Set<number>();
+    let loading = false;
+    let catchingUp: Promise<void> | undefined;
+    let catchUpAgain = false;
+    const catchUp = () => {
+      if (!active()) return;
+      if (catchingUp) { catchUpAgain = true; return; }
+      catchingUp = (async () => {
+        do {
+          catchUpAgain = false;
+          if (chatSyncInFlight) await chatSyncInFlight;
+          if (active()) await get().syncChatData({ force: true });
+        } while (active() && catchUpAgain);
+      })().finally(() => { catchingUp = undefined; });
     };
-    const applyRealtimeInsert = (row: any) => {
-      const messageId = Number(row?.id);
-      const conversationId = Number(row?.conversation_id);
-      const senderUid = String(row?.sender_id || '');
-      const text = String(row?.text || '');
-      const clientRequestId = normalizeClientRequestId(row?.client_request_id);
-      const asLocalMessage = mapRemoteChatMessage(row, sessionUserId, state.currentUserId);
-      const updatedAtValue = getRemoteChatMessageTimestamp(row);
-      const looksEncrypted = text.startsWith('enc:v1:');
-      if (!row || !Number.isFinite(messageId) || !Number.isFinite(conversationId) || looksEncrypted) {
-        scheduleChatSync();
-        return;
-      }
-
-      let matched = false;
-      set((prev) => {
-        const direct = prev.directConversations.map((conversation) => {
-          const isTarget = conversation.backendConversationId === conversationId;
-          const hasClientRequestMatch = !!clientRequestId && conversation.messages.some((message) => message.clientRequestId === clientRequestId);
-          if (!isTarget && !hasClientRequestMatch) return conversation;
-          matched = true;
-          if (conversation.messages.some((message) => message.id === messageId)) {
-            const merged = mergeChatMessageInThread(conversation.messages, asLocalMessage);
-            return {
-              ...conversation,
-              messages: merged.messages,
-              updatedAt: updatedAtValue,
+    const flush = async () => {
+      chatRealtimeSyncTimer = null;
+      if (loading || !active()) return;
+      loading = true;
+      try {
+        while (active() && pending.size) {
+          const ids = Array.from(pending).slice(0, 64);
+          ids.forEach(id => pending.delete(id));
+          if (chatSyncInFlight) await chatSyncInFlight;
+          if (!active()) return;
+          const { data, error } = await supabase.rpc('read_live_chat_messages_v1', { p_message_ids: ids });
+          if (!active()) return;
+          if (error) { catchUp(); continue; }
+          let unknown = false;
+          set(previous => {
+            const byThread = new Map<number, { messages: DirectMessage[]; updatedAt: number }>();
+            for (const row of data || []) {
+              const id = Number(row.conversation_id);
+              const batch = byThread.get(id) || { messages: [], updatedAt: 0 };
+              batch.messages.push(mapRemoteChatMessage(row, owner, previous.currentUserId));
+              batch.updatedAt = Math.max(batch.updatedAt, getRemoteChatMessageTimestamp(row));
+              byThread.set(id, batch);
+            }
+            const apply = <T extends DirectConversation | ChatGroupThread>(threads: T[]) => {
+              let changed = false;
+              const next = threads.map(thread => {
+                const id = thread.backendConversationId;
+                const batch = id && byThread.get(id);
+                if (!batch || !id) return thread;
+                byThread.delete(id);
+                changed = true;
+                const seen = new Set(thread.messages.map(message => message.id));
+                const unread = batch.messages.filter(row => row.fromUserId !== previous.currentUserId && !seen.has(row.id)).length;
+                const updatedAt = Math.max(thread.updatedAt, batch.updatedAt);
+                return { ...thread, updatedAt, unreadCount: (thread.unreadCount || 0) + unread,
+                  messages: mergeChatMessages(batch.messages, thread.messages) };
+              });
+              return changed ? sortThreadsByRecent(next) : threads;
             };
-          }
-          return {
-            ...conversation,
-            messages: replaceOptimisticMessageInList(conversation.messages, messageId, clientRequestId, asLocalMessage),
-            updatedAt: updatedAtValue,
-            unreadCount: senderUid === sessionUserId ? (conversation.unreadCount || 0) : (conversation.unreadCount || 0) + 1,
-          };
-        });
-
-        const groups = prev.chatGroups.map((group) => {
-          const isTarget = group.backendConversationId === conversationId;
-          const hasClientRequestMatch = !!clientRequestId && group.messages.some((message) => message.clientRequestId === clientRequestId);
-          if (!isTarget && !hasClientRequestMatch) return group;
-          matched = true;
-          if (group.messages.some((message) => message.id === messageId)) {
-            const merged = mergeChatMessageInThread(group.messages, asLocalMessage);
-            return {
-              ...group,
-              messages: merged.messages,
-              updatedAt: updatedAtValue,
-            };
-          }
-          return {
-            ...group,
-            messages: replaceOptimisticMessageInList(group.messages, messageId, clientRequestId, asLocalMessage),
-            updatedAt: updatedAtValue,
-            unreadCount: senderUid === sessionUserId ? (group.unreadCount || 0) : (group.unreadCount || 0) + 1,
-          };
-        });
-
-        return {
-          directConversations: sortThreadsByRecent(direct),
-          chatGroups: sortThreadsByRecent(groups),
-        };
-      });
-
-      if (!matched) {
-        scheduleChatSync();
-      }
+            const directConversations = apply(previous.directConversations);
+            const chatGroups = apply(previous.chatGroups);
+            unknown = byThread.size > 0;
+            return { directConversations, chatGroups };
+          });
+          if (unknown) catchUp();
+        }
+      } catch { catchUp(); }
+      finally { loading = false; }
     };
-    const applyRealtimeUpdate = (row: any) => {
-      const messageId = Number(row?.id);
-      const conversationId = Number(row?.conversation_id);
-      const text = String(row?.text || '');
-      const updatedAtValue = getRemoteChatMessageTimestamp(row);
-      const looksEncrypted = text.startsWith('enc:v1:');
-      if (!row || !Number.isFinite(messageId) || !Number.isFinite(conversationId) || looksEncrypted) {
-        scheduleChatSync();
-        return;
-      }
-
-      const serverMessage = mapRemoteChatMessage(row, sessionUserId, state.currentUserId);
-      let matched = false;
-      set((prev) => {
-        const direct = prev.directConversations.map((conversation) => {
-          if (conversation.backendConversationId !== conversationId) return conversation;
-          const merged = mergeChatMessageInThread(conversation.messages, serverMessage);
-          if (!merged.matched) return conversation;
-          matched = true;
-          return {
-            ...conversation,
-            messages: merged.messages,
-            updatedAt: Math.max(conversation.updatedAt, updatedAtValue),
-          };
-        });
-
-        const groups = prev.chatGroups.map((group) => {
-          if (group.backendConversationId !== conversationId) return group;
-          const merged = mergeChatMessageInThread(group.messages, serverMessage);
-          if (!merged.matched) return group;
-          matched = true;
-          return {
-            ...group,
-            messages: merged.messages,
-            updatedAt: Math.max(group.updatedAt, updatedAtValue),
-          };
-        });
-
-        return {
-          directConversations: sortThreadsByRecent(direct),
-          chatGroups: sortThreadsByRecent(groups),
-        };
-      });
-
-      if (!matched) {
-        scheduleChatSync();
-      }
+    const receive = (payload: any) => {
+      const id = Number(payload?.new?.id);
+      if (!active() || !Number.isSafeInteger(id) || id < 1) return;
+      pending.add(id);
+      if (!loading && !chatRealtimeSyncTimer) chatRealtimeSyncTimer = setTimeout(flush, 60);
     };
-
-    chatRealtimeChannel = supabase
-      .channel(`chat-messages-${state.session.user.id}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'messages' },
-        (payload: any) => {
-          applyRealtimeInsert(payload?.new || null);
-        },
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'messages' },
-        (payload: any) => {
-          applyRealtimeUpdate(payload?.new || null);
-        },
-      )
-      .subscribe();
+    channel
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, receive)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, receive)
+      .subscribe((status: string) => {
+        if (!active()) return;
+        if (status === 'SUBSCRIBED') {
+          if (chatFallbackTimer) clearInterval(chatFallbackTimer);
+          chatFallbackTimer = null;
+          catchUp();
+        } else if (!chatFallbackTimer && ['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
+          catchUp();
+          chatFallbackTimer = setInterval(catchUp, MIN_CHAT_SYNC_INTERVAL_MS);
+        }
+      });
   },
 
   stopChatRealtime: () => {
+    if (chatFallbackTimer) clearInterval(chatFallbackTimer);
+    chatFallbackTimer = null;
     if (chatRealtimeSyncTimer) {
       clearTimeout(chatRealtimeSyncTimer);
       chatRealtimeSyncTimer = null;
@@ -3723,8 +3675,9 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     }
     chatSyncPending = false;
     if (chatRealtimeChannel) {
-      void supabase.removeChannel(chatRealtimeChannel);
+      const channel = chatRealtimeChannel;
       chatRealtimeChannel = null;
+      void supabase.removeChannel(channel);
     }
   },
 
@@ -3917,9 +3870,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         if (revision !== accountRevision) return;
         if (!snapshotError && snapshotData) {
           applySnapshotPayload(snapshotData);
-          await mergePublicOutings();
           const shouldForceChatSync = get().directConversations.length === 0 && get().chatGroups.length === 0;
-          await get().syncChatData({ force: shouldForceChatSync });
+          await Promise.all([mergePublicOutings(), get().syncChatData({ force: shouldForceChatSync })]);
           if (revision === accountRevision) lastBackendSyncAt = Date.now();
           return;
         }
@@ -3931,9 +3883,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             if (revision !== accountRevision) return;
             if (!aliasError && aliasData) {
               applySnapshotPayload(aliasData);
-              await mergePublicOutings();
               const shouldForceChatSync = get().directConversations.length === 0 && get().chatGroups.length === 0;
-              await get().syncChatData({ force: shouldForceChatSync });
+              await Promise.all([mergePublicOutings(), get().syncChatData({ force: shouldForceChatSync })]);
               if (revision === accountRevision) lastBackendSyncAt = Date.now();
               return;
             }
@@ -3986,9 +3937,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           outings: outingsData || [],
           attendance: attendanceData || [],
         });
-        await mergePublicOutings();
         const shouldForceChatSync = get().directConversations.length === 0 && get().chatGroups.length === 0;
-        await get().syncChatData({ force: shouldForceChatSync });
+        await Promise.all([mergePublicOutings(), get().syncChatData({ force: shouldForceChatSync })]);
         if (revision === accountRevision) lastBackendSyncAt = Date.now();
       } catch (error) {
         console.warn('syncBackendData failed:', error);
@@ -4065,6 +4015,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     nearbyFetchInFlight = null;
     lastBackendSyncAt = 0;
     lastChatSyncAt = 0;
+    chatServerCursor = 0;
     lastFeedFetchAt = 0;
     lastFeedFetchKey = '';
     lastNearbyFetchAt = 0;
@@ -4131,7 +4082,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   },
 }), {
   name: 'outing-app-storage',
-  storage: createJSONStorage(() => safeStorage),
+  storage: persistChangedState(safeStorage),
   partialize: (state) => ({
     currentUserId: state.currentUserId,
     currentUserUid: state.currentUserUid,

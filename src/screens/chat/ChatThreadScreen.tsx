@@ -15,7 +15,7 @@ import { useIsFocused } from '@react-navigation/native';
 import { useTheme } from '../../theme/ThemeContext';
 
 import { Syne, Sans } from '../../components/Wordmark';
-import { NeoBtn } from '../../components/NeoBtn';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ChatAvatar,
   MessageActionMenu,
@@ -32,6 +32,12 @@ import { isUuid } from '../../navigation/routeHelpers';
 type ThreadType = 'direct' | 'group' | 'user';
 type RetryThreadType = Exclude<ThreadType, 'user'>;
 type MessageDeliveryState = 'sending' | 'failed' | 'sent' | 'read';
+
+function CloseGlyph({ color }: { color: string }) {
+  return <Svg width={18} height={18} viewBox="0 0 24 24" accessible={false}>
+    <Path d="M6 6l12 12M18 6L6 18" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" />
+  </Svg>;
+}
 
 const getOwnMessageDeliveryState = (msg: DirectMessage): MessageDeliveryState | null => {
   if (msg.deleted) return null;
@@ -78,6 +84,7 @@ const Bubble = React.memo(function Bubble({
   const reactions = Object.entries(msg.reactions || {}).filter(([, u]) => u.length > 0);
   const deliveryState = mine ? getOwnMessageDeliveryState(msg) : null;
   const place = msg.deleted ? undefined : chatLocationParts(msg.text);
+  const photoOnly = !msg.deleted && msg.text === 'Photo' && msg.attachments?.some(item => item.type === 'image');
 
   return (
     <View style={{ marginBottom: showAvatar ? 8 : 2, paddingHorizontal: 10 }}>
@@ -107,8 +114,8 @@ const Bubble = React.memo(function Bubble({
               borderRadius: 20,
               borderBottomRightRadius: mine ? 6 : 20,
               borderBottomLeftRadius: mine ? 20 : 6,
-              paddingHorizontal: 14,
-              paddingVertical: 9,
+              paddingHorizontal: photoOnly ? 3 : 14,
+              paddingVertical: photoOnly ? 3 : 9,
               ...(mine ? {} : { borderWidth: 1, borderColor: t.border }),
             }}
           >
@@ -126,16 +133,16 @@ const Bubble = React.memo(function Bubble({
 
             {/* Attachments */}
             {!msg.deleted && (msg.attachments || []).map((attachment) => (
-              <View key={attachment.id}><Pressable disabled={attachment.type !== 'image'} onPress={() => onOpenAttachment(attachment)} style={{ paddingVertical: 4 }}>
+              <View key={attachment.id}><Pressable disabled={attachment.type !== 'image'} accessibilityRole={attachment.type === 'image' ? 'button' : undefined} accessibilityLabel={attachment.type === 'image' ? 'View photo' : undefined} onLongPress={onLongPress} onPress={() => onOpenAttachment(attachment)}>
                 {attachment.type === 'image' && conversationId && viewer ? <ChatPhotoPreview key={`${viewer}/${conversationId}/${attachment.id}`} viewer={viewer}
                   conversationId={conversationId} attachmentId={attachment.id} color={mine ? t.bg : t.text} /> : <Sans size={13} weight="700" color={mine ? t.bg : t.text}>
                   {attachment.type === 'image' ? 'Open photo · ' : attachment.type === 'file' ? 'Document unavailable · ' : ''}{attachment.name}
                 </Sans>}
-                </Pressable>{attachment.area && <PlaceLink label={postAreaLabel(attachment.area)} coords={attachment.area} size={12} color={mine ? t.bg : t.text} />}</View>
+                </Pressable></View>
             ))}
 
             {/* Message text */}
-            {(!place || place.caption) && <Sans
+            {!photoOnly && (!place || place.caption) && <Sans
               size={15}
               weight="400"
               color={mine ? t.bg : t.text}
@@ -221,7 +228,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   }, []);
   const [deleteConfirm, setDeleteConfirm] = useState<DirectMessage | null>(null);
   const [draftAttachment, setDraftAttachment] = useState<{ type: 'image'; asset: Asset; area?: PostArea; locating?: boolean } | null>(null);
-  const [photoPreview, setPhotoPreview] = useState<{ viewer: string; source: Awaited<ReturnType<typeof chatPhotoSource>> }>();
+  const [photoPreview, setPhotoPreview] = useState<{ viewer: string; area?: PostArea; source: Awaited<ReturnType<typeof chatPhotoSource>> }>();
   const [sendingAttachment, setSendingAttachment] = useState(false);
   const attachmentSendInFlight = useRef(false);
   const mounted = useRef(true);
@@ -376,7 +383,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
       const conversation = await resolvePhotoConversation(backendId, targetUid);
       if (attachment.type !== 'image' || !sessionUid) return;
       const source = await chatPhotoSource(conversation, attachment.id, sessionUid);
-      if (stillOpen()) setPhotoPreview({viewer: sessionUid, source});
+      if (stillOpen()) setPhotoPreview({viewer: sessionUid, source, area: attachment.area});
     } catch (error) {
       if (stillOpen()) Alert.alert(error instanceof Error ? error.message : 'This attachment is unavailable.');
     }
@@ -516,7 +523,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
             {activeType === 'group' ? `${activeGroup?.memberIds.length || 0} members` : 'Direct message'}
           </Sans></View>
         </Pressable>
-        <Pressable onPress={() => setPrefsVisible(true)} style={{ width: 36, height: 36, backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="More conversation options" onPress={() => setPrefsVisible(true)} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
           <Sans size={16} weight="700" color={t.text}>⋯</Sans>
         </Pressable>
       </View>
@@ -570,15 +577,15 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
 
           {/* Attachment drawer */}
           {attachMenuVisible ? (
-            <View style={{flexDirection: 'row', gap: 8, padding: 12}}>
+            <View style={{flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingTop: 6}}>
               {([
                 ['Photo', 'M3 5h18v14H3z M4 16l5-6 4 4 3-3 5 6 M16 8h.1', pickPhoto],
 
                 ['Location', 'M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z M14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z', addLocation],
               ] as const).map(([label, path, action]) => (
                 <Pressable key={label} accessibilityRole="button" accessibilityLabel={`Attach ${label.toLowerCase()}`} onPress={action}
-                  style={({pressed}) => ({flex: 1, alignItems: 'center', gap: 6, paddingVertical: 12, borderRadius: 16, backgroundColor: t.surfaceHigh, opacity: pressed ? 0.7 : 1})}>
-                  <Svg width={22} height={22} viewBox="0 0 24 24"><Path d={path} fill="none" stroke={t.text} strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" /></Svg>
+                  style={({pressed}) => ({minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, borderRadius: 12, backgroundColor: pressed ? t.surfaceHigh : 'transparent'})}>
+                  <Svg width={18} height={18} viewBox="0 0 24 24"><Path d={path} fill="none" stroke={t.text} strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" /></Svg>
                   <Sans size={12} weight="700" color={t.text}>{label}</Sans>
                 </Pressable>
               ))}
@@ -591,9 +598,9 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
             <Pressable accessibilityRole="button" accessibilityLabel="Remove location" disabled={sendingAttachment} onPress={() => setDraftPlace(null)}><Sans size={12} color={t.textDim}>Remove</Sans></Pressable>
           </View>}
           {draftAttachment ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8 }}>
-            {draftAttachment.type === 'image' ? <Image source={{ uri: draftAttachment.asset.uri }} style={{ width: 48, height: 48 }} /> : null}
-            <Sans size={12} color={t.textDim}>{sendingAttachment ? 'Uploading attachment...' : 'Photo attached'}</Sans>
-            {draftAttachment.type === 'image' && <Pressable disabled={sendingAttachment} style={{flex: 1}} onPress={() => {
+            {draftAttachment.type === 'image' ? <Image source={{ uri: draftAttachment.asset.uri }} style={{ width: 52, height: 52, borderRadius: 10 }} /> : null}
+            {sendingAttachment && <Sans size={12} color={t.textDim}>Sending…</Sans>}
+            {draftAttachment.type === 'image' && <Pressable disabled={sendingAttachment} accessibilityRole="button" accessibilityLabel={draftAttachment.area || draftAttachment.locating ? 'Remove photo location' : 'Add photo location'} style={{flex: 1, minHeight: 44, justifyContent: 'center'}} onPress={() => {
               if (draftAttachment.locating || draftAttachment.area) {
                 ++areaRevision.current;
                 setDraftAttachment({ ...draftAttachment, area: undefined, locating: false });
@@ -601,8 +608,8 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
                 setDraftAttachment({ ...draftAttachment, locating: true });
                 void setPhotoArea(draftAttachment.asset.uri);
               }
-            }}><Sans size={11} color={t.text}>{draftAttachment.locating ? 'Finding area · Skip' : draftAttachment.area ? postAreaLabel(draftAttachment.area) + ' · Remove area' : 'Add area'}</Sans></Pressable>}
-            <Pressable disabled={sendingAttachment} onPress={() => setDraftAttachment(null)}><Sans size={12} weight="700" color={t.text}>Remove</Sans></Pressable>
+            }}><Sans size={11} color={t.text}>{draftAttachment.locating ? 'Locating…' : draftAttachment.area ? postAreaLabel(draftAttachment.area) + ' ×' : 'Add location'}</Sans></Pressable>}
+            <Pressable accessibilityRole="button" accessibilityLabel="Remove photo" disabled={sendingAttachment} onPress={() => setDraftAttachment(null)} style={{width: 44, height: 44, alignItems: 'center', justifyContent: 'center'}}><CloseGlyph color={t.text} /></Pressable>
           </View> : null}
 
           {/* Composer row */}
@@ -713,18 +720,29 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         t={t}
       />
 
-      <Modal visible={!!photoPreview && photoPreview.viewer === sessionUid} transparent animationType="fade" onRequestClose={() => setPhotoPreview(undefined)}>
-        <View style={{ flex: 1, backgroundColor: t.bg, padding: 20 }}>
-          {photoPreview && photoPreview.viewer === sessionUid ? <Image source={photoPreview.source} resizeMethod="resize" resizeMode="contain"
-            onError={() => { setPhotoPreview(undefined); Alert.alert('This photo is unavailable.'); }} style={{ flex: 1 }} /> : null}
-          <NeoBtn onPress={() => setPhotoPreview(undefined)}>Close photo</NeoBtn>
-        </View>
-      </Modal>
+      {photoPreview && photoPreview.viewer === sessionUid && (
+        <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent navigationBarTranslucent onRequestClose={() => setPhotoPreview(undefined)}>
+          <SafeAreaView style={{ flex: 1, backgroundColor: '#000' }}>
+            <Image accessibilityLabel="Full size photo" source={photoPreview.source} resizeMethod="resize" resizeMode="contain"
+              onError={() => { setPhotoPreview(undefined); Alert.alert('This photo is unavailable.'); }} style={{ flex: 1, width: '100%' }} />
+            {photoPreview.area?.label && postAreaLabel(photoPreview.area) !== 'Nearby area' &&
+              <PlaceLink label={postAreaLabel(photoPreview.area)} coords={photoPreview.area} color="#fff" style={{ marginLeft: 16, marginBottom: 8 }} />}
+            <SafeAreaView edges={['top', 'right']} pointerEvents="box-none" style={{position: 'absolute', top: 0, right: 4}}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close photo" onPress={() => setPhotoPreview(undefined)}
+                style={{width: 48, height: 48, alignItems: 'center', justifyContent: 'center'}}>
+                <View style={{width: 32, height: 32, borderRadius: 16, backgroundColor: '#202020cc', alignItems: 'center', justifyContent: 'center'}}>
+                  <CloseGlyph color="#fff" />
+                </View>
+              </Pressable>
+            </SafeAreaView>
+          </SafeAreaView>
+        </Modal>
+      )}
 
       {activeGroup && groupDetailsVisible && <GroupChatDetails key={`${sessionUid}-${activeGroup.id}`} group={activeGroup} onClose={() => setGroupDetailsVisible(false)} />}
       <Modal visible={prefsVisible} transparent animationType="fade" onRequestClose={() => setPrefsVisible(false)}>
         <Pressable onPress={() => setPrefsVisible(false)} style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
-          <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.bg, borderTopWidth: 2, borderTopColor: t.border, padding: 20, paddingBottom: 40 }}>
+          <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, paddingBottom: 28 }}>
             <View style={{ height: 4, backgroundColor: t.border, width: 40, alignSelf: 'center', marginBottom: 20, borderRadius: 2 }} />
             <View style={{ alignItems: 'center', marginBottom: 24 }}>
               <ChatAvatar initials={activeInitials} photoId={activeGroup?.photoId} conversationId={backendId} size={60} t={t} />
@@ -737,7 +755,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
               {activeGroup && <Pressable accessibilityRole="button" onPress={() => {
                 setPrefsVisible(false);
                 setGroupDetailsVisible(true);
-              }} style={{ padding: 14, borderRadius: 14, backgroundColor: t.surfaceHigh }}>
+              }} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 }}>
                 <Sans weight="600">Group details and members</Sans>
               </Pressable>}
               {preferenceKey && ([
@@ -747,7 +765,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
                 <Pressable key={item.key} onPress={() => {
                   togglePreference(preferenceKey, item.key);
                   setPrefsVisible(false);
-                }} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border }}>
+                }} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44, paddingHorizontal: 6 }}>
                   <Sans size={15} weight="600" color={t.text}>{item.label}</Sans>
                 </Pressable>
               ))}
@@ -759,11 +777,11 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
       {/* ── Delete Confirm Modal ──────────────────────────── */}
       <Modal visible={!!deleteConfirm} transparent animationType="fade" onRequestClose={() => setDeleteConfirm(null)}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: 20 }}>
-          <View style={{ backgroundColor: t.bg, borderWidth: 2, borderColor: t.border, overflow: 'hidden', padding: 20 }}>
+          <View style={{ backgroundColor: t.bg, borderRadius: 16, borderWidth: 1, borderColor: t.border, overflow: 'hidden', padding: 20 }}>
             <Syne size={18} style={{ color: t.text, marginBottom: 6 }}>Delete message?</Syne>
             <Sans size={14} color={t.textDim} style={{ marginBottom: 20 }}>This action cannot be undone.</Sans>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Pressable onPress={() => setDeleteConfirm(null)} style={{ flex: 1, paddingVertical: 12, alignItems: 'center', backgroundColor: t.surface, borderWidth: 1, borderColor: t.border }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12 }}>
+              <Pressable accessibilityRole="button" onPress={() => setDeleteConfirm(null)} style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' }}>
                 <Sans size={14} weight="600" color={t.text}>Cancel</Sans>
               </Pressable>
               <Pressable
@@ -774,9 +792,9 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
                     Alert.alert('Could not delete this message');
                   }
                 }}
-                style={{ flex: 1, paddingVertical: 12, alignItems: 'center', backgroundColor: '#ef4444' }}
+                accessibilityRole="button" style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' }}
               >
-                <Sans size={14} weight="700" color="#fff">Delete</Sans>
+                <Sans size={14} weight="700" color={t.danger}>Delete</Sans>
               </Pressable>
             </View>
           </View>

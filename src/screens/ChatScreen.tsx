@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, BackHandler } from 'react-native';
+import { View, Text, BackHandler, AppState } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { ChatListScreen } from './chat/ChatListScreen';
 import { ChatThreadScreen } from './chat/ChatThreadScreen';
@@ -15,7 +15,6 @@ export function ChatScreen({ route, navigation }: any) {
   const userUid = route?.params?.userUid as string | undefined;
   const directId = route?.params?.directId as number | undefined;
   const groupId = route?.params?.groupId as number | undefined;
-  const syncChatData = useAppStore((s) => s.syncChatData);
   const startChatRealtime = useAppStore((s) => s.startChatRealtime);
   const stopChatRealtime = useAppStore((s) => s.stopChatRealtime);
   const [notice, setNotice] = useState<string | null>(null);
@@ -59,12 +58,16 @@ export function ChatScreen({ route, navigation }: any) {
   }, [notice]);
 
   useFocusEffect(React.useCallback(() => {
-    void syncChatData();
-    startChatRealtime();
+    if (AppState.currentState !== 'background') startChatRealtime();
+    const listener = AppState.addEventListener('change', next => {
+      if (next === 'active') startChatRealtime();
+      else if (next === 'background') stopChatRealtime();
+    });
     return () => {
+      listener.remove();
       stopChatRealtime();
     };
-  }, [syncChatData, startChatRealtime, stopChatRealtime]));
+  }, [startChatRealtime, stopChatRealtime]));
 
   const closeThread = React.useCallback(() => {
     if (route?.name === 'ChatThread') {

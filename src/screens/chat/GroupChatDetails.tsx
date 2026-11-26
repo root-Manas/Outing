@@ -4,7 +4,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { launchImageLibrary, type Asset } from 'react-native-image-picker';
 import { ChatAvatar } from '../../components/ChatComponents';
 import { Header } from '../../components/Header';
-import { NeoBtn } from '../../components/NeoBtn';
 import { Sans, Syne } from '../../components/Wordmark';
 import { discardChatPhoto, uploadChatPhoto, validatePhoto } from '../../services/chatPhotoService';
 import { supabase } from '../../services/supabaseClient';
@@ -86,12 +85,18 @@ export function GroupChatDetails({ group, onClose }: { group: ChatGroupThread; o
   return (
     <Modal visible animationType="slide" onRequestClose={close}>
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
-        <Header title={editing ? 'Edit group' : 'Group details'} back onBack={close} showNotification={false} />
+        <Header title={editing ? 'Edit group' : 'Group details'} back onBack={close} showNotification={false}
+          right={isOwner && <Pressable accessibilityRole="button" accessibilityLabel={editing ? 'Save changes' : 'Edit group'}
+            disabled={editing && (!name.trim() || busy)}
+            onPress={editing ? save : () => { setName(group.name); setDescription(group.description || ''); setEditing(true); }}
+            style={{ minHeight: 44, minWidth: 44, alignItems: 'flex-end', justifyContent: 'center' }}>
+            <Sans size={14} weight="700" color={editing && (!name.trim() || busy) ? t.textMute : t.accent}>{editing ? (busy ? 'Saving…' : 'Save') : 'Edit'}</Sans>
+          </Pressable>} />
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 16 }}>
           <View style={{ alignItems: 'center', gap: 10 }}>
             {editing && photo?.uri ? <Image source={{ uri: photo.uri }} style={{ width: 82, height: 82, borderRadius: 41 }} />
               : <ChatAvatar initials={initials} photoId={group.photoId} conversationId={conversationId} size={82} t={t} />}
-            {editing ? <Pressable accessibilityRole="button" disabled={busy} onPress={pick} style={{ padding: 10 }}>
+            {editing ? <Pressable accessibilityRole="button" accessibilityLabel="Change group photo" disabled={busy} onPress={pick} style={{ padding: 10 }}>
               <Sans weight="700" color={t.accent}>Change group photo</Sans></Pressable>
               : <Syne size={24} style={{ color: t.text }}>{group.name}</Syne>}
           </View>
@@ -100,12 +105,8 @@ export function GroupChatDetails({ group, onClose }: { group: ChatGroupThread; o
             <TextInput value={name} onChangeText={setName} maxLength={60} editable={!busy} accessibilityLabel="Group name" style={fieldStyle} />
             <Sans weight="600">Description</Sans>
             <TextInput value={description} onChangeText={setDescription} maxLength={500} editable={!busy} multiline accessibilityLabel="Group description" style={fieldStyle} />
-            <NeoBtn disabled={!name.trim() || busy} onPress={save}>{busy ? 'Saving…' : 'Save changes'}</NeoBtn>
           </> : <>
             {group.description ? <Sans color={t.textSub}>{group.description}</Sans> : null}
-            {isOwner && <NeoBtn onPress={() => {
-              setName(group.name); setDescription(group.description || ''); setEditing(true);
-            }}>Edit group</NeoBtn>}
             <Syne size={17} style={{ color: t.text }}>Members ({group.memberIds.length})</Syne>
             {group.memberIds.map(id => (
               <View key={id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 }}>

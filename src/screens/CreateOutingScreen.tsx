@@ -2,8 +2,9 @@ import { OutingVenueInput } from '../components/OutingVenueInput';
 import { venueError } from '../services/outingVenue';
 import React, { useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { BackHandler, View, ScrollView, Text, TextInput, Pressable } from 'react-native';
+import { BackHandler, Keyboard, View, ScrollView, Text, TextInput, Pressable } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
+import { OutingCalendar } from '../components/OutingCalendar';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { NeoBtn } from '../components/NeoBtn';
@@ -13,7 +14,7 @@ import { CustomPrompt } from '../components/CustomPrompt';
 import { useAppStore } from '../store/appStore';
 import { supabase } from '../services/supabaseClient';
 import { usePeopleSearch } from '../services/usePeopleSearch';
-import { bookingMonths, outingScheduleWindow, validNewOutingDate } from '../services/outingSchedule';
+import { outingScheduleWindow, validNewOutingDate } from '../services/outingSchedule';
 import { Validation } from '../services/validation';
 
 type AccessType = 'public_open' | 'public_review' | 'private';
@@ -21,138 +22,26 @@ type Step = 'details' | 'when' | 'access' | 'invite';
 
 /* ─── Date/Time Helpers ─────────────────────────────────────────────── */
 function pad(n: number) { return String(n).padStart(2, '0'); }
-const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-
-function buildDays(year: number, month: number) {
-  return Array.from({ length: new Date(year, month + 1, 0).getDate() }, (_, i) => i + 1);
-}
-
 function fmtDate(d: Date) { return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
 function fmtTime(d: Date) { return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
-function fmtDisplay(d: Date) { return `${MONTHS[d.getMonth()]} ${pad(d.getDate())}, ${d.getFullYear()}  ·  ${fmtTime(d)}`; }
-
 /* ─── Section Label ─────────────────────────────────────────────────── */
 function Label({ children, t }: { children: string; t: any }) {
-  return <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1.5, marginBottom: 8, textTransform: 'uppercase' }}>{children}</Sans>;
+  return <Sans size={13} weight="600" color={t.textSub} style={{ marginBottom: 6 }}>{children}</Sans>;
 }
 
 /* ─── Step Indicator ────────────────────────────────────────────────── */
-function StepIndicator({ steps, current, t }: { steps: { key: Step; label: string }[]; current: Step; t: any }) {
+function StepIndicator({ steps, current, t, onBackTo }: { onBackTo: (key: Step) => void; steps: { key: Step; label: string }[]; current: Step; t: any }) {
   const currentIdx = steps.findIndex(s => s.key === current);
   return (
     <View style={{ flexDirection: 'row', paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.border, gap: 4 }}>
       {steps.map((s, i) => (
-        <View key={s.key} style={{ flex: 1, gap: 4 }}>
-          <View style={{ height: 3, backgroundColor: i <= currentIdx ? t.text : t.border }} />
-          <Sans size={8} weight={i === currentIdx ? '700' : '500'} color={i <= currentIdx ? t.text : t.textDim} style={{ letterSpacing: 0.5 }}>
-            {s.label.toUpperCase()}
+        <Pressable key={s.key} accessibilityRole="button" accessibilityLabel={s.label} disabled={i >= currentIdx} onPress={() => onBackTo(s.key)} style={{ flex: 1, gap: 5, paddingVertical: 5 }}>
+          <View style={{ height: 3, borderRadius: 2, backgroundColor: i <= currentIdx ? t.text : t.border }} />
+          <Sans size={11} weight={i === currentIdx ? '700' : '500'} color={i <= currentIdx ? t.text : t.textDim} style={{ letterSpacing: 0.5 }}>
+            {s.label}
           </Sans>
-        </View>
+        </Pressable>
       ))}
-    </View>
-  );
-}
-
-/* ─── DateTimeSelector ──────────────────────────────────────────────── */
-function DateTimeSelector({ date, onChange, t, minDate }: { date: Date; onChange: (d: Date) => void; t: any; minDate: Date }) {
-  const { min: now, max: maxDate } = outingScheduleWindow(minDate);
-  const y = date.getFullYear(), mo = date.getMonth(), d = date.getDate(), h = date.getHours(), mi = date.getMinutes();
-  const days = buildDays(y, mo);
-  const months = bookingMonths(minDate);
-
-  const [hourDraft, setHourDraft] = React.useState(pad(h));
-  const [minuteDraft, setMinuteDraft] = React.useState(pad(mi));
-  React.useEffect(() => setHourDraft(pad(h)), [h]);
-  React.useEffect(() => setMinuteDraft(pad(mi)), [mi]);
-
-
-  const pastDay = (day: number) => {
-    const value = new Date(y, mo, day);
-    return value < now || value > maxDate;
-  };
-  const minHour = 0;
-
-  const set = (field: string, val: number) => {
-    const next = new Date(date);
-    if (field === 'mo') {
-      const month = months[val];
-      next.setFullYear(month.getFullYear(), month.getMonth(), Math.min(d, buildDays(month.getFullYear(), month.getMonth()).length));
-    }
-    if (field === 'd') next.setDate(val);
-    if (field === 'h') next.setHours(val);
-    if (field === 'mi') next.setMinutes(val);
-    if (next < now) next.setFullYear(now.getFullYear(), now.getMonth(), now.getDate());
-    if (next > maxDate) next.setFullYear(maxDate.getFullYear(), maxDate.getMonth(), maxDate.getDate());
-    onChange(next);
-  };
-
-  const stepHour = (delta: number) => set('h', Math.min(23, Math.max(minHour, h + delta)));
-  const stepMinute = (delta: number) => set('mi', mi + delta * 15);
-
-  const cell = (active: boolean, disabled: boolean): any => ({
-    paddingHorizontal: 10, paddingVertical: 8, marginRight: 4,
-    backgroundColor: active ? t.text : t.surface,
-    borderWidth: 1, borderColor: active ? t.text : t.border,
-    opacity: disabled ? 0.3 : 1,
-  });
-
-  return (
-    <View style={{ borderWidth: 1, borderColor: t.border, marginBottom: 16 }}>
-      {/* Month */}
-      <View style={{ borderBottomWidth: 1, borderBottomColor: t.border, padding: 10 }}>
-        <Label t={t}>Month</Label>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          {months.map((month, i) => (
-            <Pressable key={month.getTime()} onPress={() => set('mo', i)} style={cell(mo === month.getMonth(), false)}>
-              <Sans size={11} weight="700" color={mo === month.getMonth() ? t.bg : t.textDim}>{MONTHS[month.getMonth()]} {month.getFullYear()}</Sans>
-            </Pressable>
-          ))}
-        </ScrollView>
-      </View>
-      {/* Day */}
-      <View style={{ borderBottomWidth: 1, borderBottomColor: t.border, padding: 10 }}>
-        <Label t={t}>Day</Label>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          {days.map((day) => (
-            <Pressable key={day} onPress={() => !pastDay(day) && set('d', day)} style={cell(d === day, pastDay(day))}>
-              <Sans size={11} weight="700" color={d === day ? t.bg : t.textDim}>{pad(day)}</Sans>
-            </Pressable>
-          ))}
-        </ScrollView>
-      </View>
-      {/* Hour + Minute */}
-      <View style={{ flexDirection: 'row' }}>
-        <View style={{ flex: 1, padding: 12, borderRightWidth: 1, borderRightColor: t.border, alignItems: 'center' }}>
-          <Label t={t}>Hour</Label>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-            <Pressable onPress={() => stepHour(-1)} style={{ width: 32, height: 32, borderWidth: 1, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
-              <Sans size={16} weight="700" color={t.text}>−</Sans>
-            </Pressable>
-            <TextInput value={hourDraft} onChangeText={v => { const d = v.replace(/\D/g, ''); setHourDraft(d === '' ? '' : String(Math.min(23, parseInt(d, 10)))); }}
-              onBlur={() => { const n = parseInt(hourDraft.replace(/\D/g, ''), 10); const c = isNaN(n) ? h : Math.min(23, Math.max(minHour, n)); set('h', c); setHourDraft(pad(c)); }}
-              keyboardType="numeric" maxLength={2} selectTextOnFocus
-              style={{ fontSize: 24, fontFamily: 'Syne_800ExtraBold', color: t.text, minWidth: 40, textAlign: 'center', borderBottomWidth: 1, borderBottomColor: t.border }} />
-            <Pressable onPress={() => stepHour(1)} style={{ width: 32, height: 32, borderWidth: 1, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
-              <Sans size={16} weight="700" color={t.text}>+</Sans>
-            </Pressable>
-          </View>
-        </View>
-        <View style={{ flex: 1, padding: 12, alignItems: 'center' }}>
-          <Label t={t}>Minute</Label>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-            <Pressable onPress={() => stepMinute(-1)} style={{ width: 32, height: 32, borderWidth: 1, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
-              <Sans size={16} weight="700" color={t.text}>−</Sans>
-            </Pressable>
-            <TextInput value={minuteDraft} onChangeText={v => { const d = v.replace(/\D/g, ''); setMinuteDraft(d === '' ? '' : String(Math.min(59, parseInt(d, 10)))); }}
-              onBlur={() => { const n = parseInt(minuteDraft.replace(/\D/g, ''), 10); const r = isNaN(n) ? mi : Math.min(59, Math.max(0, n)); set('mi', r); setMinuteDraft(pad(r)); }}
-              keyboardType="numeric" maxLength={2} selectTextOnFocus
-              style={{ fontSize: 24, fontFamily: 'Syne_800ExtraBold', color: t.text, minWidth: 40, textAlign: 'center', borderBottomWidth: 1, borderBottomColor: t.border }} />
-            <Pressable onPress={() => stepMinute(1)} style={{ width: 32, height: 32, borderWidth: 1, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
-              <Sans size={16} weight="700" color={t.text}>+</Sans>
-            </Pressable>
-          </View>
-        </View>
-      </View>
     </View>
   );
 }
@@ -170,11 +59,12 @@ export function CreateOutingScreen({ navigation }: any) {
   const createLocalOuting = useAppStore(s => s.createOuting);
   const syncBackendData = useAppStore(s => s.syncBackendData);
   const myGroups = groups.filter(g => groupMembers[g.id]?.includes(currentUserId));
-  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1); tomorrow.setHours(9, 0, 0, 0);
+  const [optionalOpen, setOptionalOpen] = useState(false);
+  const [showErrors, setShowErrors] = useState(false);
 
   const [step, setStep] = useState<Step>('details');
   const [form, setForm] = useState({ title: '', activity: 'coffee', groupName: '', location: '', outingDetails: '', capacity: '20' });
-  const [dateTime, setDateTime] = useState(tomorrow);
+  const [dateTime, setDateTime] = useState(() => { const { min } = outingScheduleWindow(); min.setHours(9); return min; });
   const [activityPickerVisible, setActivityPickerVisible] = useState(false);
   const [access, setAccess] = useState<AccessType>('public_open');
   const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([]);
@@ -229,15 +119,22 @@ export function CreateOutingScreen({ navigation }: any) {
     return null;
   };
 
+  const changeStep = (key: Step) => {
+    if (publishLock.current) return;
+    Keyboard.dismiss();
+    setShowErrors(false);
+    setStep(key);
+  };
+
   const next = () => {
     const err = validateStep();
-    if (err) { setPrompt({ visible: true, title: 'Hold on', message: err }); return; }
+    if (err) { setShowErrors(true); return; }
     if (isLastStep) { submit(); return; }
-    setStep(STEPS[currentStepIdx + 1].key);
+    changeStep(STEPS[currentStepIdx + 1].key);
   };
 
   const back = () => {
-    if (currentStepIdx > 0) setStep(STEPS[currentStepIdx - 1].key);
+    if (currentStepIdx > 0) changeStep(STEPS[currentStepIdx - 1].key);
     else navigation.goBack();
   };
 
@@ -245,7 +142,7 @@ export function CreateOutingScreen({ navigation }: any) {
   useFocusEffect(React.useCallback(() => {
     if (!previousStep) return;
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!publishLock.current) setStep(previousStep);
+      if (!publishLock.current) { setShowErrors(false); setStep(previousStep); }
       return true;
     });
     return () => listener.remove();
@@ -257,7 +154,8 @@ export function CreateOutingScreen({ navigation }: any) {
       const error = validateStep(item.key);
       if (error) {
         setStep(item.key);
-        setPrompt({ visible: true, title: 'Check outing details', message: error });
+        changeStep(item.key);
+        setShowErrors(true);
         return;
       }
     }
@@ -305,26 +203,26 @@ export function CreateOutingScreen({ navigation }: any) {
     }
   };
 
+  const formError = showErrors ? validateStep() : null;
   const actObj = activityCatalog.find(a => a.id === form.activity);
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header back onBack={back} title="New Outing" showNotification={false} />
-      <StepIndicator steps={STEPS} current={step} t={t} />
+      <StepIndicator steps={STEPS} current={step} t={t} onBackTo={changeStep} />
 
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, paddingBottom: 120 }}>
+      <ScrollView key={step} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, paddingBottom: 24 }}>
 
         {/* ═══════════ STEP: DETAILS ═══════════ */}
         {step === 'details' && (
           <View>
-            <Syne size={24} style={{ color: t.text, marginBottom: 4 }}>Craft your outing</Syne>
-            <Sans size={13} color={t.textDim} style={{ marginBottom: 24 }}>Give it a name, pick the vibe, and drop a pin.</Sans>
+            <Syne size={24} style={{ color: t.text, marginBottom: 18 }}>Plan an outing</Syne>
 
             <Label t={t}>Title</Label>
             <TextInput
               placeholder="e.g. Sunday Morning Run" placeholderTextColor={t.textDim} value={form.title}
               onChangeText={title => setForm(p => ({ ...p, title: title.slice(0, 80) }))} maxLength={80}
-              style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, fontFamily: 'Syne_0', fontSize: 16, marginBottom: 8 }}
+              style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, fontFamily: 'Syne_0', fontSize: 16, marginBottom: 8 }}
             />
             {form.title.length > 0 && !Validation.outingTitle(form.title).isValid && (
               <Sans size={11} color={t.danger} style={{ marginBottom: 12 }}>{Validation.outingTitle(form.title).error}</Sans>
@@ -332,8 +230,8 @@ export function CreateOutingScreen({ navigation }: any) {
 
             <Label t={t}>Activity</Label>
             <Pressable
-              onPress={() => setActivityPickerVisible(true)}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, backgroundColor: form.activity ? t.text : t.surface, borderWidth: 1, borderColor: form.activity ? t.text : t.border, marginBottom: 16 }}
+              accessibilityRole="button" accessibilityLabel="Choose activity" onPress={() => setActivityPickerVisible(true)}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, backgroundColor: form.activity ? t.text : t.surface, borderWidth: 1, borderColor: form.activity ? t.text : t.border, marginBottom: 16 }}
             >
               {actObj ? <Text style={{ fontSize: 22 }}>{actObj.emoji}</Text> : null}
               <Sans size={14} weight="700" color={form.activity ? t.bg : t.textDim}>{actObj?.label || 'Select Activity'}</Sans>
@@ -341,7 +239,7 @@ export function CreateOutingScreen({ navigation }: any) {
             </Pressable>
             <ActivityBubblePicker modal visible={activityPickerVisible} onClose={() => setActivityPickerVisible(false)}
               selected={form.activity ? [form.activity] : []}
-              onToggle={id => { setForm(p => ({ ...p, activity: p.activity === id ? '' : id })); setActivityPickerVisible(false); }}
+              onToggle={id => { setForm(p => ({ ...p, activity: id })); setActivityPickerVisible(false); }}
               single title="Pick an Activity" showAddCustom />
 
             <Label t={t}>Location</Label>
@@ -350,49 +248,49 @@ export function CreateOutingScreen({ navigation }: any) {
               <Sans size={11} color={t.danger} style={{ marginBottom: 12 }}>{venueError(form.location)}</Sans>
             )}
 
-            <Label t={t}>Details (optional)</Label>
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: optionalOpen }} onPress={() => setOptionalOpen(value => !value)}
+              style={{ minHeight: 44, marginVertical: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Sans size={14} weight="600" color={t.text}>Description and group name</Sans>
+              <Sans size={18} color={t.textMute}>{optionalOpen ? '−' : '+'}</Sans>
+            </Pressable>
+            {optionalOpen && <View>
+            <Label t={t}>Description</Label>
             <TextInput
               placeholder="What should people know?" placeholderTextColor={t.textDim} value={form.outingDetails}
               onChangeText={v => setForm(p => ({ ...p, outingDetails: v.slice(0, 500) }))} maxLength={500} multiline
-              style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, fontFamily: 'DMSans_1', minHeight: 80, textAlignVertical: 'top', marginBottom: 16 }}
+              style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, fontFamily: 'DMSans_1', minHeight: 80, textAlignVertical: 'top', marginBottom: 16 }}
             />
 
-            <Label t={t}>Group Chat Name</Label>
-            <Sans size={11} color={t.textDim} style={{ marginBottom: 8 }}>Every outing auto-creates a group chat.</Sans>
+            <Label t={t}>Group chat name</Label>
             <TextInput
               placeholder={form.title ? `${form.title} Crew` : 'e.g. Sunday Chess Crew'} placeholderTextColor={t.textDim} value={form.groupName}
               onChangeText={v => setForm(p => ({ ...p, groupName: v.slice(0, 60) }))} maxLength={60}
-              style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, fontFamily: 'DMSans_1', marginBottom: 8 }}
+              style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, fontFamily: 'DMSans_1', marginBottom: 8 }}
             />
+            </View>}
           </View>
         )}
 
         {/* ═══════════ STEP: WHEN ═══════════ */}
         {step === 'when' && (
           <View>
-            <Syne size={24} style={{ color: t.text, marginBottom: 4 }}>Pick your moment</Syne>
-            <Sans size={13} color={t.textDim} style={{ marginBottom: 24 }}>Tomorrow through six months ahead.</Sans>
-
-            <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 16, marginBottom: 16 }}>
-              <Sans size={10} weight="700" color={t.textDim} style={{ letterSpacing: 1, marginBottom: 6 }}>SELECTED</Sans>
-              <Syne size={18} style={{ color: t.text }}>{fmtDisplay(dateTime)}</Syne>
-            </View>
-
-            <DateTimeSelector date={dateTime} onChange={setDateTime} t={t} minDate={new Date()} />
+            <Syne size={24} style={{ color: t.text, marginBottom: 6 }}>Date and time</Syne>
+            <Sans size={13} color={t.textMute} style={{ marginBottom: 18 }}>Choose a day from tomorrow through six months ahead.</Sans>
+            <OutingCalendar date={dateTime} onChange={setDateTime} />
           </View>
         )}
 
         {/* ═══════════ STEP: ACCESS ═══════════ */}
         {step === 'access' && (
           <View>
-            <Syne size={24} style={{ color: t.text, marginBottom: 4 }}>Set the rules</Syne>
-            <Sans size={13} color={t.textDim} style={{ marginBottom: 24 }}>Decide who gets in and how many seats you're opening.</Sans>
+            <Syne size={24} style={{ color: t.text, marginBottom: 4 }}>Who can join?</Syne>
 
-            <Label t={t}>Access Mode</Label>
-            <View style={{ borderWidth: 1, borderColor: t.border, marginBottom: 20 }}>
+
+
+            <View style={{ borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: t.border, marginBottom: 20 }}>
               {([
                 { key: 'public_open', label: 'Open', sub: 'Anyone can find and join instantly.' },
-                { key: 'public_review', label: 'Host Approval', sub: 'Discoverable — host approves each request.' },
+                { key: 'public_review', label: 'Host Approval', sub: 'People can find the outing and request a spot.' },
                 { key: 'private', label: 'Private', sub: 'Not listed publicly. Invite only.' },
               ] as const).map((opt, i, arr) => (
                 <Pressable
@@ -412,7 +310,7 @@ export function CreateOutingScreen({ navigation }: any) {
             </View>
 
             <Label t={t}>Total capacity, including you</Label>
-            <View style={{ borderWidth: 1, borderColor: t.border, marginBottom: 16 }}>
+            <View style={{ borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: t.border, marginBottom: 16 }}>
               <View style={{ flexDirection: 'row' }}>
                 {[5, 10, 20, 50, 100].map((n, i, arr) => (
                   <Pressable key={n} onPress={() => setForm(p => ({ ...p, capacity: String(n) }))}
@@ -453,7 +351,7 @@ export function CreateOutingScreen({ navigation }: any) {
 
             {/* Groups */}
             <Label t={t}>From Your Groups</Label>
-            <View style={{ borderWidth: 1, borderColor: t.border, marginBottom: 16 }}>
+            <View style={{ borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: t.border, marginBottom: 16 }}>
               {myGroups.length === 0 ? (
                 <View style={{ padding: 14 }}><Sans size={12} color={t.textDim}>No groups yet.</Sans></View>
               ) : myGroups.map((g, i) => {
@@ -504,14 +402,10 @@ export function CreateOutingScreen({ navigation }: any) {
       </ScrollView>
 
       {/* ── Bottom CTA ───────────────────────────────── */}
-      <View style={{ borderTopWidth: 1, borderTopColor: t.border, padding: 20, backgroundColor: t.bg }}>
-        <NeoBtn full onPress={next} disabled={publishing}>
-          {publishing ? 'Publishing…' : isLastStep
-            ? (mustInvite && !hasInvites ? 'Select at least one person' : 'Go Live')
-            : step === 'details' ? 'Set the Date'
-            : step === 'when' ? 'Choose Access'
-            : step === 'access' && showInviteBlock ? 'Invite Your People'
-            : 'Go Live'}
+      <View style={{ borderTopWidth: 1, borderTopColor: t.border, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: t.bg }}>
+        {!!formError && <View accessibilityLiveRegion="polite"><Sans size={13} color={t.danger} style={{ marginBottom: 8 }}>{formError}</Sans></View>}
+        <NeoBtn invert small full style={{ borderRadius: 14, minHeight: 44, elevation: 0, shadowOpacity: 0 }} onPress={next} disabled={publishing}>
+          {publishing ? 'Publishing…' : isLastStep ? 'Publish outing' : step === 'details' ? 'Choose date and time' : step === 'when' ? 'Choose access' : 'Choose invitees'}
         </NeoBtn>
       </View>
 
