@@ -4,15 +4,24 @@ import { createJSONStorage, type PersistStorage, type StateStorage, type Storage
 // immutable fields before JSON encoding the account's profile and chat history.
 export function persistChangedState<S extends object>(raw: StateStorage): PersistStorage<S> {
   const storage = createJSONStorage<S>(() => raw)!;
-  let previous: { name: string; value: StorageValue<S>; write: Promise<unknown> } | undefined;
+  const latest = new Map<string, { value: StorageValue<S>; write: Promise<unknown> }>();
+  let tail: Promise<unknown> | undefined;
+  function queue(operation: () => Promise<unknown> | unknown) {
+    const write = tail ? tail.then(operation, operation) : Promise.resolve().then(operation);
+    tail = write;
+    const finish = () => { if (tail === write) tail = undefined; };
+    write.then(finish, finish);
+    return write;
+  }
   return {
     getItem: storage.getItem,
     removeItem(name) {
-      if (previous?.name === name) previous = undefined;
-      return storage.removeItem(name);
+      latest.delete(name);
+      return queue(() => storage.removeItem(name));
     },
     setItem(name, value) {
-      if (previous?.name === name && previous.value.version === value.version) {
+      const previous = latest.get(name);
+      if (previous && previous.value.version === value.version) {
         const saved = previous.value.state;
         const fields = Object.keys(value.state) as (keyof S)[];
         if (fields.length === Object.keys(saved).length && fields.every(key =>
@@ -20,11 +29,16 @@ export function persistChangedState<S extends object>(raw: StateStorage): Persis
           return previous.write;
         }
       }
-      const write = Promise.resolve(storage.setItem(name, value)).catch(error => {
-        if (previous?.value === value) previous = undefined;
-        throw error;
+      // Delay queued serialization until native storage can accept it. Newer
+      // snapshots for this store replace intermediate ones, in submission order.
+      const wasIdle = !tail;
+      const write = queue(() => {
+        if (wasIdle || latest.get(name)?.value === value) return storage.setItem(name, value);
       });
-      previous = { name, value, write };
+      write.catch(() => {
+        if (latest.get(name)?.value === value) latest.delete(name);
+      });
+      latest.set(name, { value, write });
       return write;
     },
   };

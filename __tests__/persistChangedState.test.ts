@@ -25,3 +25,20 @@ it('retries after a failed write of the same state', async () => {
   await storage.setItem('app', v);
   expect(raw.setItem).toHaveBeenCalledTimes(2);
 });
+it('flushes the most recent state after a slow native write during logout', async () => {
+  let release: (() => void) | undefined;
+  const raw = {
+    getItem: jest.fn(), removeItem: jest.fn(),
+    setItem: jest.fn().mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; })),
+  };
+  const storage = persistChangedState<{owner: string}>(raw);
+  const first = storage.setItem('app', {state: {owner: 'a'}});
+  const intermediate = storage.setItem('app', {state: {owner: 'a-updated'}});
+  const last = storage.setItem('app', {state: {owner: ''}});
+  await Promise.resolve();
+  expect(raw.setItem).toHaveBeenCalledTimes(1);
+  release!();
+  await Promise.all([first, intermediate, last]);
+  expect(raw.setItem).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(raw.setItem.mock.lastCall![1]).state.owner).toBe('');
+});

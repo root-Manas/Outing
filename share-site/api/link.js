@@ -19,6 +19,6 @@ module.exports = function link(req, res) {
 <title>${title}</title><meta property="og:title" content="${title}"><meta property="og:description" content="${description}">
 <meta property="og:url" content="${origin}/s/${path}"><meta property="og:type" content="website">
 <meta property="og:image" content="${origin}/outing.png"><meta name="twitter:card" content="summary">
-<style>body{font:1.1rem system-ui;background:#f7f2e7;color:#232320;margin:0;min-height:100vh;display:grid;place-items:center}main{padding:2rem;max-width:32rem}img{border-radius:20%;width:5rem}a{display:inline-block;padding:.8rem 1.4rem;background:#232320;color:white;border-radius:.5rem}</style>
-</head><body><main><img src="/outing.png" alt="Outing"><h1>${title}</h1><p>${description}</p><a href="outing://share/${path}">Open Outing</a><p><a href="/" style="background:transparent;color:inherit;padding:0">Get Outing for Android</a></p></main></body></html>`);
+<link rel="icon" href="/outing-icon.png"><link rel="stylesheet" href="/home.css">
+</head><body><main class="shared"><img src="/outing-icon.png" width="76" height="76" alt="Outing"><h1>${title}</h1><p>${description}</p><div class="actions"><a class="primary" href="outing://share/${path}">Open Outing</a><a class="text-link" href="/">Get Outing for Android</a></div></main></body></html>`);
 };

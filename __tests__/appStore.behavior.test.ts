@@ -123,15 +123,55 @@ describe('restoring authenticated app data', () => {
   it('clears the prior account before syncing a new identity', async () => {
     (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce({ data: { session }, error: null });
     (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ error: null });
-    const sync = jest.spyOn(useAppStore.getState(), 'syncBackendData').mockResolvedValue();
-    try {
-      await expect(restoreAppSession()).resolves.toBe('signedIn');
-      expect(sync).toHaveBeenCalled();
-      expect(useAppStore.getState()).toMatchObject({ currentUserUid: 'account-b', savedPosts: [], session });
-    } finally {
-      useAppStore.setState({ syncBackendData: useAppStore.getInitialState().syncBackendData });
-      sync.mockRestore();
-    }
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({data: {
+      profile: {id:'account-b', onboarding_completed_at:'2026-01-01'}, activities:[{activity_id:'cycling'}]
+    }, error:null});
+    await expect(restoreAppSession()).resolves.toBe('signedIn');
+    expect(useAppStore.getState()).toMatchObject({currentUserUid:'account-b', savedPosts:[], session,
+      onboardingComplete:true, profile:{activities:['cycling']}});
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    expect(supabase.rpc).toHaveBeenCalledWith('get_my_onboarding_state_v1');
+  });
+
+  it('never resumes onboarding from an unavailable profile', async () => {
+    (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce({ data: { session }, error: null });
+    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ error: null });
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({data:null,error:{code:'57014',message:'timeout'}});
+    await expect(restoreAppSession()).resolves.toBe('unavailable');
+    expect(useAppStore.getState().savedPosts).toEqual([]);
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('never infers a completed user needs to select interests again when they later clear them', async () => {
+    (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce({ data: { session }, error: null });
+    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ error: null });
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({data:{
+      profile:{id:'account-b',onboarding_completed_at:'2026-01-01'},activities:[]
+    },error:null});
+    await expect(restoreAppSession()).resolves.toBe('signedIn');
+    expect(useAppStore.getState()).toMatchObject({onboardingComplete:true,profile:{activities:[]}});
+  });
+
+  it('restores local preferences only for the owner and clears old account messages', async () => {
+    useAppStore.setState({mutedUsers:[31],commentVotes:{7:-1},directConversations:[{id:123} as any]});
+    const reply = (id:string) => ({data:{profile:{id,onboarding_completed_at:'2026-01-01'},activities:[]},error:null});
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce(reply('account-b'));
+    await expect(restoreAppSession(session as any)).resolves.toBe('signedIn');
+    expect(useAppStore.getState()).toMatchObject({mutedUsers:[],commentVotes:{},savedPosts:[],directConversations:[]});
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce(reply('account-a'));
+    await expect(restoreAppSession({user:{id:'account-a'}} as any)).resolves.toBe('signedIn');
+    expect(useAppStore.getState()).toMatchObject({mutedUsers:[31],commentVotes:{7:-1},savedPosts:[123],directConversations:[]});
+  });
+
+  it('does not let a slower restore replace the profile after switching accounts', async () => {
+    let finish!: (value:unknown) => void;
+    (supabase.rpc as jest.Mock).mockReturnValueOnce(new Promise(resolve => { finish=resolve; }));
+    const slow=restoreAppSession(session as any);
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({data:{profile:{id:'account-c',name:'New owner'},activities:[]},error:null});
+    await restoreAppSession({user:{id:'account-c'}} as any);
+    finish({data:{profile:{id:'account-b',name:'Old owner'},activities:[]},error:null});
+    await slow;
+    expect(useAppStore.getState()).toMatchObject({currentUserUid:'account-c',profile:{name:'New owner'}});
   });
 });
 

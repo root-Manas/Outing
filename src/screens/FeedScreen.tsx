@@ -1,3 +1,4 @@
+import { useSavedPostList } from '../services/savedPosts';
 import { feedPreviewUrl } from '../services/feedPreview';
 import { FeedVideo } from '../components/FeedVideo';
 import { FeedGlyph } from '../components/FeedGlyph';
@@ -171,15 +172,16 @@ export function FeedScreen({ route, navigation }: any) {
   const profile = useAppStore((s) => s.profile);
 
   // get_feed_v1 orders by interest, proximity, engagement and freshness.
-  const visiblePosts = useMemo(() => posts.filter(post => {
+  const [savedLimit, setSavedLimit] = useState(50);
+  const savedItems = useSavedPostList(session?.user?.id, savedPosts, posts, feedFilter === 'Saved' ? savedLimit : 0);
+  const visiblePosts = useMemo(() => feedFilter === 'Saved' ? savedItems : posts.filter(post => {
     switch (feedFilter) {
       case 'Photos': return post.mediaKind === 'image';
       case 'Videos': return post.mediaKind === 'video';
       case 'Outings': return !!post.outingId;
-      case 'Saved': return savedPosts.includes(post.id);
       default: return true;
     }
-  }), [feedFilter, posts, savedPosts]);
+  }), [feedFilter, posts, savedItems]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -577,6 +579,7 @@ export function FeedScreen({ route, navigation }: any) {
       <Header wordmark />
 
       <FlatList
+        onEndReached={() => { if (feedFilter === 'Saved' && savedItems.length && savedLimit < savedPosts.length) setSavedLimit(n => n + 50); }}
         ref={feedRef}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets

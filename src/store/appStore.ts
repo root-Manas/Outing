@@ -1,7 +1,8 @@
+import { queueSavedPost } from '../services/savedPosts';
 import { persistChangedState } from './persistChangedState';
 import { canBrowseOuting } from '../services/outingDiscovery';
 import { create } from 'zustand';
-import { persist, StateStorage } from 'zustand/middleware';
+import { persist } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Activity } from '../data/catalog';
 import { approximatePostArea, readPostPoint, type PostArea } from '../services/postMedia';
@@ -10,25 +11,6 @@ import { subscribeChatLive } from '../services/chatLiveTransport';
 import { withAuthRetry } from '../services/supabaseRequest';
 import { CountryCode, parsePhoneNumberFromString } from 'libphonenumber-js/min';
 import { SUPABASE_URL } from '@env';
-
-// Safe storage — wraps AsyncStorage calls in try/catch so the app
-// doesn't crash if the native module isn't linked or fails.
-const memoryStore = new Map<string, string>();
-
-const safeStorage: StateStorage = {
-  getItem: async (name) => {
-    try { return await AsyncStorage.getItem(name); }
-    catch { return memoryStore.get(name) ?? null; }
-  },
-  setItem: async (name, value) => {
-    try { await AsyncStorage.setItem(name, value); }
-    catch { memoryStore.set(name, value); }
-  },
-  removeItem: async (name) => {
-    try { await AsyncStorage.removeItem(name); }
-    catch { memoryStore.delete(name); }
-  },
-};
 
 export type OutingVisibility = 'public' | 'private';
 export type JoinMode = 'instant' | 'host_review';
@@ -320,6 +302,7 @@ interface AppState {
   mutedUsers: number[];
   reportedUsers: number[];
   savedPosts: number[];
+  localPreferencesByOwner: Record<string, Pick<AppState, 'mutedUsers' | 'commentVotes' | 'savedPosts'>>;
   notifications: NotificationItem[];
   directConversations: DirectConversation[];
   chatGroups: ChatGroupThread[];
@@ -995,6 +978,19 @@ const logAuthEvent = (event: string, payload: Record<string, unknown>) => {
   }
 };
 
+export function mapAccountProfile(previous: ProfileSummary, row: any, activityRows: {activity_id: string}[], email?: string): ProfileSummary {
+  return {
+    ...previous,
+    name: row.name ?? '', firstName: row.first_name ?? '', lastName: row.last_name ?? '',
+    username: row.username ?? '', city: row.city ?? '', bio: row.bio ?? '', mobile: row.phone ?? '',
+    avatarUrl: normalizeMediaUrl(row.avatar_url) || '', age: row.age ?? undefined, gender: row.gender ?? '',
+    latitude: typeof row.latitude === 'number' ? row.latitude : undefined,
+    longitude: typeof row.longitude === 'number' ? row.longitude : undefined,
+    email: email ?? previous.email,
+    activities: activityRows.map(activity => activity.activity_id),
+  };
+}
+
 let discoveryRequest = 0;
 
 export const useAppStore = create<AppState>()(persist((set, get) => ({
@@ -1046,6 +1042,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   blockedUsers: [],
   mutedUsers: [],
   reportedUsers: [],
+  localPreferencesByOwner: {},
   savedPosts: [],
   notifications: [],
   directConversations: [],
@@ -2538,7 +2535,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   toggleSavedPost: (postId) => {
     const state = get();
     const isSaved = state.savedPosts.includes(postId);
-    const savedPosts = isSaved ? state.savedPosts.filter((id) => id !== postId) : [...state.savedPosts, postId];
+    const owner = state.session?.user.id;
+    if (!owner || !Number.isSafeInteger(postId) || postId <= 0) return false;
+    const savedPosts = isSaved ? state.savedPosts.filter((id) => id !== postId) : [postId, ...state.savedPosts];
+    void queueSavedPost(owner, postId, !isSaved, state.savedPosts).catch(() => {});
     set({ savedPosts });
     return !isSaved;
   },
@@ -3223,10 +3223,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         logAuthEvent('signup_failed', { email: redactEmail(normalizedEmail), code: normalized.code });
         return { error: normalized.message, errorCode: normalized.code };
       }
-      if (data?.session) {
-        const uid = data.session.user.id;
-        set({ session: data.session, currentUserUid: uid, currentUserId: stableUserIdFromUuid(uid) });
-      }
       logAuthEvent('signup_success', { email: redactEmail(normalizedEmail) });
       return { error: null, errorCode: null, signedIn: !!data?.session };
     } catch (error: any) {
@@ -3250,19 +3246,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         logAuthEvent('signin_failed', { email: redactEmail(normalizedEmail), code: normalized.code });
         return { error: normalized.message, errorCode: normalized.code };
       }
-      if (data?.session) {
-        const sessionUid = data.session.user?.id as string | undefined;
-        set({
-          session: data.session,
-          currentUserUid: sessionUid || null,
-          currentUserId: sessionUid ? stableUserIdFromUuid(sessionUid) : get().currentUserId,
-        });
-        try {
-          await get().syncBackendData();
-        } catch (syncError: any) {
-          logAuthEvent('signin_sync_warning', { email: redactEmail(normalizedEmail), detail: String(syncError?.message || syncError) });
-        }
-      }
+      if (!data?.session) return { error: 'Please sign in again.', errorCode: 'AUTH_UNKNOWN' };
       logAuthEvent('signin_success', { email: redactEmail(normalizedEmail) });
       return { error: null, errorCode: null };
     } catch (error: any) {
@@ -3299,7 +3283,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   signOut: async () => {
     const auth = supabase.auth as any;
     try {
-      const { error } = await auth.signOut();
+      const { error } = await auth.signOut({ scope: 'local' });
       if (error) {
         const normalized = normalizeAuthError(error);
         logAuthEvent('signout_failed', { code: normalized.code });
@@ -3788,6 +3772,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       const sessionUserId = state.session?.user?.id as string | undefined;
       if (!sessionUserId) return;
 
+      const discovery = get().loadDiscoveryPage();
       try {
         const applySnapshotPayload = (snapshot: any) => {
           const profileRow = snapshot?.profile || null;
@@ -3797,26 +3782,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           const outingsData = Array.isArray(snapshot?.outings) ? snapshot.outings : [];
           const attendanceData = Array.isArray(snapshot?.attendance) ? snapshot.attendance : [];
 
-          if (profileRow) {
-            const fetchedActivities = userActivitiesRows.map((row: any) => row.activity_id);
-            set((prev) => ({
-              profile: {
-                ...prev.profile,
-                name: profileRow.name || prev.profile.name,
-                firstName: profileRow.first_name || prev.profile.firstName,
-                lastName: profileRow.last_name || prev.profile.lastName,
-                username: profileRow.username || prev.profile.username,
-                city: profileRow.city || prev.profile.city,
-                bio: profileRow.bio || prev.profile.bio,
-                mobile: profileRow.phone || prev.profile.mobile,
-                avatarUrl: normalizeMediaUrl(profileRow.avatar_url) || prev.profile.avatarUrl,
-                age: typeof profileRow.age === 'number' ? profileRow.age : prev.profile.age,
-                gender: profileRow.gender || prev.profile.gender,
-                latitude: typeof profileRow.latitude === 'number' ? profileRow.latitude : prev.profile.latitude,
-                longitude: typeof profileRow.longitude === 'number' ? profileRow.longitude : prev.profile.longitude,
-                activities: fetchedActivities.length > 0 ? fetchedActivities : prev.profile.activities,
-              },
-            }));
+          if (profileRow && get().profile === state.profile) {
+            set({ profile: mapAccountProfile(state.profile, profileRow, userActivitiesRows, state.session?.user?.email) });
           }
 
           const mappedGroups: Group[] = groupsData.map((g: any) => ({
@@ -3910,7 +3877,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         if (!snapshotError && snapshotData) {
           applySnapshotPayload(snapshotData);
           const shouldForceChatSync = get().directConversations.length === 0 && get().chatGroups.length === 0;
-          await Promise.all([get().loadDiscoveryPage(), get().syncChatData({ force: shouldForceChatSync })]);
+          await Promise.all([discovery, get().syncChatData({ force: shouldForceChatSync })]);
           if (revision === accountRevision) lastBackendSyncAt = Date.now();
           return;
         }
@@ -3923,62 +3890,21 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             if (!aliasError && aliasData) {
               applySnapshotPayload(aliasData);
               const shouldForceChatSync = get().directConversations.length === 0 && get().chatGroups.length === 0;
-              await Promise.all([get().loadDiscoveryPage(), get().syncChatData({ force: shouldForceChatSync })]);
+              await Promise.all([discovery, get().syncChatData({ force: shouldForceChatSync })]);
               if (revision === accountRevision) lastBackendSyncAt = Date.now();
               return;
             }
             console.warn(
-              'get_bootstrap_state_v1 schema cache miss and alias failed, falling back to legacy sync:',
+              'get_bootstrap_state_v1 schema cache miss and alias failed:',
               aliasError?.message || snapshotError.message,
             );
           } else {
-            console.warn('get_bootstrap_state_v1 failed, falling back to legacy sync:', snapshotError.message);
+            console.warn('get_bootstrap_state_v1 failed:', snapshotError.message);
           }
         }
 
-        const { data: profileRow } = await supabase
-          .from('profiles')
-          .select('name, first_name, last_name, username, city, bio, phone, avatar_url, age, gender')
-          .eq('id', sessionUserId)
-          .maybeSingle();
-
-        const { data: userActivitiesRows } = await supabase
-          .from('user_activities')
-          .select('activity_id')
-          .eq('user_id', sessionUserId);
-
-        const { data: groupsData } = await supabase
-          .from('groups')
-          .select('id, name, activity_id, host_id, is_private, description, created_at')
-          .order('created_at', { ascending: false });
-
-        const { data: membershipsData } = await supabase
-          .from('group_members')
-          .select('group_id, user_id')
-          .eq('user_id', sessionUserId);
-
-        const { data: outingsData } = await supabase
-          .from('outings')
-          .select('id, title, activity_id, group_id, start_time, max_attendees, location_name, join_mode, is_private, description, host_id, created_at')
-          .order('created_at', { ascending: false });
-
-        const { data: attendanceData } = await supabase
-          .from('outing_attendees')
-          .select('outing_id, status, user_id')
-          .eq('user_id', sessionUserId);
-
-        if (revision !== accountRevision) return;
-        applySnapshotPayload({
-          profile: profileRow,
-          activities: userActivitiesRows || [],
-          groups: groupsData || [],
-          memberships: membershipsData || [],
-          outings: outingsData || [],
-          attendance: attendanceData || [],
-        });
-        const shouldForceChatSync = get().directConversations.length === 0 && get().chatGroups.length === 0;
-        await Promise.all([get().loadDiscoveryPage(), get().syncChatData({ force: shouldForceChatSync })]);
-        if (revision === accountRevision) lastBackendSyncAt = Date.now();
+        // Keep previously confirmed data when the server is unavailable. A failed
+        // snapshot is not evidence that groups, attendance or interests are empty.
       } catch (error) {
         console.warn('syncBackendData failed:', error);
       }
@@ -4060,7 +3986,12 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     lastNearbyFetchAt = 0;
     lastNearbyFetchKey = '';
 
+    const previous = get();
+    const owner = previous.currentUserUid;
     set({
+      localPreferencesByOwner: owner ? {...previous.localPreferencesByOwner, [owner]: {
+        savedPosts: previous.savedPosts, mutedUsers: previous.mutedUsers, commentVotes: previous.commentVotes,
+      }} : previous.localPreferencesByOwner,
       errors: [],
       currentUserId: 1,
       currentUserUid: null,
@@ -4125,10 +4056,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   },
 }), {
   name: 'outing-app-storage',
-  storage: persistChangedState(safeStorage),
+  storage: persistChangedState(AsyncStorage),
   partialize: (state) => ({
     currentUserId: state.currentUserId,
     currentUserUid: state.currentUserUid,
+    localPreferencesByOwner: state.localPreferencesByOwner,
     onboardingComplete: state.onboardingComplete,
     profile: state.profile,
     follows: state.follows,

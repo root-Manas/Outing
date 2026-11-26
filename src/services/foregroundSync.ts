@@ -1,4 +1,5 @@
 import { AppState } from 'react-native';
+import { syncSavedPosts } from './savedPosts';
 import { useAppStore } from '../store/appStore';
 import { refreshNotifications } from './notificationService';
 import { refreshRelationships } from './socialService';
@@ -47,6 +48,7 @@ export function startForegroundSync(owner: string) {
     if (inboxTimer !== undefined) clearTimeout(inboxTimer);
     inboxTimer = undefined;
     refreshInbox();
+    void syncSavedPosts(owner).catch(() => {});
     void refreshRelationships(owner).catch(() => {});
     void refreshPushRegistration(owner).catch(() => {});
     void retryUploads();

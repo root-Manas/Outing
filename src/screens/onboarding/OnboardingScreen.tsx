@@ -173,8 +173,7 @@ export function OnboardingScreen() {
     }
 
     setIsSending(false);
-    if (signedIn) next();
-    else {
+    if (!signedIn) {
       setStep(99);
       setError('Check your email for a confirmation link, then log in.');
     }
@@ -201,7 +200,7 @@ export function OnboardingScreen() {
       age: typeof profile.age === 'number' ? String(profile.age) : prev.age,
       gender: profile.gender || prev.gender,
       city: profile.city || prev.city,
-      activities: profile.activities?.length ? profile.activities : prev.activities,
+      activities: profile.activities,
     }));
     setStep(resumeStep);
   }, [getProfile, getResumeStepFromProfile, setOnboardingComplete]);
@@ -223,9 +222,7 @@ export function OnboardingScreen() {
     setError(null);
     const { error: signInErr } = await signInWithEmailPassword(form.email, form.password);
     setIsSending(false);
-    if (signInErr) { setError(signInErr); return; }
-
-    resumeProfile();
+    if (signInErr) setError(signInErr);
   };
 
   useEffect(() => {

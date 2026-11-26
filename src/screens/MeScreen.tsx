@@ -1,3 +1,4 @@
+import { useSavedPostList } from '../services/savedPosts';
 import { PlaceLink } from '../components/PlaceLink';
 import { shareContent } from '../services/shareContent';
 import { useActivityCatalog } from '../services/activityService';
@@ -150,7 +151,7 @@ export function MeScreen() {
     return currentUserId in participants;
   }), [outings, outingParticipants, currentUserId]);
 
-  const mySavedPosts = useMemo(() => posts.filter((p) => savedPosts.includes(p.id)), [posts, savedPosts]);
+  const mySavedPosts = useSavedPostList(sessionUserId, savedPosts, posts, 2);
 
   // Activities
   const activityCatalog = useActivityCatalog([...profile.activities, ...outings.map(outing => outing.activity)]);
@@ -350,7 +351,7 @@ export function MeScreen() {
         <View style={{ marginTop: 20 }}>
           <SectionTitle label={`Posts (${myPosts.length})`} t={t} />
           {myPosts.length > 0 ? myPosts.slice(0, 3).map((post) => (
-            <Pressable key={post.id} accessibilityRole="button" accessibilityLabel={`Open post by ${post.user}`} onPress={() => go('PostDetails', { postId: post.id })} style={{ borderRadius: 16, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 14, marginBottom: 8 }}>
+            <Pressable key={post.id} accessibilityRole="button" accessibilityLabel={`Open post by ${post.user}`} onPress={() => go('PostDetails', { postId: post.id, sharedPost: post, sharedFor: sessionUserId })} style={{ borderRadius: 16, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 14, marginBottom: 8 }}>
               <Sans size={13} color={t.text} style={{ lineHeight: 19, marginBottom: 8 }} numberOfLines={3}>{post.text || (post.mediaKind === 'video' ? 'Video' : 'Photo')}</Sans>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                 <Sans size={10} color={t.textDim}>{post.time}</Sans>
@@ -371,9 +372,9 @@ export function MeScreen() {
 
         {/* ── Saved ──────────────────────────────────────── */}
         <View style={{ marginTop: 20 }}>
-          <SectionTitle label={`Saved (${mySavedPosts.length})`} t={t} />
+          <SectionTitle label={`Saved (${savedPosts.length})`} t={t} />
           {mySavedPosts.length > 0 ? mySavedPosts.slice(0, 2).map((post) => (
-            <Pressable key={post.id} accessibilityRole="button" accessibilityLabel={`Open post by ${post.user}`} onPress={() => go('PostDetails', { postId: post.id })} style={{ borderRadius: 16, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 14, marginBottom: 8 }}>
+            <Pressable key={post.id} accessibilityRole="button" accessibilityLabel={`Open post by ${post.user}`} onPress={() => go('PostDetails', { postId: post.id, sharedPost: post, sharedFor: sessionUserId })} style={{ borderRadius: 16, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 14, marginBottom: 8 }}>
               <Sans size={13} color={t.text} style={{ lineHeight: 19 }} numberOfLines={2}>{post.text || (post.mediaKind === 'video' ? 'Video' : 'Photo')}</Sans>
               <Sans size={10} color={t.textDim} style={{ marginTop: 6 }}>🔖 Saved · {post.time}</Sans>
             </Pressable>

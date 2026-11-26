@@ -101,8 +101,9 @@ export function OutingsScreen({ navigation }: any) {
   // Algo: score each outing for "For You" relevance
   const scoreOuting = useMemo(() => {
     // Activities the user engages with (from their groups)
-    const userGroupIds = groups.filter((g) => (groupMembers[g.id] || []).includes(currentUserId)).map((g) => g.id);
-    const preferredActivities = new Set([...profile.activities, ...groups.filter((g) => userGroupIds.includes(g.id)).map((g) => g.activity)]);
+    const joinedGroups = groups.filter(g => (groupMembers[g.id] || []).includes(currentUserId));
+    const userGroupIds = new Set(joinedGroups.map(g => g.id));
+    const preferredActivities = new Set([...profile.activities, ...joinedGroups.map(g => g.activity)]);
     // People in the user's social graph
     const followSet = new Set(follows);
 
@@ -115,7 +116,7 @@ export function OutingsScreen({ navigation }: any) {
       // +15 if any invited user is someone the user follows
       if (o.invitedUserIds?.some((id) => followSet.has(id))) score += 15;
       // +20 if the outing's group overlaps with user's groups
-      if (userGroupIds.includes(o.groupId)) score += 20;
+      if (userGroupIds.has(o.groupId)) score += 20;
       // +10 for high availability (more spots left = more relevant)
       if (o.max - o.attendees > 5) score += 10;
       // Time proximity bonus: closer outings score higher (max +20)

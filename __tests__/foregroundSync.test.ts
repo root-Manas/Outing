@@ -1,3 +1,4 @@
+jest.mock('../src/services/savedPosts', () => ({syncSavedPosts: jest.fn(async () => {})}));
 import { AppState } from 'react-native';
 import { startForegroundSync } from '../src/services/foregroundSync';
 import { useAppStore } from '../src/store/appStore';

@@ -6,8 +6,6 @@ import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { AppNavigator } from './src/navigation/AppNavigator';
-import { OnboardingScreen } from './src/screens/onboarding/OnboardingScreen';
-import { DevTrigger } from './src/components/dev/DevTrigger';
 import { navigationRef, devControls } from './src/navigation/navigationRef';
 import { DevLogger } from './src/components/dev/DevLogger';
 import { useAppStore } from './src/store/appStore';
@@ -77,17 +75,25 @@ function AppContent() {
     if (!hydrated) return;
     let active = true;
     let revision = 0;
+    let restoredUid: string | null = null;
     let timer: ReturnType<typeof setTimeout>;
     // Supabase emits INITIAL_SESSION on subscription. Defer auth calls until its lock is released.
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'PASSWORD_RECOVERY' || event === 'USER_UPDATED') return;
+      if (session && restoredUid === session.user.id && useAppStore.getState().session?.user?.id === restoredUid) {
+        useAppStore.setState({ session });
+        return;
+      }
+      restoredUid = null;
       clearTimeout(timer);
       const revisionAtStart = ++revision;
-      if (!session || (useAppStore.getState().onboardingComplete &&
-        session.user.id !== useAppStore.getState().currentUserUid)) setRestoreStatus('checking');
+      if (!session || session.user.id !== useAppStore.getState().session?.user?.id) setRestoreStatus('checking');
       timer = setTimeout(async () => {
-        const status = await restoreAppSession();
-        if (active && revisionAtStart === revision) setRestoreStatus(status);
+        const status = await restoreAppSession(event === 'SIGNED_IN' && session ? session : undefined);
+        if (active && revisionAtStart === revision) {
+          restoredUid = status === 'signedIn' ? useAppStore.getState().session?.user?.id ?? null : null;
+          setRestoreStatus(status);
+        }
       }, 0);
     });
     return () => {
@@ -98,9 +104,10 @@ function AppContent() {
   }, [hydrated, retry]);
 
   useEffect(() => {
-    if (restoreStatus !== 'signedIn' || !sessionUserId) return;
+    if (restoreStatus !== 'signedIn' || !sessionUserId || !ready) return;
+    void useAppStore.getState().syncBackendData();
     return startForegroundSync(sessionUserId);
-  }, [restoreStatus, sessionUserId]);
+  }, [ready, restoreStatus, sessionUserId]);
 
   if (__DEV__) {
     devControls.setReady = (value: boolean) => {
@@ -135,10 +142,11 @@ function AppContent() {
   }
 
   if (!ready || (restoreStatus !== 'signedIn' && isProductionRuntime)) {
+    const { OnboardingScreen } = require('./src/screens/onboarding/OnboardingScreen');
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top', 'bottom']}>
         <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={t.bg} />
-        <OnboardingScreen />
+        <OnboardingScreen key={sessionUserId ?? 'guest'} />
       </SafeAreaView>
     );
   }
@@ -184,6 +192,7 @@ function StartupConfigError() {
 }
 
 export default function App() {
+  const DevTrigger = isProductionRuntime ? React.Fragment : require('./src/components/dev/DevTrigger').DevTrigger;
   const appTree = (
     <ErrorBoundary>
       <AppContent />

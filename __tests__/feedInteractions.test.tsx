@@ -1,3 +1,5 @@
+jest.mock('@react-native-async-storage/async-storage', () => ({}));
+jest.mock('../src/services/supabaseClient', () => ({supabase:{rpc:jest.fn()}}));
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { AppState, FlatList, Modal, Platform, Pressable } from 'react-native';

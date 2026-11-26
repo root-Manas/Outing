@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { View, ScrollView, TextInput, Pressable, Text, Modal, KeyboardAvoidingView, Platform, Alert } from 'react-native';
+import { View, FlatList, ScrollView, TextInput, Pressable, Text, Modal, KeyboardAvoidingView, Platform, Alert } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { Syne, Sans } from './Wordmark';
 import { sp } from '../theme/tokens';
@@ -148,7 +148,6 @@ export function ActivityBubblePicker({
     return ACTIVITY_CATEGORIES.filter((c) => (grouped[c]?.length || 0) > 0);
   }, [grouped]);
 
-  const displayItems = activeCategory ? (grouped[activeCategory] || []) : filtered;
 
   // O(1) selection lookup
   const selectedSet = useMemo(() => new Set(selected), [selected]);
@@ -275,18 +274,21 @@ export function ActivityBubblePicker({
       <View style={{ height: 12 }} />
 
       {/* Bubbles */}
-      <ScrollView contentContainerStyle={{ paddingHorizontal: sp.lg, paddingBottom: 120 }}>
-        {activeCategory ? (
-          <BubbleGrid items={displayItems} selectedSet={selectedSet} onToggle={toggleActivity} single={single} max={max} selectedCount={selectedCount} t={t} />
-        ) : (
-          activeCats.map((cat) => (
-            <View key={cat} style={{ marginBottom: 20 }}>
-              <Syne size={13} style={{ color: t.textMute, letterSpacing: 1.2, marginBottom: 10, textTransform: 'uppercase' }}>{cat}</Syne>
-              <BubbleGrid items={grouped[cat]} selectedSet={selectedSet} onToggle={toggleActivity} single={single} max={max} selectedCount={selectedCount} t={t} />
-            </View>
-          ))
+      <FlatList
+        data={activeCategory ? activeCats.filter(cat => cat === activeCategory) : activeCats}
+        keyExtractor={cat => cat}
+        initialNumToRender={2}
+        maxToRenderPerBatch={2}
+        windowSize={5}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingHorizontal: sp.lg, paddingBottom: 120 }}
+        renderItem={({ item: cat }) => (
+          <View style={{ marginBottom: activeCategory ? 0 : 20 }}>
+            {!activeCategory && <Syne size={13} style={{ color: t.textMute, letterSpacing: 1.2, marginBottom: 10, textTransform: 'uppercase' }}>{cat}</Syne>}
+            <BubbleGrid items={grouped[cat]} selectedSet={selectedSet} onToggle={toggleActivity} single={single} max={max} selectedCount={selectedCount} t={t} />
+          </View>
         )}
-
+        ListFooterComponent={<>
         {/* No results */}
         {filtered.length === 0 && (
           <View style={{ alignItems: 'center', paddingVertical: 32 }}>
@@ -324,7 +326,8 @@ export function ActivityBubblePicker({
             <Sans size={12} weight="600" color={t.textMute}>Can't find it? Add yours</Sans>
           </Pressable>
         )}
-      </ScrollView>
+        </>}
+      />
 
       {/* Add Custom Modal */}
       <Modal visible={addingCustom} transparent animationType="fade" onRequestClose={closeCustomForm}>

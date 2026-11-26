@@ -20,11 +20,10 @@ const noInvitations: ReadonlySet<number> = new Set<number>();
 
 export function useOutingInvitations(): ReadonlySet<number> {
   const uid = useAppStore(s => s.session?.user?.id);
-  const outings = useAppStore(s => s.outings);
   const [result, setResult] = useState<{ uid: string; ids: Set<number> }>();
   useFocusEffect(useCallback(() => {
     let active = true;
-    if (uid && outings.length > 0) {
+    if (uid) {
       void (async () => {
         try {
           const { data, error } = await supabase.from('outing_attendees').select('outing_id')
@@ -36,6 +35,6 @@ export function useOutingInvitations(): ReadonlySet<number> {
       })();
     }
     return () => { active = false; };
-  }, [uid, outings]));
+  }, [uid]));
   return result && result.uid === uid ? result.ids : noInvitations;
 }
