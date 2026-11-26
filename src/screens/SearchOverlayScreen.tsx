@@ -1,3 +1,4 @@
+import { PlaceLink } from '../components/PlaceLink';
 import React, { useMemo, useState } from 'react';
 import {
   FlatList,
@@ -89,7 +90,7 @@ export function SearchOverlayScreen({ navigation }: any) {
             type: 'Outings',
             title: o.title,
             activity: labels.get(o.activity),
-            venue: outingVenue(o.location || '').label,
+            venue: o.location,
             detail: [
               outingVenue(o.location || '').label,
               date.toLocaleDateString(undefined, {
@@ -216,7 +217,7 @@ export function SearchOverlayScreen({ navigation }: any) {
             alignItems: 'center',
             gap: 12,
             backgroundColor: t.surfaceHigh,
-            borderRadius: 14,
+            borderRadius: 28,
             paddingHorizontal: 14,
           }}
         >
@@ -349,17 +350,8 @@ export function SearchOverlayScreen({ navigation }: any) {
                     >
                       {featured.title}
                     </Syne>
-                    <Sans size={13} color={t.inv} numberOfLines={2}>
-                      {[
-                        featured.venue,
-                        new Date(featured.order).toLocaleTimeString(undefined, {
-                          hour: 'numeric',
-                          minute: '2-digit',
-                        }),
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Sans>
+                    <PlaceLink value={featured.venue} color={t.inv} />
+                    <Sans size={13} color={t.inv}>{new Date(featured.order).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</Sans>
                   </View>
                   <View
                     style={{
@@ -485,7 +477,7 @@ export function SearchOverlayScreen({ navigation }: any) {
                 alignItems: 'center',
                 justifyContent: 'center',
                 backgroundColor: t.surfaceHigh,
-                borderRadius: item.type === 'People' ? 26 : 10,
+                borderRadius: item.type === 'People' ? 26 : 16,
                 overflow: 'hidden',
               }}
             >
@@ -515,11 +507,8 @@ export function SearchOverlayScreen({ navigation }: any) {
               <Syne size={17} numberOfLines={2} style={{ color: t.text }}>
                 {item.title}
               </Syne>
-              <Sans size={13} numberOfLines={1} color={t.textMute}>
-                {item.type === 'Outings'
-                  ? [item.venue, item.activity].filter(Boolean).join(' · ')
-                  : item.detail}
-              </Sans>
+              {item.type === 'Outings' && <PlaceLink value={item.venue} size={13} color={t.textSub} />}
+              <Sans size={13} numberOfLines={1} color={t.textMute}>{item.type === 'Outings' ? item.activity : item.detail}</Sans>
             </View>
           </Pressable>
         )}

@@ -5,12 +5,14 @@ import {
   NativeModules,
   PanResponder,
   Pressable,
+  ScrollView,
   useWindowDimensions,
   View,
 } from 'react-native';
 import {
   cropRegion,
   postPhotoFilters,
+  photoFilterMatrix,
   type CropRegion,
   type CropShape,
   type PostPhotoFilter,
@@ -96,7 +98,7 @@ export function PostPhotoEditor({ source, preview, aspect, filter, crop, busy, o
         try {
           const uri: string = await NativeModules.OutingPostMedia.edit(
             source,
-            f,
+            photoFilterMatrix(f),
             crop.x,
             crop.y,
             crop.width,
@@ -134,7 +136,7 @@ export function PostPhotoEditor({ source, preview, aspect, filter, crop, busy, o
     setCropping(true);
   };
   return (
-    <View style={{ backgroundColor: t.surface }}>
+    <View style={{ backgroundColor: t.surface, borderRadius: 18, overflow: 'hidden' }}>
       {cropping ? (
         <>
           <View
@@ -199,7 +201,7 @@ export function PostPhotoEditor({ source, preview, aspect, filter, crop, busy, o
                   setCenter({ x: 0.5, y: 0.5 });
                 }}
                 accessibilityState={{ selected: shape === s }}
-                style={{ padding: 9, backgroundColor: shape === s ? t.text : t.surface }}
+                style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 22, backgroundColor: shape === s ? t.text : t.surface }}
               >
                 <Sans size={12} color={shape === s ? t.bg : t.text}>
                   {s}
@@ -277,7 +279,7 @@ export function PostPhotoEditor({ source, preview, aspect, filter, crop, busy, o
               />
             )}
           </View>
-          <View style={{ flexDirection: 'row', padding: 12, gap: 8 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 12, gap: 10 }}>
             {postPhotoFilters.map(f => (
               <Pressable
                 key={f}
@@ -288,16 +290,16 @@ export function PostPhotoEditor({ source, preview, aspect, filter, crop, busy, o
                 onPress={() => {
                   if (f !== filter) void onEdit(f, crop);
                 }}
-                style={{ flex: 1, alignItems: 'center', gap: 4 }}
+                style={{ width: 68, alignItems: 'center', gap: 6 }}
               >
                 <View
                   style={{
                     width: '100%',
                     height: 52,
                     borderWidth: f === filter ? 2 : 1,
-                    borderColor: f === filter ? t.text : t.border,
+                    borderColor: f === filter ? t.accent : t.border,
                     backgroundColor: t.surfaceHigh,
-                    borderRadius: 6,
+                    borderRadius: 12,
                     overflow: 'hidden',
                   }}
                 >
@@ -320,7 +322,7 @@ export function PostPhotoEditor({ source, preview, aspect, filter, crop, busy, o
                 </Sans>
               </Pressable>
             ))}
-          </View>
+          </ScrollView>
         </>
       )}
     </View>

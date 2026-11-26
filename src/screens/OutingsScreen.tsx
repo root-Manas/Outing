@@ -16,7 +16,7 @@ import { outingScheduleWindow } from '../services/outingSchedule';
 import { canBrowseOuting, outingLocationScore } from '../services/outingDiscovery';
 import { useOutingDistances } from '../services/useOutingDistances';
 import { useOutingClock } from '../services/useOutingClock';
-import { outingVenue } from '../services/outingVenue';
+import { PlaceLink } from '../components/PlaceLink';
 import { useOutingOccupancy } from '../services/useOutingOccupancy';
 
 export function OutingsScreen({ navigation }: any) {
@@ -314,7 +314,8 @@ export function OutingsScreen({ navigation }: any) {
                         <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', alignItems: 'center' }}>
                           <View style={{ flex: 1 }}>
                             <Sans size={10} color={t.textDim} style={{ textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 }}>Location</Sans>
-                            <Sans size={13} weight="500" color={t.text} numberOfLines={1}>{outingVenue(outing.location).label}{viewMode === 'for_you' && distances.has(outing.id) ? ' · ' + (distances.get(outing.id)! / 1000).toFixed(1) + ' km' : ''}</Sans>
+                            <PlaceLink value={outing.location} size={13} color={t.text} />
+                            {viewMode === 'for_you' && distances.has(outing.id) && <Sans size={12} color={t.textMute}>{(distances.get(outing.id)! / 1000).toFixed(1)} km away</Sans>}
                           </View>
                         </View>
 

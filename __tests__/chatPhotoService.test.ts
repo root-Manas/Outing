@@ -1,5 +1,7 @@
 import { discardChatPhoto, readChatPhoto, resolvePhotoConversation, uploadChatPhoto, validatePhoto } from '../src/services/chatPhotoService';
 
+jest.mock('../src/services/uploadService', () => ({ uploadFileRequest: (...args: unknown[]) => mockUpload(...args) }));
+jest.mock('../src/services/supabaseRequest', () => ({ getFreshAccessToken: async () => 'test-token' }));
 const mockUpload = jest.fn();
 const mockDownload = jest.fn();
 const mockRemove = jest.fn();
@@ -30,18 +32,19 @@ it('resolves a first direct message against the canonical backend conversation',
 });
 
 it('uploads, downloads and discards using the conversation-scoped private object key', async () => {
-  const bytes = new Uint8Array([255, 216, 255]).buffer;
-  jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce({ arrayBuffer: async () => bytes } as Response);
-  mockUpload.mockResolvedValueOnce({ error: null });
   const attachment = await uploadChatPhoto(42, photo);
   expect(attachment).toEqual({ id: expect.any(Number), type: 'image', name: 'photo.jpg' });
   const key = `42/${attachment.id}`;
-  expect(mockUpload).toHaveBeenCalledWith(key, bytes, { contentType: 'image/jpeg', upsert: false, cacheControl: '0' });
+  expect(mockUpload).toHaveBeenCalledWith(expect.objectContaining({
+    url: expect.stringContaining('/storage/v1/object/chat-photos/' + key),
+    method: 'POST', uri: photo.uri, contentType: 'image/jpeg',
+    headers: expect.objectContaining({ Authorization: 'Bearer test-token' }),
+  }));
 
   mockDownload.mockResolvedValueOnce({ error: new Error('unauthorized') });
   await expect(readChatPhoto(42, attachment.id)).rejects.toThrow('unavailable');
   expect(mockDownload).toHaveBeenCalledWith(key);
   await discardChatPhoto(42, attachment.id);
   expect(mockRemove).toHaveBeenCalledWith([key]);
-  expect(mockFrom.mock.calls).toEqual([['chat-photos'], ['chat-photos'], ['chat-photos']]);
+  expect(mockFrom.mock.calls).toEqual([['chat-photos'], ['chat-photos']]);
 });

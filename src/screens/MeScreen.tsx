@@ -1,3 +1,4 @@
+import { PlaceLink } from '../components/PlaceLink';
 import { shareContent } from '../services/shareContent';
 import { useActivityCatalog } from '../services/activityService';
 import React, { useCallback, useMemo, useState } from 'react';
@@ -315,7 +316,7 @@ export function MeScreen() {
                         <Syne size={13} style={{ color: t.text, flex: 1 }} numberOfLines={1}>{outing.title}</Syne>
                       </View>
                       <Sans size={11} color={t.textDim} numberOfLines={1}>📅 {outing.date}</Sans>
-                      <Sans size={11} color={t.textDim} numberOfLines={1} style={{ marginTop: 2 }}>📍 {outing.location}</Sans>
+                      <PlaceLink value={outing.location} size={11} color={t.textSub} />
                       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
                         <Sans size={10} weight="600" color={t.textDim}>👥 {pCount}/{outing.max || '∞'}</Sans>
                         <View style={{ backgroundColor: t.bg, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: t.border }}>
@@ -345,14 +346,14 @@ export function MeScreen() {
         <View style={{ marginTop: 20 }}>
           <SectionTitle label={`Posts (${myPosts.length})`} t={t} />
           {myPosts.length > 0 ? myPosts.slice(0, 3).map((post) => (
-            <View key={post.id} style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 14, marginBottom: 8 }}>
-              <Sans size={13} color={t.text} style={{ lineHeight: 19, marginBottom: 8 }} numberOfLines={3}>{post.text}</Sans>
+            <Pressable key={post.id} accessibilityRole="button" accessibilityLabel={`Open post by ${post.user}`} onPress={() => go('PostDetails', { postId: post.id })} style={{ borderRadius: 16, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 14, marginBottom: 8 }}>
+              <Sans size={13} color={t.text} style={{ lineHeight: 19, marginBottom: 8 }} numberOfLines={3}>{post.text || (post.mediaKind === 'video' ? 'Video' : 'Photo')}</Sans>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                 <Sans size={10} color={t.textDim}>{post.time}</Sans>
                 <Sans size={10} color={t.textDim}>❤️ {post.likes}</Sans>
                 <Sans size={10} color={t.textDim}>💬 {post.comments}</Sans>
               </View>
-            </View>
+            </Pressable>
           )) : (
             <Pressable
               onPress={() => nav.navigate('FeedTab' as never, { openComposer: true } as never)}
@@ -368,10 +369,10 @@ export function MeScreen() {
         <View style={{ marginTop: 20 }}>
           <SectionTitle label={`Saved (${mySavedPosts.length})`} t={t} />
           {mySavedPosts.length > 0 ? mySavedPosts.slice(0, 2).map((post) => (
-            <View key={post.id} style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 14, marginBottom: 8 }}>
-              <Sans size={13} color={t.text} style={{ lineHeight: 19 }} numberOfLines={2}>{post.text}</Sans>
+            <Pressable key={post.id} accessibilityRole="button" accessibilityLabel={`Open post by ${post.user}`} onPress={() => go('PostDetails', { postId: post.id })} style={{ borderRadius: 16, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 14, marginBottom: 8 }}>
+              <Sans size={13} color={t.text} style={{ lineHeight: 19 }} numberOfLines={2}>{post.text || (post.mediaKind === 'video' ? 'Video' : 'Photo')}</Sans>
               <Sans size={10} color={t.textDim} style={{ marginTop: 6 }}>🔖 Saved · {post.time}</Sans>
-            </View>
+            </Pressable>
           )) : (
             <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, padding: 20, alignItems: 'center' }}>
               <Text style={{ fontSize: 24, marginBottom: 6 }}>🔖</Text>

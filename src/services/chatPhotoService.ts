@@ -1,5 +1,8 @@
 import type { Asset } from 'react-native-image-picker';
 import type { MessageAttachment } from '../store/appStore';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from '@env';
+import { getFreshAccessToken } from './supabaseRequest';
+import { uploadFileRequest } from './uploadService';
 import { supabase } from './supabaseClient';
 
 const bucket = 'chat-photos';
@@ -25,11 +28,19 @@ export async function uploadChatPhoto(conversationId: number, asset: Asset): Pro
   validatePhoto(asset);
   const id = Date.now() * 1024 + Math.floor(Math.random() * 1024);
   const name = asset.fileName || (asset.type === 'image/png' ? 'photo.png' : 'photo.jpg');
-  const file = await fetch(asset.uri!);
-  const bytes = await file.arrayBuffer();
-  if (!bytes.byteLength || bytes.byteLength > maxBytes) throw new Error('Choose a photo up to 8 MB.');
-  const { error } = await supabase.storage.from(bucket).upload(`${conversationId}/${id}`, bytes, { contentType: asset.type, upsert: false, cacheControl: '0' });
-  if (error) throw new Error('Could not upload the photo. Your draft is still here.');
+  const token = await getFreshAccessToken();
+  if (!token) throw new Error('Sign in to send a photo.');
+  try {
+    await uploadFileRequest({
+      method: 'POST',
+      url: `${SUPABASE_URL}/storage/v1/object/${bucket}/${conversationId}/${id}`,
+      uri: asset.uri!,
+      contentType: asset.type!,
+      headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON_KEY, 'Cache-Control': 'no-store' },
+    });
+  } catch {
+    throw new Error('Could not upload the photo. Your draft is still here.');
+  }
   return { id, type: 'image', name };
 }
 

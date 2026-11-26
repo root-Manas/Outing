@@ -33,14 +33,14 @@ export function outingVenue(value: string) {
     if (place) {
       try { label = decodeURIComponent(place.replace(/\+/g, ' ')); } catch { /* Use the map label. */ }
     }
-    return { label, query: url.href };
+    return { label: pinPattern.test(label) ? 'Pinned location' : label, query: url.href };
   }
   const match = value.trim().match(pinPattern);
   if (!match || Math.abs(Number(match[2])) > 90 || Math.abs(Number(match[3])) > 180) {
     return { label: value.trim(), query: value.trim() };
   }
   const pin = `${match[2]}, ${match[3]}`;
-  return { label: match[1] || pin, query: pin };
+  return { label: match[1] || 'Pinned location', query: pin };
 }
 
 export function venueWithPin(value: string, latitude: number, longitude: number) {

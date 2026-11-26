@@ -4,7 +4,8 @@ import { PostDetailsScreen } from '../src/screens/details/PostDetailsScreen';
 
 jest.mock('react-native', () => ({ View: 'View', ScrollView: 'ScrollView', Pressable: 'Pressable', TextInput: 'TextInput', Modal: 'Modal', Image: 'Image' }));
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
-jest.mock('react-native-video', () => 'Video');
+jest.mock('../src/components/FeedVideo', () => ({ FeedVideo: 'FeedVideo' }));
+jest.mock('../src/components/PlaceLink', () => ({ PlaceLink: 'PlaceLink' }));
 jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => ({ t: {} }) }));
 jest.mock('../src/components/Header', () => ({ Header: 'Header' }));
 jest.mock('../src/components/Wordmark', () => ({ Sans: 'Sans', Syne: 'Syne' }));

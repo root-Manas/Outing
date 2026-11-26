@@ -423,3 +423,14 @@ describe('message mutations', () => {
     expect(useAppStore.getState().directConversations[0].messages[0]).toMatchObject({ text: 'Changed', edited: true });
   });
 });
+
+it('marks only the selected local group when its ID overlaps a different conversation ID', () => {
+  const base = {memberIds:[1],name:'Chat',createdBy:1,updatedAt:1,messages:[],unreadCount:2};
+  useAppStore.setState({chatGroups:[
+    {...base,id:4,backendConversationId:77},
+    {...base,id:77,backendConversationId:90},
+  ]});
+  useAppStore.getState().markConversationRead(77,'group');
+  expect(useAppStore.getState().chatGroups.map(group => group.unreadCount)).toEqual([2,0]);
+  expect(supabase.rpc).toHaveBeenCalledWith('mark_my_conversation_read_v1',{p_conversation_id:90});
+});

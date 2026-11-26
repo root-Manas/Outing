@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Activity } from '../data/catalog';
-import { approximatePostArea, type PostArea } from '../services/postMedia';
+import { approximatePostArea, readPostPoint, type PostArea } from '../services/postMedia';
 import { supabase } from '../services/supabaseClient';
 import { withAuthRetry } from '../services/supabaseRequest';
 import { CountryCode, parsePhoneNumberFromString } from 'libphonenumber-js/min';
@@ -2429,20 +2429,20 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   markConversationRead: (id, type) => {
     const state = get();
     if (type === 'direct') {
-      const direct = state.directConversations.find((conversation) => conversation.id === id || conversation.backendConversationId === id);
+      const direct = state.directConversations.find((conversation) => conversation.id === id);
       const updated = state.directConversations.map((c) => {
-        if (c.id !== id && c.backendConversationId !== id) return c;
+        if (c.id !== id) return c;
         const readMessages = c.messages.map((m) => (
           m.fromUserId === state.currentUserId ? m : { ...m, read: true }
         ));
         return { ...c, unreadCount: 0, messages: readMessages };
       });
       set({ directConversations: updated });
-      if (direct) {
+      if (direct?.backendConversationId) {
         void (async () => {
           try {
             await supabase.rpc('mark_my_conversation_read_v1', {
-              p_conversation_id: direct.backendConversationId || direct.id,
+              p_conversation_id: direct.backendConversationId,
             });
           } catch (error) {
             console.warn('mark_my_conversation_read_v1 failed:', error);
@@ -2450,20 +2450,20 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         })();
       }
     } else {
-      const group = state.chatGroups.find((thread) => thread.id === id || thread.backendConversationId === id);
+      const group = state.chatGroups.find((thread) => thread.id === id);
       const updated = state.chatGroups.map((g) => {
-        if (g.id !== id && g.backendConversationId !== id) return g;
+        if (g.id !== id) return g;
         const readMessages = g.messages.map((m) => (
           m.fromUserId === state.currentUserId ? m : { ...m, read: true }
         ));
         return { ...g, unreadCount: 0, messages: readMessages };
       });
       set({ chatGroups: updated });
-      if (group) {
+      if (group?.backendConversationId) {
         void (async () => {
           try {
             await supabase.rpc('mark_my_conversation_read_v1', {
-              p_conversation_id: group.backendConversationId || group.id,
+              p_conversation_id: group.backendConversationId,
             });
           } catch (error) {
             console.warn('mark_my_conversation_read_v1 failed:', error);
@@ -3028,6 +3028,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             comments: commentsCount,
             likedByUser,
             location: p.location_name,
+            postArea: readPostPoint(p.location),
             mediaUrl: normalizeMediaUrl(p.media_url),
             mediaKind: p.media_kind,
             outingId: p.outing_id,
@@ -3579,7 +3580,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       let matched = false;
       set((prev) => {
         const direct = prev.directConversations.map((conversation) => {
-          const isTarget = conversation.backendConversationId === conversationId || conversation.id === conversationId;
+          const isTarget = conversation.backendConversationId === conversationId;
           const hasClientRequestMatch = !!clientRequestId && conversation.messages.some((message) => message.clientRequestId === clientRequestId);
           if (!isTarget && !hasClientRequestMatch) return conversation;
           matched = true;
@@ -3600,7 +3601,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         });
 
         const groups = prev.chatGroups.map((group) => {
-          const isTarget = group.backendConversationId === conversationId || group.id === conversationId;
+          const isTarget = group.backendConversationId === conversationId;
           const hasClientRequestMatch = !!clientRequestId && group.messages.some((message) => message.clientRequestId === clientRequestId);
           if (!isTarget && !hasClientRequestMatch) return group;
           matched = true;
@@ -3645,6 +3646,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       let matched = false;
       set((prev) => {
         const direct = prev.directConversations.map((conversation) => {
+          if (conversation.backendConversationId !== conversationId) return conversation;
           const merged = mergeChatMessageInThread(conversation.messages, serverMessage);
           if (!merged.matched) return conversation;
           matched = true;
@@ -3656,6 +3658,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         });
 
         const groups = prev.chatGroups.map((group) => {
+          if (group.backendConversationId !== conversationId) return group;
           const merged = mergeChatMessageInThread(group.messages, serverMessage);
           if (!merged.matched) return group;
           matched = true;

@@ -1,5 +1,6 @@
+import { PlaceLink } from '../../components/PlaceLink';
 import { OutingVenueInput } from '../../components/OutingVenueInput';
-import { outingVenue, venueError, venueMapsUrl } from '../../services/outingVenue';
+import { outingVenue, venueError } from '../../services/outingVenue';
 import { validNewOutingDate } from '../../services/outingSchedule';
 import { shareContent } from '../../services/shareContent';
 import { useActivityCatalog } from '../../services/activityService';
@@ -335,15 +336,9 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           </View>
           <View style={{ flex: 1, paddingLeft: sp.md }}>
             <Sans size={11} color={t.textDim} style={{ marginBottom: 4 }}>Venue</Sans>
-            <Sans size={14} weight="600" color={t.text}>{outing.location && outing.location !== 'TBD' ? outingVenue(outing.location).label : 'Venue to be announced'}</Sans>
-            {outing.location && outing.location !== 'TBD' ? (
-              <Pressable accessibilityRole="link" onPress={() => {
-                void Linking.openURL(venueMapsUrl(outing.location))
-                  .catch(() => setNotice('Maps could not open. You can search for the venue by name.'));
-              }} style={{ minHeight: 44, justifyContent: 'center' }}>
-                <Sans size={13} weight="700" color={t.accent}>Open in Maps ↗</Sans>
-              </Pressable>
-            ) : null}
+            {outing.location && outing.location !== 'TBD'
+              ? <PlaceLink value={outing.location} color={t.text} size={14} />
+              : <Sans size={14} color={t.textMute}>Venue to be announced</Sans>}
           </View>
         </View>
 

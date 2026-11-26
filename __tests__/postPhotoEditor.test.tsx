@@ -2,10 +2,10 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { NativeModules } from 'react-native';
 import { PostPhotoEditor } from '../src/components/PostPhotoEditor';
-import { entirePhoto } from '../src/services/postMedia';
+import { entirePhoto, photoFilterMatrix, postPhotoFilters } from '../src/services/postMedia';
 
 jest.mock('react-native', () => ({
-  View: 'View', Image: 'Image', Pressable: 'Pressable', ActivityIndicator: 'ActivityIndicator',
+  View: 'View', ScrollView: 'ScrollView', Image: 'Image', Pressable: 'Pressable', ActivityIndicator: 'ActivityIndicator',
   NativeModules: { OutingPostMedia: { edit: jest.fn(async (_src, f) => 'file:///' + f + '.jpg'), discard: jest.fn() } },
   PanResponder: { create: () => ({panHandlers: {}}) }, useWindowDimensions: () => ({ width:390, height:800 }),
 }));
@@ -19,8 +19,8 @@ it('renders filtered thumbnails, applies the same filter to the actual photo, an
   await act(async () => {
     renderer = create(<PostPhotoEditor source="file:///source.jpg" preview="file:///photo.jpg" filter="Original" crop={entirePhoto} busy={false} aspect={2} onEdit={edit} onCropModeChange={cropMode}/>);
   });
-  expect(NativeModules.OutingPostMedia.edit).toHaveBeenCalledTimes(4);
-  expect(renderer.root.findAll(node => node.props.source?.uri === 'file:///Warm.jpg').length).toBeGreaterThan(0);
+  expect(NativeModules.OutingPostMedia.edit).toHaveBeenCalledTimes(postPhotoFilters.length);
+  expect(renderer.root.findAll(node => node.props.source?.uri === `file:///${photoFilterMatrix('Warm')}.jpg`).length).toBeGreaterThan(0);
   await act(async () => renderer.root.findByProps({accessibilityLabel:'Warm photo filter'}).props.onPress());
   expect(edit).toHaveBeenCalledWith('Warm',entirePhoto);
   await act(async () => renderer.root.findByProps({accessibilityLabel:'Crop photo'}).props.onPress());
@@ -31,5 +31,5 @@ it('renders filtered thumbnails, applies the same filter to the actual photo, an
   expect(edit).toHaveBeenLastCalledWith('Original',{x:0.3,y:0,width:0.4,height:1});
   expect(cropMode).toHaveBeenLastCalledWith(false);
   await act(async () => renderer.unmount());
-  expect(NativeModules.OutingPostMedia.discard).toHaveBeenCalledTimes(4);
+  expect(NativeModules.OutingPostMedia.discard).toHaveBeenCalledTimes(postPhotoFilters.length);
 });

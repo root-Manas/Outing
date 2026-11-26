@@ -1,6 +1,7 @@
+import { PlaceLink } from '../../components/PlaceLink';
 import { shareContent } from '../../services/shareContent';
 import React, { useState } from 'react';
-import { View, ScrollView, Text, Pressable, Modal, Linking } from 'react-native';
+import { View, ScrollView, Text, Pressable, Modal } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { Syne, Sans } from '../../components/Wordmark';
@@ -123,31 +124,11 @@ export function GroupDetailsScreen({ navigation, route }: any) {
           {(() => {
             // Extract venue from nextMeet format: "Day · Time · Venue"
             const parts = group.nextMeet.split('·').map((s: string) => s.trim());
-            const venue = parts.length >= 3 ? parts.slice(2).join(' · ') : group.nextMeet;
-            const mapsQuery = encodeURIComponent(`${venue}, Pune`);
+            const venue = parts.length >= 3 ? parts.slice(2).join(' · ') : '';
             return (
               <>
-                <Sans size={14} color={t.textSub} style={{ marginBottom: 4 }}>{venue}</Sans>
-                <Sans size={12} color={t.textDim} style={{ marginBottom: sp.md }}>{group.nextMeet}</Sans>
-                <Pressable
-                  onPress={() => {
-                    const url = `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`;
-                    Linking.openURL(url).catch(() => {});
-                  }}
-                  style={{
-                    backgroundColor: t.surfaceHigh,
-                    borderWidth: 2,
-                    borderColor: t.border,
-                    paddingVertical: 14,
-                    alignItems: 'center',
-                    flexDirection: 'row',
-                    justifyContent: 'center',
-                    gap: 8,
-                  }}
-                >
-                  <Text style={{ fontSize: 18 }}>📍</Text>
-                  <Syne size={13} style={{ color: t.text }}>Open in Maps</Syne>
-                </Pressable>
+                {venue ? <PlaceLink value={venue} color={t.textSub} size={14} /> : <Sans color={t.textMute}>Venue to be announced</Sans>}
+                {Boolean(group.nextMeet) && <Sans size={12} color={t.textMute}>{parts.slice(0, 2).join(' · ')}</Sans>}
               </>
             );
           })()}

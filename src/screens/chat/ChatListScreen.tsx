@@ -1,3 +1,4 @@
+import { chatPreviewText } from './chatLocation';
 import React, { useCallback, useMemo, useState } from 'react';
 import { View, FlatList, TextInput, Pressable } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
@@ -59,7 +60,7 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
       id: conv.id,
       name: conv.displayName || person.name,
       avatar: conv.displayName?.trim().slice(0, 1).toUpperCase() || person.avatar,
-      preview: lastMsg?.deleted ? 'Message deleted' : (lastMsg?.text || 'Start a conversation'),
+      preview: lastMsg?.deleted ? 'Message deleted' : (chatPreviewText(lastMsg?.text || '') || 'Start a conversation'),
       time: lastMsg?.time || '',
       updatedAt: conv.updatedAt,
       unreadCount: conv.unreadCount || 0,
@@ -74,7 +75,7 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
     .map((group) => {
       const lastMsg = group.messages[group.messages.length - 1];
       const sender = lastMsg && (lastMsg.fromUserId === currentUserId ? 'You' : group.memberNames?.[lastMsg.fromUserId] || 'Member');
-      const preview = lastMsg?.deleted ? 'Message deleted' : lastMsg?.text;
+      const preview = lastMsg?.deleted ? 'Message deleted' : chatPreviewText(lastMsg?.text || '');
       const key = threadPreferenceKey(account, 'group', group.backendGroupId ?? group.id);
       return {
         type: 'group' as const,

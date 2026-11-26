@@ -10,7 +10,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { launchImageLibrary, type Asset } from 'react-native-image-picker';
 import Video from 'react-native-video';
@@ -25,13 +25,17 @@ import {
   viewStory,
   type Story,
 } from '../services/stories';
+import { FeedGlyph } from './FeedGlyph';
+import { PlaceLink } from './PlaceLink';
 import { Sans, Syne } from './Wordmark';
 
-export function StoryRail({ owner }: { owner: string }) {
+export function StoryRail({ owner, onOverlayChange }: { owner: string; onOverlayChange?: (open: boolean) => void }) {
   const { t } = useTheme();
   const [stories, setStories] = useState<Story[]>([]);
   const [draft, setDraft] = useState<Asset>();
   const [active, setActive] = useState<Story>();
+  const [paused, setPaused] = useState(false);
+  const [muted, setMuted] = useState(true);
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [percent, setPercent] = useState<number | null>(null);
@@ -42,6 +46,11 @@ export function StoryRail({ owner }: { owner: string }) {
   const request = useRef(0);
   const activeViewRequest = useRef(0);
   const locking = useRef(false);
+  const overlayOpen = !!(active || draft);
+  useEffect(() => {
+    onOverlayChange?.(overlayOpen);
+    return () => onOverlayChange?.(false);
+  }, [onOverlayChange, overlayOpen]);
   const reload = useCallback(async () => {
     const seq = ++request.current;
     try {
@@ -111,6 +120,7 @@ export function StoryRail({ owner }: { owner: string }) {
     setError('');
     setConfirm(false);
     setUrl('');
+    setPaused(false);
     setActive(story);
     try {
       const result = await viewStory(story.id);
@@ -141,6 +151,7 @@ export function StoryRail({ owner }: { owner: string }) {
         throw new Error('Could not open the media library.');
       validateStoryAsset(asset);
       setArea('');
+      setPaused(false);
       setDraft(asset);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not select media.');
@@ -252,131 +263,179 @@ export function StoryRail({ owner }: { owner: string }) {
       <Modal
         visible={!!draft || !!active}
         animationType="fade"
+        presentationStyle="fullScreen"
+        statusBarTranslucent
+        navigationBarTranslucent
         onRequestClose={close}
       >
-        <SafeAreaView style={[styles.viewer, { backgroundColor: t.bg }]}>
-          <View style={styles.bar}>
-            <Syne size={18} style={{ color: t.text, flex: 1 }}>
-              {draft ? 'New story' : active?.author_name}
-            </Syne>
-            <Pressable
-              accessibilityRole="button"
-              onPress={close}
-              disabled={busy}
-              style={styles.action}
+        <SafeAreaProvider style={{ backgroundColor: t.bg }}>
+          <SafeAreaView style={[styles.viewer, { backgroundColor: t.bg }]}>
+            <View style={styles.bar}>
+              <Syne size={18} style={{ color: t.text, flex: 1 }}>
+                {draft ? 'New story' : active?.author_name}
+              </Syne>
+              <Pressable
+                accessibilityRole="button"
+                onPress={close}
+                disabled={busy}
+                style={styles.action}
+              >
+                <Sans size={14} color={t.text}>
+                  Close
+                </Sans>
+              </Pressable>
+            </View>
+            <View
+              style={{
+                flex: 1,
+                justifyContent: 'center',
+                backgroundColor: t.surface,
+              }}
             >
-              <Sans size={14} color={t.text}>
-                Close
-              </Sans>
-            </Pressable>
-          </View>
-          <View
-            style={{
-              flex: 1,
-              justifyContent: 'center',
-              backgroundColor: t.surface,
-            }}
-          >
-            {source ? (
-              isVideo ? (
-                <Video
-                  key={source}
-                  source={{ uri: source }}
-                  resizeMode="contain"
-                  controls
-                  style={StyleSheet.absoluteFill}
-                  onError={() => setError('Could not play this video.')}
-                />
+              {source ? (
+                isVideo ? (
+                  <>
+                    <Video
+                      key={source}
+                      source={{ uri: source }}
+                      resizeMode="contain"
+                      controls={false}
+                      muted={muted}
+                      paused={paused || busy || confirm}
+                      playInBackground={false}
+                      playWhenInactive={false}
+                      repeat={!!draft}
+                      onEnd={() => {
+                        if (!draft && !locking.current && !confirm)
+                          next ? void open(next) : close();
+                      }}
+                      style={StyleSheet.absoluteFill}
+                      onError={() => setError('Could not play this video.')}
+                    />
+                    <View pointerEvents="box-none" style={styles.videoActions}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          paused ? 'Play story' : 'Pause story'
+                        }
+                        style={styles.videoButton}
+                        onPress={() => setPaused(v => !v)}
+                      >
+                        <FeedGlyph
+                          name={paused ? 'play' : 'pause'}
+                          color="#fff"
+                          size={18}
+                        />
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          muted ? 'Unmute story' : 'Mute story'
+                        }
+                        style={styles.videoButton}
+                        onPress={() => setMuted(v => !v)}
+                      >
+                        <FeedGlyph
+                          name={muted ? 'muted' : 'sound'}
+                          color="#fff"
+                          size={18}
+                        />
+                      </Pressable>
+                    </View>
+                  </>
+                ) : (
+                  <Image
+                    source={{ uri: source }}
+                    resizeMode="contain"
+                    style={StyleSheet.absoluteFill}
+                    onError={() => setError('Could not open this photo.')}
+                  />
+                )
               ) : (
-                <Image
-                  source={{ uri: source }}
-                  resizeMode="contain"
-                  style={StyleSheet.absoluteFill}
-                  onError={() => setError('Could not open this photo.')}
-                />
-              )
-            ) : (
-              !error && <ActivityIndicator color={t.accent} />
-            )}
-          </View>
-          {!!(draft ? area : active?.area) && (
-            <View style={[styles.bar, { justifyContent: 'space-between' }]}>
-              <Sans size={13} color={t.textSub}>
-                {draft ? area : active?.area}
-              </Sans>
-              {draft && !busy && (
-                <Pressable
-                  onPress={() => setArea('')}
-                  accessibilityRole="button"
-                >
-                  <Sans size={13} color={t.text}>
-                    Remove place
-                  </Sans>
-                </Pressable>
+                !error && <ActivityIndicator color={t.accent} />
               )}
             </View>
-          )}
-          {!!error && (
-            <Sans size={13} color={t.danger}>
-              {error}
-            </Sans>
-          )}
-          <View style={styles.bar}>
-            {draft ? (
-              <>
-                <Sans size={13} color={t.textMute} style={{ flex: 1 }}>
-                  Visible for 24 hours
-                </Sans>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => void save()}
-                  disabled={busy}
-                  style={[styles.action, { backgroundColor: t.invBg }]}
-                >
-                  <Sans size={14} color={t.inv}>
-                    {busy
-                      ? percent === null
-                        ? 'Preparing…'
-                        : percent < 100
-                        ? `Uploading ${percent}%`
-                        : 'Posting…'
-                      : 'Post story'}
-                  </Sans>
-                </Pressable>
-              </>
-            ) : (
-              <>
-                {active?.author_id === owner && (
+            {!!(draft ? area : active?.area) && (
+              <View style={[styles.bar, { justifyContent: 'space-between' }]}>
+                <PlaceLink
+                  value={draft ? area : active?.area}
+                  size={13}
+                  color={t.textSub}
+                />
+                {draft && !busy && (
                   <Pressable
+                    onPress={() => setArea('')}
                     accessibilityRole="button"
-                    disabled={busy}
-                    style={styles.action}
-                    onPress={() => (confirm ? void save() : setConfirm(true))}
                   >
-                    <Sans size={14} color={t.danger}>
-                      {busy
-                        ? 'Deleting…'
-                        : confirm
-                        ? 'Confirm delete'
-                        : 'Delete'}
+                    <Sans size={13} color={t.text}>
+                      Remove place
                     </Sans>
                   </Pressable>
                 )}
-                <View style={{ flex: 1 }} />
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={busy}
-                  onPress={() => (next ? void open(next) : close())}
-                  style={styles.action}
-                >
-                  <Sans size={14} color={t.text}>
-                    {next ? 'Next' : 'Done'}
-                  </Sans>
-                </Pressable>
-              </>
+              </View>
             )}
-          </View>
-        </SafeAreaView>
+            {!!error && (
+              <Sans size={13} color={t.danger}>
+                {error}
+              </Sans>
+            )}
+            <View style={styles.bar}>
+              {draft ? (
+                <>
+                  <Sans size={13} color={t.textMute} style={{ flex: 1 }}>
+                    Visible for 24 hours
+                  </Sans>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => void save()}
+                    disabled={busy}
+                    style={[styles.action, { backgroundColor: t.invBg }]}
+                  >
+                    <Sans size={14} color={t.inv}>
+                      {busy
+                        ? percent === null
+                          ? 'Preparing…'
+                          : percent < 100
+                          ? `Uploading ${percent}%`
+                          : 'Posting…'
+                        : 'Post story'}
+                    </Sans>
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  {active?.author_id === owner && (
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={busy}
+                      style={styles.action}
+                      onPress={() => (confirm ? void save() : setConfirm(true))}
+                    >
+                      <Sans size={14} color={t.danger}>
+                        {busy
+                          ? 'Deleting…'
+                          : confirm
+                          ? 'Confirm delete'
+                          : 'Delete'}
+                      </Sans>
+                    </Pressable>
+                  )}
+                  <View style={{ flex: 1 }} />
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={() => (next ? void open(next) : close())}
+                    style={styles.action}
+                  >
+                    <Sans size={14} color={t.text}>
+                      {next ? 'Next' : 'Done'}
+                    </Sans>
+                  </Pressable>
+                </>
+              )}
+            </View>
+          </SafeAreaView>
+        </SafeAreaProvider>
       </Modal>
     </View>
   );
@@ -394,12 +453,28 @@ const styles = StyleSheet.create({
   },
   avatar: { width: 48, height: 48, borderRadius: 24 },
   viewer: { flex: 1 },
+  videoActions: {
+    position: 'absolute',
+    bottom: 12,
+    left: 12,
+    right: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  videoButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#17171bcc',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   bar: { flexDirection: 'row', alignItems: 'center', padding: 12, gap: 10 },
   action: {
     minHeight: 44,
     paddingHorizontal: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 8,
+    borderRadius: 22,
   },
 });

@@ -22,14 +22,16 @@ RCT_EXPORT_METHOD(discard:(NSString *)uri) {
 }
 
 RCT_EXPORT_METHOD(prepare:(NSString *)source kind:(NSString *)kind filter:(NSString *)filter resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
-  [self exportMedia:source kind:kind filter:filter dimension:1600 region:CGRectMake(0,0,1,1) resolve:resolve reject:reject];
+  if (![filter isEqualToString:@"Original"]) { reject(@"MEDIA_EXPORT", @"Use the photo editor for filters.", nil); return; }
+  [self exportMedia:source kind:kind filter:nil dimension:1600 region:CGRectMake(0,0,1,1) resolve:resolve reject:reject];
 }
 
-RCT_EXPORT_METHOD(edit:(NSString *)source filter:(NSString *)filter x:(double)x y:(double)y width:(double)width height:(double)height thumbnail:(BOOL)thumbnail resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
+RCT_EXPORT_METHOD(edit:(NSString *)source filter:(NSArray<NSNumber *> *)filter x:(double)x y:(double)y width:(double)width height:(double)height thumbnail:(BOOL)thumbnail resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
+  if (filter.count != 12) { reject(@"MEDIA_EXPORT", @"Invalid color matrix.", nil); return; }
   [self exportMedia:source kind:@"image" filter:filter dimension:(thumbnail ? 144 : 1600) region:CGRectMake(x,y,width,height) resolve:resolve reject:reject];
 }
 
-- (void)exportMedia:(NSString *)source kind:(NSString *)kind filter:(NSString *)filter dimension:(NSInteger)dimension region:(CGRect)region resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
+- (void)exportMedia:(NSString *)source kind:(NSString *)kind filter:(NSArray<NSNumber *> *)filter dimension:(NSInteger)dimension region:(CGRect)region resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
   NSURL *input = [NSURL URLWithString:source];
   if (!input.isFileURL) { reject(@"MEDIA_EXPORT", @"Invalid media file.", nil); return; }
   NSFileManager *files = NSFileManager.defaultManager;
@@ -58,12 +60,25 @@ RCT_EXPORT_METHOD(edit:(NSString *)source filter:(NSString *)filter x:(double)x 
     }
     CIImage *render = [CIImage imageWithCGImage:image];
     CGImageRelease(image);
-    if ([filter isEqualToString:@"Mono"] || [filter isEqualToString:@"Vivid"])
-      render = [render imageByApplyingFilter:@"CIColorControls" withInputParameters:@{ kCIInputSaturationKey:[filter isEqualToString:@"Mono"] ? @0 : @1.55 }];
-    else if ([filter isEqualToString:@"Warm"])
-      render = [render imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{@"inputRVector":[CIVector vectorWithX:1.10 Y:0 Z:0 W:0], @"inputGVector":[CIVector vectorWithX:0 Y:1.02 Z:0 W:0], @"inputBVector":[CIVector vectorWithX:0 Y:0 Z:0.87 W:0]}];
+    if (filter) {
+      NSMutableDictionary *vectors = [NSMutableDictionary dictionary];
+      NSArray *keys = @[@"inputRVector", @"inputGVector", @"inputBVector"];
+      for (NSInteger row = 0; row < 3; row++) {
+        NSInteger offset = row * 4;
+        vectors[keys[row]] = [CIVector vectorWithX:filter[offset].doubleValue Y:filter[offset+1].doubleValue Z:filter[offset+2].doubleValue W:0];
+      }
+      vectors[@"inputBiasVector"] = [CIVector vectorWithX:filter[3].doubleValue/255 Y:filter[7].doubleValue/255 Z:filter[11].doubleValue/255 W:0];
+      render = [render imageByApplyingFilter:@"CIColorMatrix" withInputParameters:vectors];
+    }
     render = [render imageByCompositingOverImage:[[CIImage imageWithColor:CIColor.whiteColor] imageByCroppingToRect:render.extent]];
-    CGImageRef baked = [[CIContext contextWithOptions:nil] createCGImage:render fromRect:render.extent];
+    static CIContext *context;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+      context = [CIContext contextWithOptions:@{kCIContextWorkingColorSpace:(__bridge id)space, kCIContextOutputColorSpace:(__bridge id)space}];
+      CGColorSpaceRelease(space);
+    });
+    CGImageRef baked = [context createCGImage:render fromRect:render.extent];
     if (!baked) { reject(@"MEDIA_EXPORT", @"Could not render photo.", nil); return; }
     NSData *jpeg = UIImageJPEGRepresentation([UIImage imageWithCGImage:baked], 0.86);
     CGImageRelease(baked);

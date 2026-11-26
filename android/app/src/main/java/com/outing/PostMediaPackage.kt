@@ -23,15 +23,16 @@ class PostMedia(private val context: ReactApplicationContext) : ReactContextBase
 
     @ReactMethod
     fun prepare(source: String, kind: String, filter: String, promise: Promise) {
-        export(source, kind, filter, 1600, null, promise)
+        if (filter != "Original") { promise.reject("MEDIA_EXPORT", "Use the photo editor for filters."); return }
+        export(source, kind, null, 1600, null, promise)
     }
 
     @ReactMethod
-    fun edit(source: String, filter: String, x: Double, y: Double, width: Double, height: Double, thumbnail: Boolean, promise: Promise) {
+    fun edit(source: String, filter: ReadableArray, x: Double, y: Double, width: Double, height: Double, thumbnail: Boolean, promise: Promise) {
         export(source, "image", filter, if (thumbnail) 144 else 1600, RectF(x.toFloat(), y.toFloat(), (x+width).toFloat(), (y+height).toFloat()), promise)
     }
 
-    private fun export(source: String, kind: String, filter: String, maxDimension: Int, region: RectF?, promise: Promise) {
+    private fun export(source: String, kind: String, filter: ReadableArray?, maxDimension: Int, region: RectF?, promise: Promise) {
         io.execute {
             var output: File? = null
             try {
@@ -56,7 +57,7 @@ class PostMedia(private val context: ReactApplicationContext) : ReactContextBase
         if (file.parentFile == directory) file.delete()
     }
 
-    private fun photo(uri: Uri, filter: String, output: File, maxDimension: Int, region: RectF?) {
+    private fun photo(uri: Uri, filter: ReadableArray?, output: File, maxDimension: Int, region: RectF?) {
         val resolver = context.contentResolver
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, opts) }
@@ -87,15 +88,16 @@ class PostMedia(private val context: ReactApplicationContext) : ReactContextBase
             transform.postTranslate(-bounds.left, -bounds.top)
             val result = Bitmap.createBitmap(maxOf(1, Math.round(bounds.width())), maxOf(1, Math.round(bounds.height())), Bitmap.Config.ARGB_8888)
             try {
-                val matrix = ColorMatrix()
-                when (filter) {
-                    "Mono" -> matrix.setSaturation(0f)
-                    "Vivid" -> matrix.setSaturation(1.55f)
-                    "Warm" -> matrix.setScale(1.10f, 1.02f, 0.87f, 1f)
-                    "Original" -> Unit
-                    else -> error("Unknown filter")
+                val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+                if (filter != null) {
+                    require(filter.size() == 12) { "Invalid color matrix" }
+                    val matrix = ColorMatrix()
+                    for (row in 0..2) {
+                        for (column in 0..2) matrix.array[row * 5 + column] = filter.getDouble(row * 4 + column).toFloat()
+                        matrix.array[row * 5 + 4] = filter.getDouble(row * 4 + 3).toFloat()
+                    }
+                    paint.colorFilter = ColorMatrixColorFilter(matrix)
                 }
-                val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) }
                 Canvas(result).apply { drawColor(Color.WHITE); drawBitmap(source, transform, paint) }
                 val cropped = if (region == null) result else {
                     val left = (region.left * result.width).toInt().coerceIn(0, result.width - 1)

@@ -1,7 +1,7 @@
-import { readablePostPlace } from '../../services/postMedia';
+import { PlaceLink } from '../../components/PlaceLink';
+import { FeedVideo } from '../../components/FeedVideo';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
-import Video from 'react-native-video';
 import { useIsFocused } from '@react-navigation/native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
@@ -12,6 +12,8 @@ import { useAppStore, type Post } from '../../store/appStore';
 export function PostDetailsScreen({ route, navigation }: any) {
   const { t } = useTheme();
   const isFocused = useIsFocused();
+  const [videoInView, setVideoInView] = useState(true);
+  const videoBottom = useRef(0);
   const commentInput = useRef<TextInput>(null);
   const postId = route?.params?.postId as number;
   const posts = useAppStore((s) => s.posts);
@@ -62,6 +64,11 @@ export function PostDetailsScreen({ route, navigation }: any) {
   const isOwnPost =
     (!!session?.user?.id && post.authorUserId === session.user.id) || post.user === 'You';
 
+  const openAuthor = () => {
+    if (isOwnPost) navigation.navigate('Main', { screen: 'MeTab' });
+    else if (post.authorUserId) navigation.navigate('UserDetails', { userUid: post.authorUserId });
+  };
+
   const openEdit = () => {
     setDeleteConfirm(false);
     setEditError('');
@@ -93,22 +100,32 @@ export function PostDetailsScreen({ route, navigation }: any) {
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header back onBack={() => navigation.goBack()} title="Post" showNotification={false} />
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 120 }}>
-        <View style={{ borderWidth: 1, borderColor: t.border, backgroundColor: t.surface }}>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 120 }}
+        scrollEventThrottle={64}
+        onScroll={({nativeEvent}) => setVideoInView(nativeEvent.contentOffset.y < videoBottom.current)}>
+        <View style={{ borderWidth: 1, borderRadius: 18, overflow: 'hidden', borderColor: t.border, backgroundColor: t.surface }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16, gap: 10 }}>
-            <View style={{ width: 40, height: 40, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`View ${post.user}'s profile`}
+              onPress={openAuthor} disabled={!isOwnPost && !post.authorUserId}
+              style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
               {post.avatarUrl ? (
                 <Image source={{ uri: post.avatarUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
               ) : (
                 <Syne size={12} style={{ color: t.text }}>{post.avatar}</Syne>
               )}
-            </View>
+            </Pressable>
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Syne size={14} style={{ color: t.text }}>{post.user}</Syne>
+                <Pressable accessibilityRole="button" accessibilityLabel={`View ${post.user}'s profile`}
+                  onPress={openAuthor} disabled={!isOwnPost && !post.authorUserId}>
+                  <Syne size={14} style={{ color: t.text }}>{post.user}</Syne>
+                </Pressable>
                 <ActTag id={post.activity} />
               </View>
-              <Sans size={11} color={t.textDim}>{post.time}{post.location ? ` · ${readablePostPlace(post.location)}` : ''}</Sans>
+              <View style={{ flexDirection: 'row', alignItems: 'center', columnGap: 6, flexWrap: 'wrap' }}>
+                <Sans size={11} color={t.textDim}>{post.time}</Sans>
+                <PlaceLink value={post.location} coords={post.postArea} size={12} color={t.textSub} />
+              </View>
             </View>
           </View>
 
@@ -126,7 +143,9 @@ export function PostDetailsScreen({ route, navigation }: any) {
 
           {post.mediaUrl ? (
             post.mediaKind === 'video' ? (
-              <Video source={{ uri: post.mediaUrl }} controls paused={!isFocused} resizeMode="contain" style={{ width: '100%', height: 280, backgroundColor: t.surfaceHigh }} />
+              <View onLayout={({nativeEvent: {layout}}) => { videoBottom.current = layout.y + layout.height + 16; }}>
+                <FeedVideo key={post.mediaUrl} uri={post.mediaUrl} active={isFocused && videoInView && !editVisible} />
+              </View>
             ) : (
               <Image source={{ uri: post.mediaUrl }} style={{ width: '100%', height: 280, backgroundColor: t.surfaceHigh }} resizeMode="cover" />
             )
@@ -151,7 +170,7 @@ export function PostDetailsScreen({ route, navigation }: any) {
           </View>
         </View>
 
-        <View style={{ marginTop: 14, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface }}>
+        <View style={{ marginTop: 14, borderWidth: 1, borderRadius: 18, overflow: 'hidden', borderColor: t.border, backgroundColor: t.surface }}>
           <View style={{ padding: 12, borderBottomWidth: 1, borderBottomColor: t.border }}>
             <Syne size={13} style={{ color: t.text }}>Comments</Syne>
           </View>
@@ -239,7 +258,7 @@ export function PostDetailsScreen({ route, navigation }: any) {
                 maxLength={Math.max(500, post.text.length)}
                 placeholder="Update your post..."
                 placeholderTextColor={t.textDim}
-                style={{ minHeight: 120, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface, color: t.text, fontFamily: 'DMSans_1', paddingHorizontal: 10, paddingVertical: 8, textAlignVertical: 'top' }}
+                style={{ minHeight: 120, borderWidth: 1, borderRadius: 18, overflow: 'hidden', borderColor: t.border, backgroundColor: t.surface, color: t.text, fontFamily: 'DMSans_1', paddingHorizontal: 10, paddingVertical: 8, textAlignVertical: 'top' }}
               />}
               {editError ? <Sans size={12} color={t.danger}>{editError}</Sans> : null}
               {!deleteConfirm && <Pressable disabled={editBusy} onPress={() => { setEditError(''); setDeleteConfirm(true); }} style={{paddingVertical: 10}}>

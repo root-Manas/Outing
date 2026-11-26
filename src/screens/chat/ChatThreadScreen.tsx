@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, FlatList, Image, TextInput, Pressable, Text, Modal, Alert, Linking, NativeModules, Animated, Easing, Keyboard, Platform } from 'react-native';
+import { View, FlatList, Image, TextInput, Pressable, Text, Modal, Alert, NativeModules, Keyboard, Platform } from 'react-native';
 import { getResolvedCurrentLocation, requestLocationPermissionOS } from '../../services/locationService';
+import { PlaceLink } from '../../components/PlaceLink';
+import { chatLocationParts, chatPreviewText } from './chatLocation';
+import Svg, { Path } from 'react-native-svg';
 import { readMediaArea } from '../../services/mediaArea';
 import { postAreaLabel, type PostArea } from '../../services/postMedia';
 import { launchImageLibrary, type Asset } from 'react-native-image-picker';
@@ -69,7 +72,7 @@ const Bubble = React.memo(function Bubble({
 }) {
   const reactions = Object.entries(msg.reactions || {}).filter(([, u]) => u.length > 0);
   const deliveryState = mine ? getOwnMessageDeliveryState(msg) : null;
-  const locationUrl = !msg.deleted && msg.text.match(/https:\/\/www\.google\.com\/maps\?q=-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?(?=\s|$)/)?.[0];
+  const place = msg.deleted ? undefined : chatLocationParts(msg.text);
 
   return (
     <View style={{ marginBottom: showAvatar ? 8 : 2, paddingHorizontal: 10 }}>
@@ -111,37 +114,32 @@ const Bubble = React.memo(function Bubble({
                   <Sans size={9} weight="700" color={mine ? `${t.bg}90` : t.textMute}>{replyPreview.sender}</Sans>
                 ) : null}
                 <Sans size={11} color={mine ? `${t.bg}70` : t.textDim} numberOfLines={1}>
-                  {replyPreview.deleted ? 'Message deleted' : replyPreview.text}
+                  {replyPreview.deleted ? 'Message deleted' : chatPreviewText(replyPreview.text)}
                 </Sans>
               </View>
             ) : null}
 
             {/* Attachments */}
             {!msg.deleted && (msg.attachments || []).map((attachment) => (
-              <Pressable key={attachment.id} disabled={attachment.type !== 'image' && attachment.type !== 'file'} onPress={() => onOpenAttachment(attachment)} style={{ paddingVertical: 4 }}>
+              <View key={attachment.id}><Pressable disabled={attachment.type !== 'image' && attachment.type !== 'file'} onPress={() => onOpenAttachment(attachment)} style={{ paddingVertical: 4 }}>
                 <Sans size={13} weight="700" color={mine ? t.bg : t.text}>
                   {attachment.type === 'image' ? 'Open photo · ' : attachment.type === 'file' ? 'Save document · ' : ''}{attachment.name}
                 </Sans>
-                {attachment.type === 'image' && attachment.area && <Sans size={11} color={mine ? t.bg : t.textDim}>{postAreaLabel(attachment.area)}</Sans>}
-              </Pressable>
+                </Pressable>{attachment.area && <PlaceLink label={postAreaLabel(attachment.area)} coords={attachment.area} size={12} color={mine ? t.bg : t.text} />}</View>
             ))}
 
             {/* Message text */}
-            <Sans
+            {(!place || place.caption) && <Sans
               size={15}
               weight="400"
               color={mine ? t.bg : t.text}
               style={msg.deleted ? { fontStyle: 'italic', opacity: 0.5 } : { lineHeight: 21 }}
             >
-              {msg.text}
-            </Sans>
+              {place ? place.caption : msg.text}
+            </Sans>}
+            {place && <PlaceLink label={place.label} coords={place} color={mine ? t.bg : t.text} />}
           </Pressable>
 
-          {locationUrl ? (
-            <Pressable accessibilityRole="link" onPress={() => Linking.openURL(locationUrl).catch(() => Alert.alert('Could not open maps'))}>
-              <Sans size={12} weight="700" color={t.accent}>Open location in maps</Sans>
-            </Pressable>
-          ) : null}
 
           {/* Timestamp line */}
           <View style={{ flexDirection: 'row', alignItems: mine ? 'flex-end' : 'flex-start', justifyContent: mine ? 'flex-end' : 'flex-start', gap: 4, marginTop: 2, paddingHorizontal: 4 }}>
@@ -227,18 +225,15 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const sessionUid = useAppStore((state) => state.session?.user?.id);
   const [locating, setLocating] = useState(false);
   const [attachMenuVisible, setAttachMenuVisible] = useState(false);
-  const attachSlide = useRef(new Animated.Value(0)).current;
+  const [draftPlace, setDraftPlace] = useState<{ latitude: number; longitude: number; label: string } | null>(null);
+  const picking = useRef(false);
   const validUserThreadUid = type === 'user' && typeof id === 'string' && isUuid(id) ? id.trim() : '';
   const invalidUserThread = type === 'user' && !validUserThreadUid;
 
   const toggleAttachMenu = useCallback(() => {
-    if (attachMenuVisible) {
-      Animated.timing(attachSlide, { toValue: 0, duration: 200, easing: Easing.out(Easing.ease), useNativeDriver: true }).start(() => setAttachMenuVisible(false));
-    } else {
-      setAttachMenuVisible(true);
-      Animated.spring(attachSlide, { toValue: 1, bounciness: 6, speed: 14, useNativeDriver: true }).start();
-    }
-  }, [attachMenuVisible, attachSlide]);
+    Keyboard.dismiss();
+    setAttachMenuVisible(open => !open);
+  }, []);
 
 
   useEffect(() => {
@@ -288,7 +283,11 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     return { id: userId, num, name: name || 'Member', avatar: name?.trim().slice(0, 1).toUpperCase() || 'M' };
   }, [activeId, chatGroups, currentUserId, directConversations, getNumericUserId]);
 
-  const activeDirect = activeType === 'direct' ? directConversations.find((c) => c.id === Number(activeId)) : null;
+  // A freshly opened DM acquires a server conversation ID after its first send.
+  const recipient = useRef(validUserThreadUid || directConversations.find(c => type === 'direct' && c.id === Number(id))?.targetUserUid);
+  const activeDirect = activeType === 'direct'
+    ? directConversations.find(c => recipient.current ? c.targetUserUid === recipient.current : c.id === Number(activeId))
+    : null;
   const activeGroup = activeType === 'group'
     ? chatGroups.find((g) => g.id === Number(activeId))
     : null;
@@ -342,8 +341,11 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   };
 
   const pickPhoto = async () => {
+    if (picking.current) return;
+    picking.current = true;
+    setAttachMenuVisible(false);
     try {
-      const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, maxWidth: 2048, maxHeight: 2048, quality: 0.8, assetRepresentationMode: 'compatible' });
+      const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, assetRepresentationMode: 'compatible' });
       if (result.didCancel) return;
       const asset = result.assets?.[0];
       if (result.errorCode || !asset) throw new Error('Could not select a photo.');
@@ -354,21 +356,26 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
       validatePhoto(prepared);
       setDraftAttachment({ type: 'image', asset: prepared, locating: true });
       void setPhotoArea(uri);
-      toggleAttachMenu();
     } catch (error) {
       Alert.alert(error instanceof Error ? error.message : 'Could not select a photo.');
+    } finally {
+      picking.current = false;
     }
   };
 
   const pickDocument = async () => {
+    if (picking.current) return;
+    picking.current = true;
+    setAttachMenuVisible(false);
     try {
       const document = await pickChatDocument();
       if (document && mounted.current) {
         setDraftAttachment({ type: 'file', document });
-        toggleAttachMenu();
       }
     } catch (error) {
       if (mounted.current) Alert.alert(error instanceof Error ? error.message : 'Could not select a document.');
+    } finally {
+      picking.current = false;
     }
   };
 
@@ -388,7 +395,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   }, [backendId, targetUid, sessionUid]);
 
   const onSend = async () => {
-    if ((!input.trim() && !draftAttachment) || (draftAttachment?.type === 'image' && draftAttachment.locating) || attachmentSendInFlight.current) return;
+    if ((!input.trim() && !draftAttachment && !draftPlace) || locating || attachmentSendInFlight.current) return;
     if (editMessageId && activeThreadType) {
       attachmentSendInFlight.current = true;
       setSendingAttachment(true);
@@ -409,6 +416,10 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     let attachmentConversation: number | undefined;
     let queued = false;
     try {
+      const content = draftPlace
+        ? [input.trim(), draftPlace.label, `https://www.google.com/maps?q=${draftPlace.latitude},${draftPlace.longitude}`].filter(Boolean).join('\n')
+        : input.trim() || (draftAttachment?.type === 'file' ? 'Document' : 'Photo');
+      if (content.length > 2000) throw new Error('Shorten the message before sending.');
       if (draftAttachment) {
         attachmentSendInFlight.current = true;
         setSendingAttachment(true);
@@ -421,7 +432,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         if (!mounted.current || useAppStore.getState().session?.user?.id !== sessionUid) return;
       }
       const options = { replyToId: replyToId || undefined, attachments: attachment ? [attachment] : undefined };
-      const content = input.trim() || (attachment?.type === 'file' ? 'Document' : 'Photo');
       const idToSend = activeType === 'user'
         ? createDirectConversation(stableUserIdFromUuid(validUserThreadUid), undefined, validUserThreadUid)
         : threadId ?? Number(activeId);
@@ -431,6 +441,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
       queued = true;
       if (activeType === 'user') { setActiveType('direct'); setActiveId(idToSend); }
       setDraftAttachment(null);
+      setDraftPlace(null);
       setInput('');
       setReplyToId(null);
       if (attachMenuVisible) toggleAttachMenu();
@@ -447,21 +458,22 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   };
 
   const addLocation = async () => {
-    if (locating) return;
+    if (picking.current) return;
+    picking.current = true;
+    setAttachMenuVisible(false);
     setLocating(true);
     try {
       if (await requestLocationPermissionOS() !== 'granted') {
         Alert.alert('Allow location access to add your location');
         return;
       }
-      const { latitude, longitude } = await getResolvedCurrentLocation();
-      const link = `https://www.google.com/maps?q=${latitude},${longitude}`;
-      setInput((draft) => draft ? `${draft} ${link}` : link);
-      toggleAttachMenu();
+      const { latitude, longitude, city } = await getResolvedCurrentLocation();
+      if (mounted.current) setDraftPlace({latitude, longitude, label: city.trim() || 'Shared location'});
     } catch {
       Alert.alert('Could not find your location');
     } finally {
-      setLocating(false);
+      picking.current = false;
+      if (mounted.current) setLocating(false);
     }
   };
 
@@ -497,7 +509,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
 
   const keyExtractor = useCallback((m: DirectMessage) => String(m.id), []);
 
-  const hasInput = (input.trim().length > 0 || !!draftAttachment) && !sendingAttachment && !(draftAttachment?.type === 'image' && draftAttachment.locating);
+  const hasInput = (input.trim().length > 0 || !!draftAttachment || !!draftPlace) && !sendingAttachment && !locating;
 
 
   return (
@@ -547,7 +559,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
             <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: t.surface, padding: 10, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: t.border, borderLeftWidth: 3, borderLeftColor: t.accent }}>
               <View style={{ flex: 1 }}>
                 <Sans size={10} weight="700" color={t.accent}>↩ Replying</Sans>
-                <Sans size={12} color={t.textSub} numberOfLines={1}>{replyTarget.deleted ? 'Deleted message' : replyTarget.text}</Sans>
+                <Sans size={12} color={t.textSub} numberOfLines={1}>{replyTarget.deleted ? 'Deleted message' : chatPreviewText(replyTarget.text)}</Sans>
               </View>
               <Pressable onPress={() => setReplyToId(null)} hitSlop={10} style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.border }}>
                 <Sans size={12} weight="700" color={t.textDim}>✕</Sans>
@@ -568,29 +580,26 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
 
           {/* Attachment drawer */}
           {attachMenuVisible ? (
-            <Animated.View style={{
-              flexDirection: 'row',
-              paddingHorizontal: 12,
-              paddingVertical: 10,
-              gap: 8,
-              borderBottomWidth: 1,
-              borderBottomColor: t.border,
-              backgroundColor: t.surface,
-              opacity: attachSlide,
-              transform: [{ translateY: attachSlide.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) }],
-            }}>
-              {sessionUid && !editMessageId ? <Pressable disabled={sendingAttachment} onPress={pickPhoto} style={{ flex: 1, alignItems: 'center', paddingVertical: 10, backgroundColor: t.bg, borderWidth: 2, borderColor: t.border }}>
-                <Sans size={12} weight="700" color={t.textDim}>Add photo</Sans>
-              </Pressable> : null}
-              {sessionUid && !editMessageId ? <Pressable disabled={sendingAttachment} onPress={pickDocument} style={{ flex: 1, alignItems: 'center', paddingVertical: 10, backgroundColor: t.bg, borderWidth: 2, borderColor: t.border }}>
-                <Sans size={12} weight="700" color={t.textDim}>Add document</Sans>
-              </Pressable> : null}
-              <Pressable disabled={locating} onPress={addLocation} style={{ flex: 1, alignItems: 'center', paddingVertical: 10, backgroundColor: t.bg, borderWidth: 2, borderColor: t.border }}>
-                <Sans size={12} weight="700" color={t.textDim}>{locating ? 'Finding location...' : 'Add location to message'}</Sans>
-              </Pressable>
-            </Animated.View>
+            <View style={{flexDirection: 'row', gap: 8, padding: 12}}>
+              {([
+                ['Photo', 'M3 5h18v14H3z M4 16l5-6 4 4 3-3 5 6 M16 8h.1', pickPhoto],
+                ['Document', 'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h5', pickDocument],
+                ['Location', 'M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z M14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z', addLocation],
+              ] as const).map(([label, path, action]) => (
+                <Pressable key={label} accessibilityRole="button" accessibilityLabel={`Attach ${label.toLowerCase()}`} onPress={action}
+                  style={({pressed}) => ({flex: 1, alignItems: 'center', gap: 6, paddingVertical: 12, borderRadius: 16, backgroundColor: t.surfaceHigh, opacity: pressed ? 0.7 : 1})}>
+                  <Svg width={22} height={22} viewBox="0 0 24 24"><Path d={path} fill="none" stroke={t.text} strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" /></Svg>
+                  <Sans size={12} weight="700" color={t.text}>{label}</Sans>
+                </Pressable>
+              ))}
+            </View>
           ) : null}
 
+          {locating && <Sans size={12} color={t.textDim} style={{padding: 10}}>Finding your location…</Sans>}
+          {draftPlace && <View style={{flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10}}>
+            <PlaceLink label={draftPlace.label} coords={draftPlace} color={t.text} />
+            <Pressable accessibilityRole="button" accessibilityLabel="Remove location" disabled={sendingAttachment} onPress={() => setDraftPlace(null)}><Sans size={12} color={t.textDim}>Remove</Sans></Pressable>
+          </View>}
           {draftAttachment ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8 }}>
             {draftAttachment.type === 'image' ? <Image source={{ uri: draftAttachment.asset.uri }} style={{ width: 48, height: 48 }} /> : null}
             <Sans size={12} color={t.textDim}>{sendingAttachment ? 'Uploading attachment...' : draftAttachment.type === 'file' ? draftAttachment.document.name : 'Photo attached'}</Sans>
@@ -610,11 +619,15 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
           <View style={{ flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, paddingTop: 8, paddingBottom: 8, gap: 6 }}>
             {/* + Attach button */}
             <Pressable
-              disabled={sendingAttachment}
+              accessibilityLabel="Attachments"
+              accessibilityRole="button"
+              accessibilityState={{expanded: attachMenuVisible}}
+              disabled={sendingAttachment || locating || !!editMessageId || !sessionUid}
               onPress={toggleAttachMenu}
               style={{
-                width: 38,
-                height: 38,
+                width: 44,
+                height: 44,
+                borderRadius: 22,
                 backgroundColor: attachMenuVisible ? t.text : t.surface,
                 borderWidth: 2,
                 borderColor: t.border,
@@ -655,17 +668,20 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
                 fontSize: 15,
                 color: t.text,
                 maxHeight: 120,
-                minHeight: 38,
+                minHeight: 44,
+                borderRadius: 22,
               }}
             />
 
             {/* Send button */}
             <Pressable
+              accessibilityRole="button" accessibilityLabel="Send message"
               onPress={onSend}
               disabled={!hasInput}
               style={{
-                width: 38,
-                height: 38,
+                width: 44,
+                height: 44,
+                borderRadius: 22,
                 backgroundColor: hasInput ? t.text : t.surface,
                 borderWidth: 2,
                 borderColor: t.border,
@@ -698,7 +714,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
           if (actionMsg && !actionMsg.deleted) { setReplyToId(actionMsg.id); setEditMessageId(null); }
         }}
         onEdit={() => {
-          if (actionMsg && !actionMsg.deleted) { setDraftAttachment(null); setEditMessageId(actionMsg.id); setReplyToId(null); setInput(actionMsg.text); inputRef.current?.focus(); }
+          if (actionMsg && !actionMsg.deleted) { setAttachMenuVisible(false); setDraftPlace(null); setDraftAttachment(null); setEditMessageId(actionMsg.id); setReplyToId(null); setInput(actionMsg.text); inputRef.current?.focus(); }
         }}
         onDelete={() => { if (actionMsg) onDeleteMsg(actionMsg); }}
         onReact={(emoji) => {

@@ -31,7 +31,7 @@ export function SharedItemScreen({ route, navigation }: any) {
         const post: Post = { id, user: data.author_name || 'Member', authorUserId: data.user_id,
           avatar: (data.author_name || 'ME').slice(0, 2).toUpperCase(), avatarUrl: normalizeMediaUrl(data.author_avatar_url),
           activity: data.activity_id, time: new Date(data.created_at).toLocaleDateString(), text: data.text || '',
-          likes: data.likes_count, comments: data.comments_count, likedByUser: data.liked_by_me, location: data.location_name,
+          likes: data.likes_count, comments: data.comments_count, likedByUser: data.liked_by_me, location: data.location_name, postArea: useAppStore.getState().posts.find(item => item.id === id)?.postArea,
           mediaUrl: normalizeMediaUrl(data.media_url), mediaKind: data.media_kind, outingId: data.outing_id };
         useAppStore.setState(state => ({ posts: replaceItem(state.posts, post), likedPosts: { ...state.likedPosts, [id]: data.liked_by_me } }));
         navigation.replace('PostDetails', { postId: id, sharedPost: post, sharedFor: uid });
