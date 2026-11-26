@@ -76,8 +76,97 @@ GRANT EXECUTE ON FUNCTION public.send_chat_message_v1(bigint, text, bigint, json
 
 ALTER FUNCTION public.send_chat_message_v3(bigint, text, uuid, bigint, jsonb) SET SCHEMA outing_chat_private;
 -- Its ON CONFLICT index columns share names with RETURNS TABLE variables.
-ALTER FUNCTION outing_chat_private.send_chat_message_v3(bigint, text, uuid, bigint, jsonb)
-  SET plpgsql.variable_conflict = 'use_column';
+CREATE OR REPLACE FUNCTION outing_chat_private.send_chat_message_v3(
+  p_conversation_id BIGINT,
+  p_text TEXT,
+  p_client_request_id UUID,
+  p_parent_id BIGINT DEFAULT NULL,
+  p_attachments JSONB DEFAULT '[]'::jsonb
+)
+RETURNS TABLE (
+  id BIGINT,
+  conversation_id BIGINT,
+  sender_id UUID,
+  text TEXT,
+  created_at TIMESTAMPTZ
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_uid UUID := auth.uid();
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'not_authenticated';
+  END IF;
+
+  IF p_conversation_id IS NULL THEN
+    RAISE EXCEPTION 'conversation_required';
+  END IF;
+
+  IF p_client_request_id IS NULL THEN
+    RAISE EXCEPTION 'client_request_id_required';
+  END IF;
+
+  IF COALESCE(length(trim(p_text)), 0) = 0 THEN
+    RAISE EXCEPTION 'message_text_required';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.conversation_participants cp
+    WHERE cp.conversation_id = p_conversation_id
+      AND cp.user_id = v_uid
+  ) THEN
+    RAISE EXCEPTION 'not_participant';
+  END IF;
+
+  RETURN QUERY
+  INSERT INTO public.messages (
+    conversation_id,
+    sender_id,
+    text,
+    parent_id,
+    attachments,
+    client_request_id
+  )
+  VALUES (
+    p_conversation_id,
+    v_uid,
+    trim(p_text),
+    p_parent_id,
+    COALESCE(p_attachments, '[]'::jsonb),
+    p_client_request_id
+  )
+  ON CONFLICT (conversation_id, sender_id, client_request_id)
+    WHERE client_request_id IS NOT NULL
+    DO NOTHING
+  RETURNING
+    messages.id,
+    messages.conversation_id,
+    messages.sender_id,
+    messages.text,
+    messages.created_at;
+
+  IF NOT FOUND THEN
+    RETURN QUERY
+    SELECT
+      m.id,
+      m.conversation_id,
+      m.sender_id,
+      m.text,
+      m.created_at
+    FROM public.messages m
+    WHERE m.conversation_id = p_conversation_id
+      AND m.sender_id = v_uid
+      AND m.client_request_id = p_client_request_id
+    ORDER BY m.id ASC
+    LIMIT 1;
+  END IF;
+END;
+$$;
 REVOKE ALL ON FUNCTION outing_chat_private.send_chat_message_v3(bigint, text, uuid, bigint, jsonb) FROM PUBLIC, anon, authenticated, service_role;
 CREATE FUNCTION public.send_chat_message_v3(p_conversation_id bigint, p_text text, p_client_request_id uuid, p_parent_id bigint DEFAULT NULL, p_attachments jsonb DEFAULT '[]'::jsonb)
 RETURNS TABLE(id bigint, conversation_id bigint, sender_id uuid, text text, created_at timestamptz)
