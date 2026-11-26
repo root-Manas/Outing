@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { BoundedVideo } from './BoundedVideo';
 import { FeedGlyph } from './FeedGlyph';
 import { Sans } from './Wordmark';
 
-export function FeedVideo({ uri, active, onActivate }: { uri: string; active: boolean; onActivate?: () => void }) {
+export function FeedVideo({ uri, poster, active, onActivate }: { uri: string; poster?: string; active: boolean; onActivate?: () => void }) {
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -13,6 +13,7 @@ export function FeedVideo({ uri, active, onActivate }: { uri: string; active: bo
   if (!active) {
     return (
       <View style={styles.frame}>
+        {poster && <Image accessibilityIgnoresInvertColors source={{ uri: poster }} resizeMode="contain" style={StyleSheet.absoluteFill} />}
         {onActivate ? (
           <Pressable accessibilityRole="button" accessibilityLabel="Play this video" onPress={() => { setPaused(false); onActivate(); }} style={styles.control}>
             <FeedGlyph name="play" size={22} color="#fff" filled />
@@ -23,7 +24,7 @@ export function FeedVideo({ uri, active, onActivate }: { uri: string; active: bo
   }
   return (
     <View style={styles.frame}>
-      <BoundedVideo key={attempt} uri={uri} controls={false} paused={paused || failed} muted={muted}
+      <BoundedVideo key={attempt} uri={uri} poster={poster ? { source: { uri: poster }, resizeMode: 'contain' } : undefined} controls={false} paused={paused || failed} muted={muted}
         style={StyleSheet.absoluteFill} resizeMode="contain" repeat onError={() => setFailed(true)} />
       {failed ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Retry video" onPress={() => {

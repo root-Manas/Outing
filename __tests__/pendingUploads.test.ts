@@ -8,7 +8,7 @@ import { supabase } from '../src/services/supabaseClient';
 import { NativeModules } from 'react-native';
 jest.mock('../src/services/supabaseClient', () => ({ supabase: { functions: { invoke: jest.fn() } } }));
 jest.mock('../src/services/supabaseRequest', () => ({ getFreshAccessToken: async () => 'session', refreshSessionSingleFlight: jest.fn() }));
-jest.mock('react-native', () => ({ NativeModules: { OutingPostMedia: { prepare: jest.fn(), discard: jest.fn() } } }));
+jest.mock('react-native', () => ({ NativeModules: { OutingPostMedia: { prepare: jest.fn(), preview: jest.fn(), discard: jest.fn() } } }));
 jest.mock('@env', () => ({ SUPABASE_ANON_KEY: 'test' }), { virtual: true });
 
 it('preserves other accounts and retains the latest avatar through concurrent queue writes', async () => {
@@ -66,6 +66,19 @@ describe('native uploads', () => {
     expect(header).toHaveBeenCalledWith('Authorization', 'Bearer session');
     expect(send).toHaveBeenCalledWith({ uri });
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('sends a video poster and original in order using a single signing request', async () => {
+    NativeModules.OutingPostMedia.preview.mockResolvedValue('file:///poster.jpg');
+    (supabase.functions.invoke as jest.Mock).mockResolvedValueOnce({
+      data: { signedUrl: 'original-put', previewSignedUrl: 'poster-put', publicUrl: 'original-read', key: 'posts/a/v1-test.mp4' },
+    });
+    const result = await uploadMedia('file:///clip.mp4', undefined, 'posts', { mimeType: 'video/mp4', userId: 'a', feedPreview: true });
+    expect(result).toEqual({ success: true, url: 'original-read' });
+    expect(supabase.functions.invoke).toHaveBeenCalledTimes(1);
+    expect(supabase.functions.invoke).toHaveBeenCalledWith('generate-upload-url', expect.objectContaining({ body: expect.objectContaining({ preview: true }) }));
+    expect(open.mock.calls).toEqual([['PUT', 'poster-put'], ['PUT', 'original-put']]);
+    expect(NativeModules.OutingPostMedia.discard).toHaveBeenCalledWith('file:///poster.jpg');
   });
 
   it('does not send a second copy on an HTTP rejection', async () => {

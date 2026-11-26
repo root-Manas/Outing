@@ -446,7 +446,7 @@ describe('live chat delivery', () => {
   let receive: (payload: any) => void;
   let status: (value: string) => void;
   let sync: jest.SpyInstance;
-  beforeEach(() => {
+  beforeEach(async () => {
     useAppStore.getState().resetStore();
     jest.useFakeTimers();
     const channel = {
@@ -460,6 +460,8 @@ describe('live chat delivery', () => {
     });
     sync = jest.spyOn(useAppStore.getState(),'syncChatData').mockResolvedValue(undefined);
     useAppStore.getState().startChatRealtime();
+    await Promise.resolve();
+    await Promise.resolve();
   });
   afterEach(() => {
     useAppStore.getState().stopChatRealtime();
@@ -489,5 +491,24 @@ describe('live chat delivery', () => {
     receive({new:{id:72}});
     await jest.advanceTimersByTimeAsync(20000);
     expect(sync).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('area discovery pages', () => {
+  const row = (id: number) => ({ id, start_time: '2027-01-01T12:00:00Z', title: 'Outing', is_private: false, max_attendees: 8 });
+  it('pages from the last displayed card and drops stale discovery-only cards on refresh', async () => {
+    const rpc = supabase.rpc as jest.Mock;
+    useAppStore.setState({ session: {user: {id:'owner'}} as any, outings: [] });
+    rpc.mockResolvedValueOnce({data: Array.from({length:25}, (_,i) => row(i+1))});
+    await useAppStore.getState().loadDiscoveryPage();
+    expect(useAppStore.getState().outings).toHaveLength(24);
+    rpc.mockResolvedValueOnce({data: [row(25)]});
+    await useAppStore.getState().loadDiscoveryPage(true);
+    expect(rpc).toHaveBeenLastCalledWith('get_area_outings_v1', {p_after:'2027-01-01T12:00:00Z', p_after_id:24});
+    expect(useAppStore.getState().outings).toHaveLength(25);
+    rpc.mockResolvedValueOnce({data: [row(2)]});
+    await useAppStore.getState().loadDiscoveryPage();
+    expect(useAppStore.getState().outings.map(o=>o.id)).toEqual([2]);
+    expect(useAppStore.getState().discoveryCursor).toBeNull();
   });
 });

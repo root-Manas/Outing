@@ -13,7 +13,7 @@ import { supabase } from '../services/supabaseClient';
 import { applySocialAction, refreshRelationships } from '../services/socialService';
 import { stableUserIdFromUuid, useAppStore } from '../store/appStore';
 import { CustomPrompt } from '../components/CustomPrompt';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 
 /* ─── Section Title ───────────────────────────────────────────────────────── */
 function SectionTitle({ label, right, t }: { label: string; right?: React.ReactNode; t: any }) {
@@ -54,14 +54,18 @@ export function MeScreen() {
   const syncBackendData = useAppStore((s) => s.syncBackendData);
   const [refreshing, setRefreshing] = useState(false);
 
+  useFocusEffect(useCallback(() => {
+    if (sessionUserId) void refreshRelationships(sessionUserId).catch(() => {});
+  }, [sessionUserId]));
+
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await syncBackendData({ force: true });
+      await Promise.all([syncBackendData({ force: true }), sessionUserId && refreshRelationships(sessionUserId).catch(() => {})]);
     } finally {
       setRefreshing(false);
     }
-  }, [syncBackendData]);
+  }, [syncBackendData, sessionUserId]);
 
   const [prompt, setPrompt] = useState<{ visible: boolean; title: string; message: string }>({ visible: false, title: '', message: '' });
 

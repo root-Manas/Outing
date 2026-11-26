@@ -1,7 +1,7 @@
 import { parseShareUrl, type ShareTarget } from './src/services/shareTarget';
 import 'react-native-url-polyfill/auto';
 import React, { useEffect, useRef, useState } from 'react';
-import { Linking, StatusBar, View, ActivityIndicator, Text, Button, AppState } from 'react-native';
+import { Linking, StatusBar, View, ActivityIndicator, Text, Button } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
@@ -12,12 +12,8 @@ import { navigationRef, devControls } from './src/navigation/navigationRef';
 import { DevLogger } from './src/components/dev/DevLogger';
 import { useAppStore } from './src/store/appStore';
 import { supabase, supabaseConfigError } from './src/services/supabaseClient';
-import { refreshRelationships } from './src/services/socialService';
-import { refreshPushRegistration } from './src/services/pushRegistration';
-import { refreshNotifications } from './src/services/notificationService';
+import { startForegroundSync } from './src/services/foregroundSync';
 import { restoreAppSession } from './src/services/appSession';
-import { saveProfileEdits } from './src/services/profileService';
-import { flushPendingUploads } from './src/services/uploadService';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { ErrorToast } from './src/components/ui/ErrorToast';
 import { APP_ENV } from '@env';
@@ -103,24 +99,7 @@ function AppContent() {
 
   useEffect(() => {
     if (restoreStatus !== 'signedIn' || !sessionUserId) return;
-    const refreshPush = () => { void refreshPushRegistration(sessionUserId).catch(() => {}); };
-    const appState = AppState.addEventListener('change', state => {
-      if (state === 'active') refreshPush();
-    });
-    const flush = () => flushPendingUploads({
-      currentUserId: sessionUserId,
-      onAvatarUploaded: url => saveProfileEdits(sessionUserId, { avatarUrl: url }),
-    });
-    const refresh = () => {
-      if (AppState.currentState === 'background') return;
-      void flush();
-      void refreshNotifications(sessionUserId);
-      void refreshRelationships(sessionUserId).catch(() => {});
-    };
-    refreshPush();
-    refresh();
-    const timer = setInterval(refresh, 60_000);
-    return () => { clearInterval(timer); appState.remove(); };
+    return startForegroundSync(sessionUserId);
   }, [restoreStatus, sessionUserId]);
 
   if (__DEV__) {

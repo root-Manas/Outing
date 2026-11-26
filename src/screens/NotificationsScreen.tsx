@@ -1,7 +1,7 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { InboxNotification, refreshNotifications, markInboxRead } from '../services/notificationService';
-import { View, ScrollView, Pressable, Alert } from 'react-native';
+import { View, ScrollView, RefreshControl, Pressable, Alert } from 'react-native';
 import { Header } from '../components/Header';
 import { useTheme } from '../theme/ThemeContext';
 import { sp } from '../theme/tokens';
@@ -12,6 +12,12 @@ export function NotificationsScreen({ navigation }: any) {
   const { t } = useTheme();
   const notifications = useAppStore((s) => s.notifications);
   const owner = useAppStore(s => s.session?.user?.id);
+  const [refreshing, setRefreshing] = useState(false);
+  const onRefresh = async () => {
+    if (!owner) return;
+    setRefreshing(true);
+    try { await refreshNotifications(owner); } finally { setRefreshing(false); }
+  };
   useFocusEffect(useCallback(() => {
     if (owner) void refreshNotifications(owner);
   }, [owner]));
@@ -30,7 +36,8 @@ export function NotificationsScreen({ navigation }: any) {
         }
       />
 
-      <ScrollView contentContainerStyle={{ padding: sp.lg, paddingBottom: 100 }}>
+      <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
+        contentContainerStyle={{ padding: sp.lg, paddingBottom: 100 }}>
         {notifications.length === 0 ? (
           <View style={{ paddingVertical: 24, alignItems: 'center' }}>
             <Sans size={13} color={t.textDim}>No notifications yet.</Sans>

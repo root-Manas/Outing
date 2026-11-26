@@ -15,3 +15,18 @@ export function outingLocationScore(city: string, venue: string, distanceM?: num
   const cityWords = words(city);
   return cityWords && (' ' + words(venue) + ' ').includes(' ' + cityWords + ' ') ? 18 : 0;
 }
+
+export function outingDistanceMeters(latitude: number | undefined, longitude: number | undefined, outing: Outing) {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return undefined;
+  const pin = outing.venuePoint;
+  // Personal outings from the private account snapshot can carry an older named pin.
+  const legacy = pin ? null : outing.location.match(/(?:^| @ )(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/);
+  if (!pin && !legacy) return undefined;
+  const lat = pin?.latitude ?? Number(legacy![1]);
+  const lng = pin?.longitude ?? Number(legacy![2]);
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined;
+  const rad = Math.PI / 180;
+  const a = Math.sin((lat - latitude!) * rad / 2) ** 2 +
+    Math.cos(latitude! * rad) * Math.cos(lat * rad) * Math.sin((lng - longitude!) * rad / 2) ** 2;
+  return Math.round(12_742_000 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, a)))));
+}

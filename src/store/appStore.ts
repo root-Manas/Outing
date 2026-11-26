@@ -6,6 +6,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Activity } from '../data/catalog';
 import { approximatePostArea, readPostPoint, type PostArea } from '../services/postMedia';
 import { supabase } from '../services/supabaseClient';
+import { subscribeChatLive } from '../services/chatLiveTransport';
 import { withAuthRetry } from '../services/supabaseRequest';
 import { CountryCode, parsePhoneNumberFromString } from 'libphonenumber-js/min';
 import { SUPABASE_URL } from '@env';
@@ -133,6 +134,8 @@ export interface Post {
 }
 
 export interface Outing extends EventItem {
+  venuePoint?: { latitude: number; longitude: number };
+  discoveryOnly?: boolean;
   visibility: OutingVisibility;
   joinMode: JoinMode;
   invitedUserIds: number[];
@@ -300,6 +303,11 @@ interface AppState {
   profile: ProfileSummary;
   groups: Group[];
   outings: Outing[];
+  discoveryCursor: { at: string; id: number } | null;
+  discoveryUpdatedAt: number;
+  discoveryLoading: boolean;
+  discoveryError: boolean;
+  loadDiscoveryPage: (more?: boolean) => Promise<void>;
   profileVisibility: Record<number, ProfileVisibility>;
   groupMembers: Record<number, number[]>;
   outingParticipants: Record<number, Record<number, ParticipantStatus>>;
@@ -866,18 +874,30 @@ let chatServerCursor = 0;
 const MIN_CHAT_SYNC_INTERVAL_MS = 20000;
 let chatSyncTrailingTimer: ReturnType<typeof setTimeout> | null = null;
 let chatSyncPending = false;
-let chatRealtimeChannel: ReturnType<typeof supabase.channel> | null = null;
+let stopChatTransport: (() => void) | undefined;
 let chatFallbackTimer: ReturnType<typeof setInterval> | null = null;
 let chatRealtimeSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let chatMessagesRpcVersion: 3 | 2 | 1 | 0 | null = null;
 
+// Metro's dotenv plugin inlines the optional public origin at build time.
+declare const process: { env: { FEED_MEDIA_ORIGIN?: string } };
+const feedMediaOrigin = process.env.FEED_MEDIA_ORIGIN?.trim();
+const originalMediaEndpoint = SUPABASE_URL + '/functions/v1/generate-upload-url';
 export const normalizeMediaUrl = (url?: string | null): string => {
   if (!url) return '';
-  if (url.startsWith('https://cdn.outing.app/')) {
-    const key = url.replace('https://cdn.outing.app/', '');
-    return `${SUPABASE_URL}/functions/v1/generate-upload-url?key=${encodeURIComponent(key)}`;
+  const oldPrefix = 'https://cdn.outing.app/';
+  const placeholder = url.startsWith(oldPrefix);
+  if (!placeholder && (!feedMediaOrigin || !url.startsWith(originalMediaEndpoint + '?'))) return url;
+  try {
+    const key = placeholder ? url.slice(oldPrefix.length) : new URL(url).searchParams.get('key');
+    if (!key) return url;
+    const fallback = placeholder ? originalMediaEndpoint + '?key=' + encodeURIComponent(key) : url;
+    if (!feedMediaOrigin || !/^https:\/\/[a-z0-9.-]+\/?$/i.test(feedMediaOrigin) || !/^(posts|avatars)\//.test(key)) return fallback;
+    if (key.split('/').some(segment => !/^[a-zA-Z0-9._-]+$/.test(segment) || segment === '.' || segment === '..')) return fallback;
+    return feedMediaOrigin.replace(/\/$/, '') + '/?key=' + encodeURIComponent(key);
+  } catch {
+    return url;
   }
-  return url;
 };
 
 export const stableUserIdFromUuid = (uuid?: string | null): number => {
@@ -975,6 +995,8 @@ const logAuthEvent = (event: string, payload: Record<string, unknown>) => {
   }
 };
 
+let discoveryRequest = 0;
+
 export const useAppStore = create<AppState>()(persist((set, get) => ({
   currentUserId: 1,
   currentUserUid: null,
@@ -1009,6 +1031,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   },
   groups: [],
   outings: [],
+  discoveryCursor: null,
+  discoveryUpdatedAt: 0,
+  discoveryLoading: false,
+  discoveryError: false,
   profileVisibility: {},
   groupMembers: {},
   outingParticipants: {},
@@ -3572,10 +3598,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   startChatRealtime: () => {
     const owner = get().session?.user?.id;
-    if (!owner || chatRealtimeChannel) return;
-    const channel = supabase.channel(`chat-messages-${owner}`);
-    chatRealtimeChannel = channel;
-    const active = () => chatRealtimeChannel === channel && get().session?.user?.id === owner;
+    if (!owner || stopChatTransport) return;
+    const active = () => stopChatTransport === stop && get().session?.user?.id === owner;
     const pending = new Set<number>();
     let loading = false;
     let catchingUp: Promise<void> | undefined;
@@ -3640,16 +3664,13 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       } catch { catchUp(); }
       finally { loading = false; }
     };
-    const receive = (payload: any) => {
-      const id = Number(payload?.new?.id);
-      if (!active() || !Number.isSafeInteger(id) || id < 1) return;
-      pending.add(id);
-      if (!loading && !chatRealtimeSyncTimer) chatRealtimeSyncTimer = setTimeout(flush, 60);
-    };
-    channel
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, receive)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, receive)
-      .subscribe((status: string) => {
+    const stop = subscribeChatLive(owner,{
+      onIds(ids) {
+        if (!active()) return;
+        for (const id of ids) if (Number.isSafeInteger(id) && id>0) pending.add(id);
+        if (!loading && pending.size && !chatRealtimeSyncTimer) chatRealtimeSyncTimer = setTimeout(flush, 60);
+      },
+      onStatus(status) {
         if (!active()) return;
         if (status === 'SUBSCRIBED') {
           if (chatFallbackTimer) clearInterval(chatFallbackTimer);
@@ -3659,7 +3680,9 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           catchUp();
           chatFallbackTimer = setInterval(catchUp, MIN_CHAT_SYNC_INTERVAL_MS);
         }
-      });
+      },
+    });
+    stopChatTransport = stop;
   },
 
   stopChatRealtime: () => {
@@ -3674,10 +3697,66 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       chatSyncTrailingTimer = null;
     }
     chatSyncPending = false;
-    if (chatRealtimeChannel) {
-      const channel = chatRealtimeChannel;
-      chatRealtimeChannel = null;
-      void supabase.removeChannel(channel);
+    const stop = stopChatTransport;
+    stopChatTransport = undefined;
+    stop?.();
+  },
+
+  loadDiscoveryPage: async (more = false) => {
+    const state = get();
+    const sessionUserId = state.session?.user?.id;
+    const cursor = more ? state.discoveryCursor : null;
+    if (!sessionUserId || (more && (state.discoveryLoading || !cursor))) return;
+    const request = ++discoveryRequest;
+    const revision = accountRevision;
+    const current = () => revision === accountRevision && request === discoveryRequest && get().session?.user?.id === sessionUserId;
+    set({ discoveryLoading: true, discoveryError: false, ...(more ? {} : {discoveryCursor: null}) });
+    try {
+      const {data, error} = await supabase.rpc('get_area_outings_v1', {p_after: cursor?.at ?? null, p_after_id: cursor?.id ?? null});
+      if (!current()) return;
+      if (error) throw error;
+      const page: any[] = Array.isArray(data) ? data : [];
+      const rows = page.slice(0, 24);
+      const last = rows[rows.length - 1];
+      set(prev => {
+        const byId = new Map(prev.outings.filter(o => more || !o.discoveryOnly).map(o => [o.id, o]));
+        for (const o of rows) {
+          const schedule = localOutingSchedule(o.start_time);
+          const parsed = parseOutingDescription(o.description);
+          const hostUserId = typeof o.host_id === 'string' ? o.host_id : '';
+          const mapped: Outing = {
+            id: Number(o.id),
+            discoveryOnly: byId.get(Number(o.id))?.discoveryOnly ?? !byId.has(Number(o.id)),
+            title: String(o.title || 'Outing'),
+            activity: String(o.activity_id || 'other'),
+            group: byId.get(Number(o.id))?.group || 'Group',
+            groupId: Number(o.group_id || 0),
+            ...schedule,
+            venuePoint: typeof o.venue_latitude === 'number' && typeof o.venue_longitude === 'number'
+              ? { latitude: o.venue_latitude, longitude: o.venue_longitude } : undefined,
+            location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || 'TBD',
+            attendees: Number(o.attendance_count ?? byId.get(Number(o.id))?.attendees ?? 0),
+            max: Number(o.max_attendees || 0),
+            visibility: o.is_private ? 'private' : 'public',
+            joinMode: o.join_mode === 'host_review' ? 'host_review' : 'instant',
+            invitedUserIds: byId.get(Number(o.id))?.invitedUserIds || [],
+            outingDetails: parsed.details || parsed.location || '',
+            createdBy: hostUserId === sessionUserId ? prev.currentUserId : stableUserIdFromUuid(hostUserId),
+            hostUserId: hostUserId || undefined,
+            host: byId.get(Number(o.id))?.host || (hostUserId === sessionUserId ? (prev.profile.name || 'You') : `Member ${stableUserIdFromUuid(hostUserId)}`),
+          };
+          byId.set(mapped.id, { ...byId.get(mapped.id), ...mapped });
+        }
+        return {
+          outings: Array.from(byId.values()),
+          discoveryUpdatedAt: more ? prev.discoveryUpdatedAt : Date.now(),
+          discoveryCursor: page.length > 24 && last ? { at: String(last.start_time), id: Number(last.id) } : null,
+        };
+      });
+    } catch {
+      if (current()) set({discoveryError: true});
+    } finally {
+      if (current()) set({discoveryLoading: false});
     }
   },
 
@@ -3710,50 +3789,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       if (!sessionUserId) return;
 
       try {
-        const mergePublicOutings = async () => {
-          const { data: publicOutings, error: publicOutingsError } = await supabase.rpc('get_public_outings_v2', { p_limit: 200 });
-          if (revision !== accountRevision) return;
-          if (publicOutingsError) {
-            console.warn('get_public_outings_v2 failed:', publicOutingsError.message);
-            return;
-          }
-          const rows = Array.isArray(publicOutings) ? publicOutings : [];
-          set((prev) => {
-            const byId = new Map(prev.outings.map((o) => [o.id, o]));
-            const next = [...prev.outings];
-            rows.forEach((o: any) => {
-              const schedule = localOutingSchedule(o.start_time);
-              const parsed = parseOutingDescription(o.description);
-              const hostUserId = typeof o.host_id === 'string' ? o.host_id : '';
-              const mapped: Outing = {
-                id: Number(o.id),
-                title: String(o.title || 'Outing'),
-                activity: String(o.activity_id || 'other'),
-                group: byId.get(Number(o.id))?.group || 'Group',
-                groupId: Number(o.group_id || 0),
-                ...schedule,
-                location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || 'TBD',
-                attendees: Number(o.attendance_count ?? byId.get(Number(o.id))?.attendees ?? 0),
-                max: Number(o.max_attendees || 0),
-                visibility: o.is_private ? 'private' : 'public',
-                joinMode: o.join_mode === 'host_review' ? 'host_review' : 'instant',
-                invitedUserIds: byId.get(Number(o.id))?.invitedUserIds || [],
-                outingDetails: parsed.details || parsed.location || '',
-                createdBy: hostUserId === sessionUserId ? prev.currentUserId : stableUserIdFromUuid(hostUserId),
-                hostUserId: hostUserId || undefined,
-                host: byId.get(Number(o.id))?.host || (hostUserId === sessionUserId ? (prev.profile.name || 'You') : `Member ${stableUserIdFromUuid(hostUserId)}`),
-              };
-              if (byId.has(mapped.id)) {
-                const idx = next.findIndex((item) => item.id === mapped.id);
-                if (idx >= 0) next[idx] = { ...next[idx], ...mapped };
-              } else {
-                next.push(mapped);
-              }
-            });
-            return { outings: next };
-          });
-        };
-
         const applySnapshotPayload = (snapshot: any) => {
           const profileRow = snapshot?.profile || null;
           const userActivitiesRows = Array.isArray(snapshot?.activities) ? snapshot.activities : [];
@@ -3777,6 +3812,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
                 avatarUrl: normalizeMediaUrl(profileRow.avatar_url) || prev.profile.avatarUrl,
                 age: typeof profileRow.age === 'number' ? profileRow.age : prev.profile.age,
                 gender: profileRow.gender || prev.profile.gender,
+                latitude: typeof profileRow.latitude === 'number' ? profileRow.latitude : prev.profile.latitude,
+                longitude: typeof profileRow.longitude === 'number' ? profileRow.longitude : prev.profile.longitude,
                 activities: fetchedActivities.length > 0 ? fetchedActivities : prev.profile.activities,
               },
             }));
@@ -3840,6 +3877,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
               group: groupName,
               groupId: o.group_id || 0,
               ...schedule,
+              venuePoint: typeof o.venue_latitude === 'number' && typeof o.venue_longitude === 'number'
+                ? { latitude: o.venue_latitude, longitude: o.venue_longitude } : undefined,
               location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || 'TBD',
               attendees: Number(o.attendance_count ?? state.outings.find(previous => previous.id === o.id)?.attendees ?? 0),
               max: o.max_attendees || 0,
@@ -3871,7 +3910,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         if (!snapshotError && snapshotData) {
           applySnapshotPayload(snapshotData);
           const shouldForceChatSync = get().directConversations.length === 0 && get().chatGroups.length === 0;
-          await Promise.all([mergePublicOutings(), get().syncChatData({ force: shouldForceChatSync })]);
+          await Promise.all([get().loadDiscoveryPage(), get().syncChatData({ force: shouldForceChatSync })]);
           if (revision === accountRevision) lastBackendSyncAt = Date.now();
           return;
         }
@@ -3884,7 +3923,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             if (!aliasError && aliasData) {
               applySnapshotPayload(aliasData);
               const shouldForceChatSync = get().directConversations.length === 0 && get().chatGroups.length === 0;
-              await Promise.all([mergePublicOutings(), get().syncChatData({ force: shouldForceChatSync })]);
+              await Promise.all([get().loadDiscoveryPage(), get().syncChatData({ force: shouldForceChatSync })]);
               if (revision === accountRevision) lastBackendSyncAt = Date.now();
               return;
             }
@@ -3938,7 +3977,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           attendance: attendanceData || [],
         });
         const shouldForceChatSync = get().directConversations.length === 0 && get().chatGroups.length === 0;
-        await Promise.all([mergePublicOutings(), get().syncChatData({ force: shouldForceChatSync })]);
+        await Promise.all([get().loadDiscoveryPage(), get().syncChatData({ force: shouldForceChatSync })]);
         if (revision === accountRevision) lastBackendSyncAt = Date.now();
       } catch (error) {
         console.warn('syncBackendData failed:', error);
@@ -4057,6 +4096,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       },
       groups: [],
       outings: [],
+      discoveryCursor: null,
+      discoveryUpdatedAt: 0,
+      discoveryLoading: false,
+      discoveryError: false,
       profileVisibility: {},
       groupMembers: {},
       outingParticipants: {},

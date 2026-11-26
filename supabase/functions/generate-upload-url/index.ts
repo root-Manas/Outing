@@ -1,11 +1,12 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
+import { feedMediaUrl, safeMediaType } from './media-policy.mjs';
 import { readPublicMedia } from './public-media.ts';
 
 import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from "npm:@aws-sdk/client-s3@3.341.0";
 import { getSignedUrl } from "npm:@aws-sdk/s3-request-presigner@3.341.0";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-const allowedMimePrefixes = ["image/", "video/"] as const;
+const feedOrigin = Deno.env.get('FEED_MEDIA_ORIGIN');
 const allowedFolders = new Set(["posts", "avatars", "verification"]);
 
 const R2_ACCESS_KEY_ID = Deno.env.get("R2_ACCESS_KEY_ID")!;
@@ -90,9 +91,12 @@ Deno.serve(async (req) => {
     const requestUrl = new URL(req.url);
     const requestProjectUrl = `${requestUrl.protocol}//${requestUrl.host}`;
     if (req.method === "GET" || req.method === "HEAD") {
+      const redirect = feedMediaUrl(feedOrigin, requestUrl.searchParams.get('key'));
+      if (redirect) return new Response(null, {status: 307, headers: {...corsHeaders, Location: redirect, 'Cache-Control': 'public, max-age=300'}});
       return await readPublicMedia(req, corsHeaders, publicMedia);
     }
 
+    if (req.method !== 'POST') return new Response(null, {status:405, headers:{...corsHeaders, Allow:'GET, HEAD, POST, OPTIONS'}});
     if (!SUPABASE_KEY) {
       log("error", "supabase_key_missing");
       return new Response(JSON.stringify({ error: "Server auth configuration missing" }), {
@@ -141,7 +145,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { fileName, fileType, folder } = await req.json();
+    const { fileName, fileType, folder, preview } = await req.json();
 
     if (!fileName || !fileType || !folder) {
       log("warn", "payload_invalid", { hasFileName: !!fileName, hasFileType: !!fileType, hasFolder: !!folder });
@@ -159,33 +163,39 @@ Deno.serve(async (req) => {
       );
     }
 
-    const isAllowedMime = allowedMimePrefixes.some((prefix) => String(fileType).startsWith(prefix));
-    if (!isAllowedMime) {
+    const mediaType = safeMediaType(fileType, String(folder));
+    if (!mediaType) {
       log("warn", "mime_rejected", { fileType: String(fileType) });
       return new Response(
-        JSON.stringify({ error: "Unsupported fileType. Allowed types: image/*, video/*" }),
+        JSON.stringify({ error: "Unsupported media format" }),
         { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } }
       );
     }
 
     const safeFileName = String(fileName).replace(/[^a-zA-Z0-9._-]/g, "_");
     const userId = authData.user.id;
-    const key = `${folder}/${userId}/${crypto.randomUUID()}-${safeFileName}`;
+    const paired = preview === true && folder === 'posts' && (mediaType === 'image/jpeg' || mediaType === 'video/mp4');
+    const base = `${folder}/${userId}/${paired ? 'v1-' : ''}${crypto.randomUUID()}`;
+    const key = paired ? `${base}.${mediaType === 'video/mp4' ? 'mp4' : 'jpg'}` : `${base}-${safeFileName}`;
 
     const command = new PutObjectCommand({
       Bucket: R2_BUCKET_NAME,
       Key: key,
-      ContentType: fileType,
+      ContentType: mediaType,
     });
 
-    const signedUrl = await getSignedUrl(s3Client, command, { expiresIn: 900 });
+    const [signedUrl, previewSignedUrl] = await Promise.all([
+      getSignedUrl(s3Client, command, { expiresIn: 900 }),
+      paired ? getSignedUrl(s3Client, new PutObjectCommand({ Bucket: R2_BUCKET_NAME, Key: `${base}.preview.jpg`, ContentType: 'image/jpeg' }), { expiresIn: 900 }) : undefined,
+    ]);
     log("info", "signed_url_created", { userId: userId.slice(0, 8), folder: String(folder) });
 
-    const publicUrl = `${SUPABASE_URL}/functions/v1/generate-upload-url?key=${encodeURIComponent(key)}`;
+    const publicUrl = feedMediaUrl(feedOrigin, key) ?? `${SUPABASE_URL}/functions/v1/generate-upload-url?key=${encodeURIComponent(key)}`;
 
     return new Response(
       JSON.stringify({
         signedUrl,
+        previewSignedUrl,
         key,
         publicUrl,
       }),

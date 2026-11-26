@@ -26,8 +26,7 @@ export function useOutingOccupancy(ids: string) {
       finally { fetching = false; }
     };
     void refresh();
-    const timer = setInterval(() => void refresh(), 15000);
     const resume = AppState.addEventListener('change', state => { if (state === 'active') void refresh(); });
-    return () => { active = false; clearInterval(timer); resume.remove(); };
+    return () => { active = false; resume.remove(); };
   }, [uid, ids]));
 }

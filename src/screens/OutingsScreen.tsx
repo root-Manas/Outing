@@ -1,6 +1,7 @@
 import { useActivityCatalog } from '../services/activityService';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, FlatList, Pressable, Text, Modal, RefreshControl } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { AppState, View, FlatList, Pressable, Text, Modal, RefreshControl } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { sp } from '../theme/tokens';
 import { DAY_NAMES, MONTH_NAMES, MONTH_SHORT, addDays, fmt } from '../data/catalog';
@@ -12,11 +13,9 @@ import { useAppStore } from '../store/appStore';
 
 import { joinOuting, useOutingInvitations } from '../services/outingAttendance';
 import { outingScheduleWindow } from '../services/outingSchedule';
-import { canBrowseOuting, outingLocationScore } from '../services/outingDiscovery';
-import { useOutingDistances } from '../services/useOutingDistances';
+import { canBrowseOuting, outingLocationScore, outingDistanceMeters } from '../services/outingDiscovery';
 import { useOutingClock } from '../services/useOutingClock';
 import { PlaceLink } from '../components/PlaceLink';
-import { useOutingOccupancy } from '../services/useOutingOccupancy';
 
 export function OutingsScreen({ navigation }: any) {
   const { t } = useTheme();
@@ -50,16 +49,32 @@ export function OutingsScreen({ navigation }: any) {
   const syncBackendData = useAppStore((s) => s.syncBackendData);
 
   const profile = useAppStore(s => s.profile);
-  const [refreshVersion, setRefreshVersion] = useState(0);
+  const cursor = useAppStore(s => s.discoveryCursor);
+  const loadingPage = useAppStore(s => s.discoveryLoading);
+  const pageError = useAppStore(s => s.discoveryError);
+  const loadPage = useAppStore(s => s.loadDiscoveryPage);
+  useFocusEffect(useCallback(() => {
+    const refreshStaleArea = () => {
+      const state = useAppStore.getState();
+      if (owner && !state.discoveryLoading && state.discoveryUpdatedAt && Date.now() - state.discoveryUpdatedAt > 120_000) {
+        void state.loadDiscoveryPage();
+      }
+    };
+    refreshStaleArea();
+    const sub = AppState.addEventListener('change', next => { if (next === 'active') refreshStaleArea(); });
+    return () => sub.remove();
+  }, [owner]));
   const upcoming = useMemo(() => outings.filter(o => new Date(o.date + 'T' + o.time).getTime() >= now
     && (invitations.has(o.id) || canBrowseOuting(o, currentUserId, outingParticipants[o.id]?.[currentUserId]))),
     [outings, now, invitations, currentUserId, outingParticipants]);
-  const distanceIds = useMemo(() => upcoming.slice().sort((a, b) =>
-    a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.id - b.id
-  ).slice(0, 200).map(o => o.id).join(','), [upcoming]);
-  const locationKey = owner ? JSON.stringify([owner, profile.latitude, profile.longitude, distanceIds, refreshVersion]) : '';
-  const distances = useOutingDistances(locationKey, distanceIds, viewMode === 'for_you');
-  useOutingOccupancy(distanceIds);
+  const distances = useMemo(() => {
+    const result = new Map<number, number>();
+    for (const outing of upcoming) {
+      const distance = outingDistanceMeters(profile.latitude, profile.longitude, outing);
+      if (distance !== undefined) result.set(outing.id, distance);
+    }
+    return result;
+  }, [upcoming, profile.latitude, profile.longitude]);
 
   const [consentVisible, setConsentVisible] = useState(false);
   const [pendingOutingId, setPendingOutingId] = useState<number | null>(null);
@@ -72,7 +87,6 @@ export function OutingsScreen({ navigation }: any) {
     setRefreshing(true);
     try {
       await syncBackendData({ force: true });
-      setRefreshVersion(n => n + 1);
     } finally {
       setRefreshing(false);
     }
@@ -249,6 +263,12 @@ export function OutingsScreen({ navigation }: any) {
           windowSize={5}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
           contentContainerStyle={{ padding: sp.lg, paddingBottom: 120 }}
+          ListFooterComponent={signedIn && (cursor || pageError || loadingPage) ? (
+            <Pressable accessibilityRole="button" disabled={loadingPage} onPress={() => void loadPage(!!cursor)}
+              style={{ alignItems: 'center', padding: 14 }}>
+              <Sans size={13} weight="600" color={t.textSub}>{loadingPage ? 'Loading outings…' : pageError ? 'Retry loading outings' : 'Show more outings'}</Sans>
+            </Pressable>
+          ) : null}
           ListEmptyComponent={(
             <NeoCard style={{ padding: 36, alignItems: 'center' }}>
               <Syne size={15} style={{ color: t.textDim, marginBottom: 6 }}>

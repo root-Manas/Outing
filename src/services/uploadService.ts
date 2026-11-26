@@ -56,9 +56,21 @@ function mutateQueue(change: (items: PendingUploadItem[]) => PendingUploadItem[]
 export const discardQueuedAvatar = (owner: string) =>
   mutateQueue(items => items.filter(item => item.userId !== owner || item.target !== 'avatar'));
 
+const queueListeners = new Set<(owner: string) => void>();
+export function onUploadQueued(listener: (owner: string) => void) {
+  queueListeners.add(listener);
+  return () => { queueListeners.delete(listener); };
+}
+
+export async function hasPendingUploads(owner: string) {
+  await queueWrite;
+  return (await loadPendingUploads()).some(item => item.userId === owner);
+}
+
 export const enqueuePendingUpload = async (entry: Omit<PendingUploadItem, 'id' | 'createdAt'>) => {
   const item = { ...entry, id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, createdAt: Date.now() };
   await mutateQueue(items => [...items.filter(prior => prior.userId !== item.userId || prior.target !== item.target), item]);
+  queueListeners.forEach(listener => listener(entry.userId));
 };
 
 export const flushPendingUploads = async (handlers: {
@@ -99,7 +111,7 @@ export const flushPendingUploads = async (handlers: {
   }
 };
 
-async function createSignedUploadUrl(payload: { fileName: string; fileType: string; folder: string }) {
+async function createSignedUploadUrl(payload: { fileName: string; fileType: string; folder: string; preview?: boolean }) {
   let token = await getFreshAccessToken();
   if (!token) return { data: null as any, error: 'missing_auth_session', status: 401 };
 
@@ -204,9 +216,10 @@ export async function uploadMedia(
   uri: string,
   onProgress?: (progress: UploadProgress) => void,
   folder: string = 'posts',
-  fileMeta?: { fileName?: string; mimeType?: string; userId?: string }
+  fileMeta?: { fileName?: string; mimeType?: string; userId?: string; feedPreview?: boolean }
 ): Promise<UploadResult> {
   let preparedAvatar: string | undefined;
+  let previewUri: string | undefined;
   try {
     const isAvatar = folder === 'avatars';
     const fileName = isAvatar ? 'avatar.jpg' : fileMeta?.fileName || uri.split('/').pop() || `media-${Date.now()}.jpg`;
@@ -215,8 +228,14 @@ export async function uploadMedia(
       : 'image/jpeg';
     const fileType = isAvatar ? 'image/jpeg' : fileMeta?.mimeType || inferredFileType;
 
-    // 1. Get pre-signed URL from Edge Function
-    const { data, error, status } = await createSignedUploadUrl({ fileName, fileType, folder });
+    if (folder === 'posts' && fileMeta?.feedPreview && fileMeta.userId) {
+      try {
+        previewUri = await NativeModules.OutingPostMedia.preview(uri, fileType === 'video/mp4' ? 'video' : 'image');
+      } catch {
+        // Some platform codecs cannot extract a poster. Keep the original playable.
+      }
+    }
+    const { data, error, status } = await createSignedUploadUrl({ fileName, fileType, folder, ...(previewUri ? { preview: true } : {}) });
 
     if (error || !data) {
       const raw = error || 'Failed to generate upload URL';
@@ -248,6 +267,9 @@ export async function uploadMedia(
       preparedAvatar = prepared;
       uri = prepared;
     }
+    if (previewUri && data.previewSignedUrl) {
+      await uploadFileRequest({ url: data.previewSignedUrl, uri: previewUri, contentType: 'image/jpeg' });
+    }
     await uploadFileRequest({ url: signedUrl, uri, contentType: fileType, onProgress });
     return { success: true, url: publicUrl };
   } catch (error: any) {
@@ -261,5 +283,6 @@ export async function uploadMedia(
     return { success: false, url: '', error: 'We could not upload your media right now. Please try again.', debugError: raw, code: 'UPLOAD_UNKNOWN' };
   } finally {
     if (preparedAvatar) NativeModules.OutingPostMedia.discard(preparedAvatar);
+    if (previewUri) NativeModules.OutingPostMedia.discard(previewUri);
   }
 }

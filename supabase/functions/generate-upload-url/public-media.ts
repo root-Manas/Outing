@@ -1,3 +1,5 @@
+import { isFeedMediaKey, safeMediaType, mediaSafetyHeaders } from './media-policy.mjs';
+
 interface ObjectMetadata {
   ContentType?: string;
   ContentLength?: number;
@@ -25,7 +27,7 @@ export async function readPublicMedia(req: Request, cors: HeadersInit, store: Pu
     return new Response(head ? null : JSON.stringify({ error: message }), { status, headers });
   }
   if (!key) return failure(400, 'Missing key');
-  if (!key.startsWith('posts/') && !key.startsWith('avatars/')) return failure(400, 'Unsupported media key');
+  if (!isFeedMediaKey(key)) return failure(400, 'Unsupported media key');
 
   headers.set('Accept-Ranges', 'bytes');
   const requested = req.headers.get('range')?.trim();
@@ -51,7 +53,13 @@ export async function readPublicMedia(req: Request, cors: HeadersInit, store: Pu
       result = object;
       body = object.body;
     }
-    headers.set('Content-Type', result.ContentType || 'application/octet-stream');
+    const type = safeMediaType(result.ContentType, key.split('/')[0]);
+    if (!type) {
+      await body?.cancel();
+      return failure(415, 'Unsupported media format');
+    }
+    for (const [name,value] of Object.entries(mediaSafetyHeaders)) headers.set(name,value);
+    headers.set('Content-Type', type);
     headers.set('Cache-Control', 'public, max-age=86400');
     if (result.ContentLength !== undefined) headers.set('Content-Length', String(result.ContentLength));
     if (result.ETag) headers.set('ETag', result.ETag);

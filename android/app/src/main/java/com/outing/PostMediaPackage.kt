@@ -28,6 +28,11 @@ class PostMedia(private val context: ReactApplicationContext) : ReactContextBase
     }
 
     @ReactMethod
+    fun preview(source: String, kind: String, promise: Promise) {
+        export(source, if (kind == "video") "poster" else "image", null, 640, null, promise)
+    }
+
+    @ReactMethod
     fun edit(source: String, filter: ReadableArray, x: Double, y: Double, width: Double, height: Double, thumbnail: Boolean, promise: Promise) {
         export(source, "image", filter, if (thumbnail) 144 else 1600, RectF(x.toFloat(), y.toFloat(), (x+width).toFloat(), (y+height).toFloat()), promise)
     }
@@ -40,8 +45,12 @@ class PostMedia(private val context: ReactApplicationContext) : ReactContextBase
                 dir.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86400000 }?.forEach { it.delete() }
                 val uri = Uri.parse(source)
                 require(uri.scheme in listOf("file", "content"))
-                output = File.createTempFile("post-", if (kind == "image") ".jpg" else ".mp4", dir)
-                if (kind == "image") photo(uri, filter, output, maxDimension, region) else video(uri, output)
+                output = File.createTempFile("post-", if (kind == "video") ".mp4" else ".jpg", dir)
+                when (kind) {
+                    "image" -> photo(uri, filter, output, maxDimension, region)
+                    "poster" -> poster(uri, output, maxDimension)
+                    else -> video(uri, output)
+                }
                 promise.resolve(Uri.fromFile(output).toString())
             } catch (error: Exception) {
                 output?.delete()
@@ -113,6 +122,19 @@ class PostMedia(private val context: ReactApplicationContext) : ReactContextBase
     }
 
     // Copy only audio/video tracks. Camera location tags and timed metadata are omitted.
+    private fun poster(uri: Uri, output: File, dimension: Int) {
+        // Older devices fall back to the original video without allocating a full-resolution frame.
+        require(Build.VERSION.SDK_INT >= 27)
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            val frame = requireNotNull(retriever.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, dimension, dimension))
+            try {
+                output.outputStream().use { require(frame.compress(Bitmap.CompressFormat.JPEG, 80, it)) }
+            } finally { frame.recycle() }
+        } finally { retriever.release() }
+    }
+
     private fun video(uri: Uri, output: File) {
         val extractor = MediaExtractor()
         try {

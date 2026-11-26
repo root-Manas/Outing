@@ -1,0 +1,12 @@
+{
+  "name": "outing-chat-live",
+  "main": "src/index.mjs",
+  "compatibility_date": "2025-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "SUPABASE_URL": "https://hsefqqmyrhjoavbfkexl.supabase.co"
+  },
+  "durable_objects": { "bindings": [{ "name": "INBOXES", "class_name": "InboxShard" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["InboxShard"] }]
+}

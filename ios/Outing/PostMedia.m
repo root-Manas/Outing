@@ -26,6 +26,10 @@ RCT_EXPORT_METHOD(prepare:(NSString *)source kind:(NSString *)kind filter:(NSStr
   [self exportMedia:source kind:kind filter:nil dimension:1600 region:CGRectMake(0,0,1,1) resolve:resolve reject:reject];
 }
 
+RCT_EXPORT_METHOD(preview:(NSString *)source kind:(NSString *)kind resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
+  [self exportMedia:source kind:[kind isEqualToString:@"video"] ? @"poster" : @"image" filter:nil dimension:640 region:CGRectMake(0,0,1,1) resolve:resolve reject:reject];
+}
+
 RCT_EXPORT_METHOD(edit:(NSString *)source filter:(NSArray<NSNumber *> *)filter x:(double)x y:(double)y width:(double)width height:(double)height thumbnail:(BOOL)thumbnail resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
   if (filter.count != 12) { reject(@"MEDIA_EXPORT", @"Invalid color matrix.", nil); return; }
   [self exportMedia:source kind:@"image" filter:filter dimension:(thumbnail ? 144 : 1600) region:CGRectMake(x,y,width,height) resolve:resolve reject:reject];
@@ -41,7 +45,20 @@ RCT_EXPORT_METHOD(edit:(NSString *)source filter:(NSArray<NSNumber *> *)filter x
     if ([file getResourceValue:&date forKey:NSURLContentModificationDateKey error:nil] && date.timeIntervalSinceNow < -86400) [files removeItemAtURL:file error:nil];
   }
   BOOL photo = [kind isEqualToString:@"image"];
-  NSURL *output = [[self.directory URLByAppendingPathComponent:NSUUID.UUID.UUIDString] URLByAppendingPathExtension:photo ? @"jpg" : @"mp4"];
+  NSURL *output = [[self.directory URLByAppendingPathComponent:NSUUID.UUID.UUIDString] URLByAppendingPathExtension:[kind isEqualToString:@"video"] ? @"mp4" : @"jpg"];
+  if ([kind isEqualToString:@"poster"]) {
+    AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:[AVURLAsset URLAssetWithURL:input options:nil]];
+    generator.appliesPreferredTrackTransform = YES;
+    generator.maximumSize = CGSizeMake(dimension, dimension);
+    NSError *error = nil;
+    CGImageRef frame = [generator copyCGImageAtTime:kCMTimeZero actualTime:NULL error:&error];
+    if (!frame) { reject(@"MEDIA_EXPORT", @"Unable to read video frame.", error); return; }
+    NSData *jpeg = UIImageJPEGRepresentation([UIImage imageWithCGImage:frame], 0.80);
+    CGImageRelease(frame);
+    if (![jpeg writeToURL:output options:NSDataWritingAtomic error:&error]) { reject(@"MEDIA_EXPORT", @"Unable to save video preview.", error); return; }
+    resolve(output.absoluteString);
+    return;
+  }
   if (photo) {
     CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)input, NULL);
     if (!src) { reject(@"MEDIA_EXPORT", @"Invalid photo.", nil); return; }

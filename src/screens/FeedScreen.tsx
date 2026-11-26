@@ -1,3 +1,4 @@
+import { feedPreviewUrl } from '../services/feedPreview';
 import { FeedVideo } from '../components/FeedVideo';
 import { FeedGlyph } from '../components/FeedGlyph';
 import { PlaceLink } from '../components/PlaceLink';
@@ -27,6 +28,13 @@ import { useIsFocused } from '@react-navigation/native';
 const feedFilters = ['For you', 'Photos', 'Videos', 'Outings', 'Saved'] as const;
 const emptyFeed = { 'For you': 'No posts yet', Photos: 'No photos yet', Videos: 'No videos yet', Outings: 'No outing posts yet', Saved: 'No saved posts yet' };
 const actionStyle = { minHeight: 44, minWidth: 44, paddingHorizontal: 8, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' } as const;
+
+function FeedPhoto({ uri, preview, author, background }: { uri: string; preview?: string; author: string; background: string }) {
+  const [failed, setFailed] = useState(false);
+  return <Image resizeMethod="resize" accessibilityLabel={`Photo by ${author}`} source={{ uri: (!failed && preview) || uri }}
+    onError={preview && !failed ? () => setFailed(true) : undefined}
+    style={{ width: '100%', aspectRatio: 1, backgroundColor: background }} resizeMode="cover" />;
+}
 
 type CommentSort = 'top' | 'new';
 
@@ -237,7 +245,7 @@ export function FeedScreen({ route, navigation }: any) {
           selectedMedia.uri,
           ({percent}) => setUploadPercent(Math.max(0, Math.min(100, percent))),
           'posts',
-          { fileName: selectedMedia.name, mimeType: selectedMedia.mimeType },
+          { fileName: selectedMedia.name, mimeType: selectedMedia.mimeType, userId: owner, feedPreview: true },
         );
         if (result.success) {
           uploadedUrl = result.url;
@@ -441,6 +449,7 @@ export function FeedScreen({ route, navigation }: any) {
   };
 
   const renderPostItem = ({ item: post }: { item: Post }) => {
+    const preview = feedPreviewUrl(post.mediaUrl, post.authorUserId);
     const isLiked = liked[post.id];
     const saved = savedPosts.includes(post.id);
     const isOwnPost =
@@ -480,8 +489,8 @@ export function FeedScreen({ route, navigation }: any) {
         </View>
         {post.mediaUrl && (
           post.mediaKind === 'video' ?
-            <FeedVideo key={post.mediaUrl} uri={post.mediaUrl} active={playing} onActivate={() => { setActivePostId(null); setActiveVideoPostId(post.id); }} /> :
-            <Image resizeMethod="resize" accessibilityLabel={`Photo by ${post.user}`} source={{ uri: post.mediaUrl }} style={{ width: '100%', aspectRatio: 1, backgroundColor: t.surfaceHigh }} resizeMode="cover" />
+            <FeedVideo key={post.mediaUrl} uri={post.mediaUrl} poster={preview} active={playing} onActivate={() => { setActivePostId(null); setActiveVideoPostId(post.id); }} /> :
+            <FeedPhoto key={post.mediaUrl} uri={post.mediaUrl} preview={preview} author={post.user} background={t.surfaceHigh} />
         )}
         {post.text ? <Pressable accessibilityRole="button" accessibilityLabel={`${expanded ? 'Collapse' : 'Expand'} replies: ${post.text}`} accessibilityState={{ expanded }} onPress={() => openComments(post.id)}
           style={{ paddingHorizontal: 16, paddingTop: post.mediaUrl ? 12 : 4, paddingBottom: 6 }}>
