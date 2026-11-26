@@ -55,6 +55,12 @@ export default {
     if (request.headers.get('Upgrade')?.toLowerCase()!=='websocket') return deny(426);
     const auth = request.headers.get('Authorization') || '';
     if (!/^Bearer [^\s]+$/.test(auth) || auth.length>16384) return deny(401);
+    let expires;
+    try {
+      const payload=JSON.parse(atob(auth.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));
+      expires=Number(payload.exp)*1000;
+    } catch { return deny(401); }
+    if (!Number.isSafeInteger(expires) || expires<=Date.now()) return deny(401);
     // Supabase verifies the session, including this project's issuer and user.
     const response=await fetch(env.SUPABASE_URL+'/auth/v1/user',{
       headers:{apikey:env.SUPABASE_ANON_KEY,Authorization:auth}, redirect:'manual'
@@ -62,12 +68,6 @@ export default {
     if (!response.ok) return deny(response.status>=500?503:401);
     const user=await response.json();
     if (!uuid.test(user.id)) return deny(401);
-    let expires;
-    try {
-      const payload=JSON.parse(atob(auth.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));
-      expires=Number(payload.exp)*1000;
-    } catch { return deny(401); }
-    if (!Number.isSafeInteger(expires) || expires<=Date.now()) return deny(401);
     // Never forward bearer credentials to the DO or expose its internal RPCs over HTTP.
     return shard(env,user.id).fetch(new Request('https://inbox/socket',{
       headers:{Upgrade:'websocket','X-Account':user.id.toLowerCase(),'X-Expires':String(expires)}

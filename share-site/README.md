@@ -1,4 +1,8 @@
-# Outing share links
+# Outing website and downloads
+
+The home page at `/` serves the Android download and installation instructions. `/download` redirects to the latest stable release in the public `root-Manas/Outing-releases` binary distribution repository. Publish a stable `vX.Y.Z` release with its matching `Outing-X.Y.Z.apk` asset. The site refreshes the redirect automatically and falls back to the public release list if GitHub metadata is unavailable.
+
+The landing page uses the app's bundled Syne and DM Sans typefaces. Their open font licenses are included in `public`. The café image is hosted locally from [Unsplash](https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb).
 
 The production Vercel project is `root-manas-projects/outing`. It serves the HTTPS share page at https://outing-woad.vercel.app/s/invite. Deploy the contents of this directory as the project root.
 

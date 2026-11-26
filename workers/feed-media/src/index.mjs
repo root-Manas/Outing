@@ -46,10 +46,15 @@ export async function serveMedia(req, env, ctx, cache) {
     hit.headers.set('X-Outing-Cache','HIT');
     return hit;
   }
-  const meta = await env.MEDIA.head(key);
+  // An unconditional GET already returns both the object and its metadata.
+  const fullRead = req.method === 'GET' && !rangeValue && !req.headers.has('if-none-match');
+  const meta = fullRead ? await env.MEDIA.get(key) : await env.MEDIA.head(key);
   if (!meta) return empty(404);
   const type = safeMediaType(meta.httpMetadata?.contentType, key.split('/')[0]);
-  if (!type) return empty(415);
+  if (!type) {
+    if (fullRead) await meta.body.cancel();
+    return empty(415);
+  }
   const headers = new Headers({...cors,
     'X-Outing-Cache':'MISS', 'Content-Type':type, 'Content-Length':String(meta.size), 'Accept-Ranges':'bytes',
     'Cache-Control':'public, max-age=300', ETag:meta.httpEtag, 'Last-Modified':meta.uploaded.toUTCString(),
@@ -73,7 +78,7 @@ export async function serveMedia(req, env, ctx, cache) {
       }
     }
   }
-  const object = await env.MEDIA.get(key,{onlyIf:{etagMatches:meta.etag}, ...(range ? {range} : {})});
+  const object = fullRead ? meta : await env.MEDIA.get(key,{onlyIf:{etagMatches:meta.etag}, ...(range ? {range} : {})});
   if (!object) return empty(404);
   if (!object.body) return empty(503,{'Retry-After':'1'});
   const response = new Response(object.body,{status:range ? 206 : 200,headers});

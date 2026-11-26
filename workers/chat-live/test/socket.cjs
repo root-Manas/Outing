@@ -8,14 +8,18 @@ const { Miniflare } = require('miniflare');
 test('a real hibernatable socket receives only inbox-scoped signed hints', async () => {
   const viewer=randomUUID(), other=randomUUID(), secret='test-only-key-repeated-over-32-characters';
   const token='test.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+120})).toString('base64url')+'.test';
+  let authRequests = 0;
   const mf = new Miniflare({
     name:'outing-chat-live-test',modules:true,compatibilityDate:'2025-11-01',
     script:readFileSync(join(__dirname,'../src/index.mjs'),'utf8'),
     durableObjects:{INBOXES:{className:'InboxShard',useSQLite:true}},
     bindings:{SUPABASE_URL:'https://auth.example',SUPABASE_ANON_KEY:'test-anon',DELIVERY_SECRET:secret},
-    outboundService:async request=>new Response(JSON.stringify({id:viewer}),{
+    outboundService:async request=>{
+      authRequests++;
+      return new Response(JSON.stringify({id:viewer}),{
       status:request.url==='https://auth.example/auth/v1/user' && request.headers.get('Authorization')==='Bearer '+token ? 200 : 401
-    }),
+      });
+    },
   });
   const request=async (path,init)=>init?.method==='POST'
     ? fetch(new URL(path,await mf.ready),init)
@@ -39,8 +43,14 @@ test('a real hibernatable socket receives only inbox-scoped signed hints', async
   try {
     assert.equal(await rejected({}),401);
     assert.equal(await rejected({Authorization:'Bearer invalid'}),401);
+    const expired='test.'+Buffer.from(JSON.stringify({exp:1})).toString('base64url')+'.test';
+    assert.equal(await rejected({Authorization:'Bearer '+expired}),401);
+    assert.equal(authRequests,0);
+    assert.equal(await rejected({Authorization:'Bearer '+token+'badsignature'}),401);
+    assert.equal(authRequests,1);
     const handshake=await request('/socket',{headers:{Upgrade:'websocket',Authorization:'Bearer '+token}});
     assert.equal(handshake.status,101);
+    assert.equal(authRequests,2);
     const ws=handshake.webSocket; ws.accept();
     const closed=new Promise(resolve=>ws.addEventListener('close',resolve,{once:true}));
     const frames=[];

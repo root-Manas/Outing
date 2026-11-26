@@ -12,11 +12,11 @@ function fixture(type = 'video/mp4') {
   const meta = {size:body.length, etag:'a', httpEtag:'"a"', uploaded:new Date(0), httpMetadata:{contentType:type}};
   const bucket = {
     async head(k) {calls.push('head'); return k === key ? meta : null;},
-    async get(k,{range,onlyIf}) {
+    async get(k,{range,onlyIf} = {}) {
       calls.push('get');
-      assert.equal(k,key);
-      assert.equal(onlyIf.etagMatches,meta.etag);
-      return {body:range ? body.slice(range.offset,range.offset+range.length) : body};
+      if (k !== key) return null;
+      if (onlyIf) assert.equal(onlyIf.etagMatches,meta.etag);
+      return {...meta, body:new Response(range ? body.slice(range.offset,range.offset+range.length) : body).body};
     },
   };
   const cache = {
@@ -39,7 +39,7 @@ test('stream and cache a complete object, including HEAD and conditional reads',
   assert.equal(head.headers.get('x-outing-cache'),'HIT');
   assert.equal(head.headers.get('content-length'),'10');
   assert.equal((await fetch({'if-none-match':'"a"'})).status,304);
-  assert.deepEqual(calls,['head','get']);
+  assert.deepEqual(calls,['get']);
 });
 
 test('ranges use bounded byte segments and isolate the full cache entry',async()=>{
@@ -70,7 +70,7 @@ test('deny private keys and unsafe types before streaming', async()=>{
   }
   assert.deepEqual(calls,[]);
   assert.equal((await fetch()).status,415);
-  assert.deepEqual(calls,['head']);
+  assert.deepEqual(calls,['get']);
   assert.equal((await fixture('text/html').fetch()).status,415);
   const photo=await fixture('image/jpeg').fetch();
   assert.equal(photo.headers.get('x-content-type-options'),'nosniff');
@@ -86,4 +86,11 @@ test('stream from R2 even when the cache API is unavailable', async()=>{
   cache.match=async()=>{throw Error('unavailable')};
   cache.put=async()=>{throw Error('unavailable')};
   assert.equal(await (await fetch()).text(),'0123456789');
+});
+
+test('cold HEAD and unchanged conditional requests read only metadata', async () => {
+  const {fetch,calls} = fixture();
+  assert.equal((await fetch({},'HEAD')).status,200);
+  assert.equal((await fetch({'If-None-Match':'"a"'})).status,304);
+  assert.deepEqual(calls,['head','head']);
 });

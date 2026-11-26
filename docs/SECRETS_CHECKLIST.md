@@ -1,5 +1,8 @@
 # Secrets Checklist (GitHub Environments)
 
+Historical configuration. Current Android distribution uses the [Android release guide](ANDROID_RELEASE.md).
+
+
 Use GitHub repo settings -> Environments and add secrets per environment.
 
 ## Shared Secret (all env jobs)
