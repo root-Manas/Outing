@@ -11,8 +11,10 @@ module.exports = async function download(req, res) {
   let destination = repository + '/releases';
   let version;
   try {
+    const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'cinder-4821-downloads' };
+    if (process.env.GITHUB_TOKEN) headers.Authorization = 'Bearer ' + process.env.GITHUB_TOKEN;
     const response = await fetch(endpoint, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'cinder-4821-downloads' },
+      headers,
       signal: AbortSignal.timeout(4000),
     });
     if (response.ok) {
