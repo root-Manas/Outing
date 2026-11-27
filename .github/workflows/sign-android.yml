@@ -48,11 +48,14 @@ jobs:
           gh release download "$tag" -R "$GITHUB_REPOSITORY" -p candidate.apk
           echo "$EXPECTED  candidate.apk" | sha256sum -c
           sdk=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          zipalign="$(dirname "$sdk")/zipalign"
           aapt="$(dirname "$sdk")/aapt"
           "$aapt" dump badging candidate.apk > "$RUNNER_TEMP/package.txt"
           grep '^package:' "$RUNNER_TEMP/package.txt" | grep -F "name='com.outing'" | grep -F "versionName='$version'"
-          "$sdk" sign --ks "$RUNNER_TEMP/outing.keystore" --ks-key-alias "$ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out "Outing-$version.apk" candidate.apk
+          "$zipalign" -v -p 4 candidate.apk candidate-aligned.apk
+          "$sdk" sign --ks "$RUNNER_TEMP/outing.keystore" --ks-key-alias "$ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out "Outing-$version.apk" candidate-aligned.apk
           "$sdk" verify --print-certs "Outing-$version.apk"
+          "$zipalign" -c 4 "Outing-$version.apk" && echo "Alignment verified OK"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: inputs.sha256 != ''
         with:
