@@ -1,0 +1,5 @@
+<resources>
+    <color name="outing_launch_background">#FFFFFF</color>
+    <color name="outing_launch_navigation">@android:color/black</color>
+    <bool name="outing_launch_light">true</bool>
+</resources>

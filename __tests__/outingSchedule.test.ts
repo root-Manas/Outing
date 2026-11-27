@@ -1,5 +1,12 @@
 import { outingVenue, venueError, venueMapsUrl, venueWithPin } from '../src/services/outingVenue';
-import { bookingMonths, outingScheduleWindow, validNewOutingDate } from '../src/services/outingSchedule';
+import { bookingMonths, daysToOutingLabel, outingScheduleWindow, validNewOutingDate } from '../src/services/outingSchedule';
+
+test('days to an outing counts local date boundaries', () => {
+  const now = new Date(2026, 11, 31, 23, 59);
+  expect(daysToOutingLabel(new Date(2027, 0, 1, 0, 1), now)).toBe('1 day');
+  expect(daysToOutingLabel(new Date(2026, 11, 31, 6), now)).toBe('Today');
+  expect(daysToOutingLabel(new Date(2026, 11, 29, 6), now)).toBe('2 days ago');
+});
 
 test('tomorrow and the whole last calendar day can be booked', () => {
   const today = new Date(2027, 7, 31, 13);

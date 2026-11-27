@@ -2,11 +2,11 @@ import { PlaceLink } from '../../components/PlaceLink';
 import { useOutingViewInterest } from '../../services/useOutingViewInterest';
 import { OutingVenueInput } from '../../components/OutingVenueInput';
 import { venueError } from '../../services/outingVenue';
-import { validNewOutingDate } from '../../services/outingSchedule';
+import { daysToOutingLabel, validNewOutingDate } from '../../services/outingSchedule';
 import { shareContent } from '../../services/shareContent';
 import { useActivityCatalog } from '../../services/activityService';
 import React, { useEffect, useState } from 'react';
-import { View, ScrollView, Pressable, Text, Modal, TextInput, Linking } from 'react-native';
+import { View, ScrollView, Pressable, Text, Modal, TextInput, Linking, Image } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { BackArrow } from '../../components/BackArrow';
@@ -22,7 +22,43 @@ import { outingAccess } from '../../services/outingAccess';
 import { joinOuting, leaveOuting, useOutingInvitations } from '../../services/outingAttendance';
 import { useOutingClock } from '../../services/useOutingClock';
 import { useOutingOccupancy } from '../../services/useOutingOccupancy';
-import { useAppStore, type Outing } from '../../store/appStore';
+import { normalizeMediaUrl, useAppStore, type Outing } from '../../store/appStore';
+
+function OrganizerIdentity({ lookupUid, name, ownPhoto, onPress }: {
+  lookupUid?: string; name: string; ownPhoto?: string; onPress: () => void;
+}) {
+  const { t } = useTheme();
+  const [organizer, setOrganizer] = useState<{ name?: string; photo: string }>();
+  const [failedPhoto, setFailedPhoto] = useState<string>();
+  useEffect(() => {
+    if (!lookupUid) return;
+    let active = true;
+    void (async () => {
+      try {
+        const { data, error } = await supabase.rpc('get_user_profile_public_v1', { p_user_id: lookupUid });
+        const row = data?.[0];
+        if (active && !error && row) setOrganizer({ name: row.name || row.username, photo: normalizeMediaUrl(row.avatar_url) });
+      } catch { /* The outing still carries the organizer's display name. */ }
+    })();
+    return () => { active = false; };
+  }, [lookupUid]);
+  const displayName = organizer?.name || name;
+  const photo = ownPhoto || organizer?.photo;
+  const initials = displayName.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+  return (
+    <Pressable onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: sp.md, flex: 1 }}>
+      <View style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', backgroundColor: t.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: t.border }}>
+        {photo && photo !== failedPhoto
+          ? <Image source={{ uri: photo }} resizeMode="cover" style={{ width: '100%', height: '100%' }} onError={() => setFailedPhoto(photo)} />
+          : <Sans size={16} weight="700" color={t.text}>{initials}</Sans>}
+      </View>
+      <View style={{ flexShrink: 1 }}>
+        <Syne size={16} style={{ color: t.text }}>{displayName}</Syne>
+        <Sans size={12} weight="600" color={t.accent}>Host</Sans>
+      </View>
+    </Pressable>
+  );
+}
 
 export function OutingDetailsScreen({ navigation, route }: any) {
   const { t } = useTheme();
@@ -108,10 +144,9 @@ export function OutingDetailsScreen({ navigation, route }: any) {
       return {
         id,
         name: profile.name || profile.username || 'You',
-        avatar: (profile.initials || 'ME').slice(0, 2).toUpperCase(),
       };
     }
-    return { id, name: `Member ${id}`, avatar: '👤' };
+    return { id, name: `Member ${id}` };
   };
 
   useEffect(() => {
@@ -156,6 +191,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     }
     joiningLock.current = true;
     setJoining(true);
+    setNotice(null);
     let result;
     try {
       result = sessionUid ? await joinOuting(outing.id) : access.kind === 'invited' ? acceptInvitation(outing.id, currentUserId) : rsvpOuting(outing.id, currentUserId);
@@ -164,11 +200,8 @@ export function OutingDetailsScreen({ navigation, route }: any) {
       return;
     } finally { joiningLock.current = false; setJoining(false); }
 
-    if (result === 'confirmed') setNotice('You’re going.');
-    if (result === 'pending') setNotice('Request sent to the host.');
     if (result === 'full') setNotice('This outing is currently full.');
     if (result === 'blocked') setNotice('This outing is no longer available to join.');
-    if (result === 'already') setNotice('You are already registered.');
   };
 
   const withdraw = async () => {
@@ -176,11 +209,11 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     joiningLock.current = true;
     setJoining(true);
     setWithdrawVisible(false);
+    setNotice(null);
     try {
       const result = sessionUid ? await leaveOuting(outing.id) : leaveLocal(outing.id);
       if (result === 'blocked') { setNotice('This outing can no longer be changed.'); return; }
-      if (outing.visibility === 'private') { navigation.goBack(); return; }
-      setNotice(access.kind === 'joined' ? 'You left the outing.' : access.kind === 'pending' ? 'Request withdrawn.' : 'Invitation declined.');
+      if (outing.visibility === 'private') navigation.goBack();
     } catch {
       setNotice('Could not update your RSVP. Try again.');
     } finally {
@@ -196,6 +229,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const reviewRequest = async (member: string | number, approve: boolean) => {
     if (reviewLock.current || !isHost || hasStarted) return;
     reviewLock.current = true;
+    setNotice(null);
     setHostActionBusyId(member);
     try {
       let result;
@@ -379,7 +413,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
             </Sans>
           </View>
           <View style={{ gap: 3 }}>
-            <Sans size={12} color={t.textMute}>Meeting place</Sans>
+            <Sans size={12} color={t.textMute}>Location</Sans>
             {outing.location && outing.location !== 'TBD'
               ? <PlaceLink value={outing.location} color={t.text} size={15} />
               : <Sans size={14} color={t.textMute}>Venue to be announced</Sans>}
@@ -390,15 +424,10 @@ export function OutingDetailsScreen({ navigation, route }: any) {
         <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
           <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>Organizer</Syne>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: t.surfaceHigh, padding: sp.md, borderRadius: 12, borderWidth: 1, borderColor: t.border }}>
-            <Pressable onPress={onOrganizerPress} style={{ flexDirection: 'row', alignItems: 'center', gap: sp.md, flex: 1 }}>
-              <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: t.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: t.border }}>
-                <Sans size={20}>{getFallbackPerson(outing.createdBy).avatar}</Sans>
-              </View>
-              <View>
-                <Syne size={16} style={{ color: t.text }}>{outing.host || getFallbackPerson(outing.createdBy).name}</Syne>
-                <Sans size={12} weight="600" color={t.accent}>Host</Sans>
-              </View>
-            </Pressable>
+            <OrganizerIdentity key={JSON.stringify([sessionUid, outing.hostUserId, isHost, outing.createdBy])}
+              lookupUid={sessionUid && !isHost ? outing.hostUserId : undefined}
+              name={isHost ? profile.name || profile.username || outing.host || 'You' : outing.host || 'Member'}
+              ownPhoto={isHost ? profile.avatarUrl : undefined} onPress={onOrganizerPress} />
             {!isHost ? (
               <NeoBtn
                 small
@@ -423,11 +452,9 @@ export function OutingDetailsScreen({ navigation, route }: any) {
               <Sans size={10} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4 }}>Attendance</Sans>
               <Syne size={22} style={{ color: t.text }}>{outing.attendees} going</Syne>
             </View>
-            <View style={{ flex: 1, backgroundColor: t.surface, borderWidth: 1, borderColor: Math.max(0, outing.max - outing.attendees) === 0 ? t.danger : t.border, borderRadius: 12, padding: sp.md }}>
-              <Sans size={10} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4 }}>Availability</Sans>
-              <Syne size={22} style={{ color: Math.max(0, outing.max - outing.attendees) === 0 ? t.danger : t.accent }}>
-                {Math.max(0, outing.max - outing.attendees) === 0 ? 'Full' : `${Math.max(0, outing.max - outing.attendees)} left`}
-              </Syne>
+            <View style={{ flex: 1, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, borderRadius: 12, padding: sp.md }}>
+              <Sans size={10} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4 }}>Days to outing</Sans>
+              <Syne size={22} style={{ color: t.text }}>{daysToOutingLabel(start, new Date(now))}</Syne>
             </View>
           </View>
         </View>

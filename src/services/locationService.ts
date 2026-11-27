@@ -1,4 +1,5 @@
 import { Platform, PermissionsAndroid } from 'react-native';
+import type { GeolocationResponse } from '@react-native-community/geolocation';
 import {
   checkLocationPermissionSilent,
   requestLocationPermissionOS,
@@ -12,13 +13,6 @@ export interface Coordinates {
 
 export interface ResolvedLocation extends Coordinates {
   city: string;
-}
-
-interface GeoPosition {
-  coords: {
-    latitude: number;
-    longitude: number;
-  };
 }
 
 // ── Location cache ──────────────────────────────────
@@ -45,27 +39,49 @@ export function clearLocationCache(): void {
 }
 
 // ── GPS ─────────────────────────────────────────────
-async function getCurrentPosition(): Promise<GeoPosition> {
+function readPosition(highAccuracy: boolean, timeout: number, maximumAge: number, silent = false): Promise<GeolocationResponse> {
   const { default: geolocation } = require('@react-native-community/geolocation') as typeof import('@react-native-community/geolocation');
-  const precise = Platform.OS !== 'android'
-    || await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
-  if (Platform.OS === 'android') {
-    // The permission gate already handled fine/coarse permission.
-    geolocation.setRNConfiguration({ skipPermissionRequests: true, locationProvider: 'android' });
-  }
-  const read = (highAccuracy: boolean) => new Promise<GeoPosition>((resolve, reject) => {
-    const timeout = highAccuracy ? 6500 : 2500;
+  geolocation.setRNConfiguration({
+    skipPermissionRequests: silent || Platform.OS === 'android',
+    enableBackgroundLocationUpdates: false,
+    locationProvider: 'android',
+  });
+  return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Location timed out. Check that device location is switched on, then retry.')), timeout + 500);
     geolocation.getCurrentPosition(
       position => { clearTimeout(timer); resolve(position); },
       error => { clearTimeout(timer); reject(error); },
-      { enableHighAccuracy: highAccuracy, timeout, maximumAge: highAccuracy ? 60_000 : 120_000 },
+      { enableHighAccuracy: highAccuracy, timeout, maximumAge },
     );
   });
-  try { return await read(false); }
+}
+
+async function getCurrentPosition(): Promise<GeolocationResponse> {
+  const precise = Platform.OS !== 'android'
+    || await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
+  try { return await readPosition(false, 2500, 120_000); }
   catch (error) {
     if (!precise || (error as { code?: number }).code === 1) throw error;
-    return read(true);
+    return readPosition(true, 6500, 60_000);
+  }
+}
+
+export const HOME_FIX_MAX_AGE_MS = 60_000;
+
+export async function readHomeLocationFix(): Promise<(Coordinates & { timestamp: number }) | null> {
+  try {
+    if (Platform.OS === 'android' && !await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION)) return null;
+    const position = await readPosition(true, 12_000, 10_000, true);
+    if ('mocked' in position && position.mocked === true) return null;
+    const { coords: { latitude, longitude, accuracy }, timestamp } = position;
+    const age = Date.now() - timestamp;
+    if (!Number.isFinite(age) || age < 0 || age >= HOME_FIX_MAX_AGE_MS
+      || !Number.isFinite(accuracy) || accuracy <= 0 || accuracy > 100
+      || !Number.isFinite(latitude) || Math.abs(latitude) > 90
+      || !Number.isFinite(longitude) || Math.abs(longitude) > 180) return null;
+    return { latitude, longitude, timestamp };
+  } catch {
+    return null;
   }
 }
 

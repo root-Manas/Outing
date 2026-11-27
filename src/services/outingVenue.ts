@@ -25,6 +25,18 @@ export function venueMapsUrl(value: string) {
   return mapsLink(value.trim())?.href ?? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(outingVenue(value).query)}`;
 }
 
+export function venueCoordinates(value: string) {
+  const url = mapsLink(value.trim());
+  const target = url ? url.searchParams.get('destination') || url.searchParams.get('query') || url.searchParams.get('q') || '' : value.trim();
+  const pin = target.match(pinPattern);
+  const place = url?.pathname.startsWith('/maps/place/')
+    ? url.pathname.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)(?:!|\/|$)/) : null;
+  const pair = pin ? pin.slice(2) : place?.slice(1);
+  if (!pair) return undefined;
+  const [latitude, longitude] = pair.map(Number);
+  return Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 ? { latitude, longitude } : undefined;
+}
+
 export function outingVenue(value: string) {
   const url = mapsLink(value.trim());
   if (url) {

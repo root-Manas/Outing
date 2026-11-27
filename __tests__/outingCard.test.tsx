@@ -5,10 +5,10 @@ import { shareContent } from '../src/services/shareContent';
 import { joinOuting } from '../src/services/outingAttendance';
 
 jest.mock('../src/services/shareContent', () => ({ shareContent: jest.fn() }));
+const mockHomeCoordinates = jest.fn((): { latitude: number; longitude: number } | null => ({ latitude: 0, longitude: 0 }));
+jest.mock('../src/services/useHomeCoordinates', () => ({ useHomeCoordinates: () => mockHomeCoordinates() }));
 jest.mock('../src/services/recommendationPreferences', () => ({ useRecommendationPreferences: () => ({enabled:false, weights:{}}) }));
 jest.mock('../src/services/useInterestOutings', () => ({ useInterestOutings: () => [] }));
-const mockDayPage = jest.fn((_owner: string, _day: string, _enabled: boolean) => ({}));
-jest.mock('../src/services/useDayOutings', () => ({ useDayOutings: (...args: [string, string, boolean]) => mockDayPage(...args) }));
 jest.mock('@react-navigation/native', () => ({ useFocusEffect: jest.fn() }));
 jest.mock('react-native', () => ({
   View: 'View', Pressable: 'Pressable', RefreshControl: 'RefreshControl',
@@ -31,8 +31,8 @@ jest.mock('../src/store/appStore', () => ({ useAppStore: (select: any) => select
 const mockState = {
   session: { user: { id: 'guest' } }, currentUserId: 2,
   outings: [{ id: 9, activity: 'walk', date: '2100-02-01', time: '15:00', title: 'Park walk',
-    location: 'City park', hostUserId: 'host', invitedUserIds: [], attendees: 1, max: 10, visibility: 'public', joinMode: 'host_review' }],
-  outingParticipants: {}, groups: [], follows: [], groupMembers: {}, profile: { activities: [] },
+    location: 'City park', venuePoint: { latitude: 0, longitude: 0.045 }, hostUserId: 'host', invitedUserIds: [], attendees: 1, max: 10, visibility: 'public', joinMode: 'host_review' }],
+  outingParticipants: {}, groups: [], follows: [], groupMembers: {}, profile: { activities: [], latitude: 20, longitude: 70 },
 };
 it('opens details from the card title and sends a request directly from the join button', async () => {
   const navigate = jest.fn();
@@ -58,22 +58,18 @@ it('opens details from the card title and sends a request directly from the join
   }
 });
 
-it('jumps between local months and keeps date discovery scoped to the selected day', async () => {
-  jest.useFakeTimers({ now: new Date(2026, 11, 30, 12) });
+it('shows venue distance in All and For You with no date ribbon', async () => {
   let tree!: ReactTestRenderer;
   try {
     await act(async () => { tree = create(<OutingsScreen navigation={{ navigate: jest.fn() }} />); });
-    const today = tree.root.findByProps({ accessibilityLabel: 'WED, 30 Dec 2026' });
-    expect(today.props.accessibilityState.selected).toBe(false);
-    await act(async () => today.props.onPress());
-    expect(mockDayPage).toHaveBeenLastCalledWith('guest', '2026-12-30', true);
-    expect(tree.root.findByProps({ accessibilityLabel: 'Previous month' }).props.disabled).toBe(true);
-    await act(async () => tree.root.findByProps({ accessibilityLabel: 'Next month' }).props.onPress());
-    expect(mockDayPage).toHaveBeenLastCalledWith('guest', '2027-01-01', true);
-    await act(async () => tree.root.findByProps({ accessibilityLabel: 'Previous month' }).props.onPress());
-    expect(mockDayPage).toHaveBeenLastCalledWith('guest', '2026-12-30', true);
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'Any date' })).toHaveLength(0);
+    expect(tree.root.findAllByProps({ children: '5 km away' }).length).toBeGreaterThan(0);
+    act(() => tree.root.findByProps({ children: 'For You' }).parent!.props.onPress());
+    expect(tree.root.findAllByProps({ children: '5 km away' }).length).toBeGreaterThan(0);
+    mockHomeCoordinates.mockReturnValueOnce(null);
+    act(() => tree.update(<OutingsScreen navigation={{ navigate: jest.fn() }} />));
+    expect(tree.root.findAllByProps({ children: 'Distance unavailable' }).length).toBeGreaterThan(0);
   } finally {
     await act(async () => tree?.unmount());
-    jest.useRealTimers();
   }
 });

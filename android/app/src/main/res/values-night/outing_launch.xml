@@ -1,0 +1,4 @@
+<resources>
+    <color name="outing_launch_background">#0C0B0A</color>
+    <bool name="outing_launch_light">false</bool>
+</resources>

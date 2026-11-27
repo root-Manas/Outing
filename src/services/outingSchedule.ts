@@ -14,6 +14,15 @@ export function validNewOutingDate(date: Date, today = new Date()) {
   return date >= min && date <= max;
 }
 
+export function daysToOutingLabel(start: Date, today: Date) {
+  const calendarDay = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  const days = (calendarDay(start) - calendarDay(today)) / 86_400_000;
+  if (!Number.isFinite(days)) return 'Unknown';
+  if (days === 0) return 'Today';
+  const count = Math.abs(days);
+  return `${count} ${count === 1 ? 'day' : 'days'}${days < 0 ? ' ago' : ''}`;
+}
+
 export function bookingMonths(today = new Date()) {
   const { min, max } = outingScheduleWindow(today);
   const months: Date[] = [];

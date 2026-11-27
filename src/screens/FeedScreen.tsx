@@ -365,6 +365,7 @@ export function FeedScreen({ route, navigation }: any) {
   const confirmAction = async () => {
     if (!pendingOutingId || !consentChecked || joining) return;
     setJoining(true);
+    setNotice(null);
     try {
       const result = session?.user?.id
         ? await joinOuting(pendingOutingId)
@@ -373,13 +374,8 @@ export function FeedScreen({ route, navigation }: any) {
           : rsvpOuting(pendingOutingId, currentUserId);
       setConsentVisible(false);
       setPendingOutingId(null);
-      pushNotice({
-        confirmed: "You're in!",
-        pending: 'Request sent.',
-        full: 'This outing is full.',
-        blocked: 'Invite-only outing.',
-        already: 'Already registered.',
-      }[result]);
+      if (result === 'full') pushNotice('This outing is full.');
+      if (result === 'blocked') pushNotice('This outing is no longer available to join.');
     } catch {
       setConsentVisible(false);
       pushNotice('Could not update your RSVP. Please retry.');

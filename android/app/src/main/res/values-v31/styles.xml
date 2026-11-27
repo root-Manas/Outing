@@ -1,0 +1,6 @@
+<resources>
+    <style name="OutingLaunchTheme" parent="OutingLaunchBase">
+        <item name="android:windowSplashScreenBackground">@color/outing_launch_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    </style>
+</resources>

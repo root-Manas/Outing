@@ -1,4 +1,4 @@
-import { outingLocationScore, outingDistanceMeters } from '../src/services/outingDiscovery';
+import { formatOutingDistance, outingLocationScore, outingDistanceMeters } from '../src/services/outingDiscovery';
 
 it('ranks a closer pinned venue first and never estimates distance from a city label', () => {
   expect(outingLocationScore('Pune', '', 0)).toBeGreaterThan(outingLocationScore('Pune', '', 5000));
@@ -14,5 +14,14 @@ it('ranks by actual venue point locally, including legacy private outing pins', 
     outingDistanceMeters(0, 0, {location, venuePoint} as import('../src/store/appStore').Outing);
   expect(distance('Mall', { latitude: 0, longitude: 0.01 })).toBe(1112);
   expect(distance('Cafe @ 0, 0.01')).toBe(1112);
+  expect(distance('https://www.google.com/maps/search/?api=1&query=0,0.01')).toBe(1112);
+  expect(distance('https://www.google.com/maps/@0,0.01,15z')).toBeUndefined();
   expect(distance('Mall')).toBeUndefined();
+});
+
+it('labels straight-line distances without inventing a value for a missing point', () => {
+  expect(formatOutingDistance(4900)).toBe('4.9 km away');
+  expect(formatOutingDistance(999)).toBe('1 km away');
+  expect(formatOutingDistance(206)).toBe('200 m away');
+  expect(formatOutingDistance(undefined)).toBe('Distance unavailable');
 });

@@ -6,7 +6,7 @@ import { joinOuting, leaveOuting } from '../src/services/outingAttendance';
 import { supabase } from '../src/services/supabaseClient';
 
 jest.mock('react-native', () => ({
-  Pressable: 'Pressable', View: 'View', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput',
+  Pressable: 'Pressable', View: 'View', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', Image: 'Image',
   Modal: ({ visible, children }: any) => visible ? children : null,
 }));
 jest.mock('@react-navigation/native', () => ({
@@ -26,6 +26,7 @@ jest.mock('../src/services/outingAttendance', () => ({ useOutingInvitations: () 
 jest.mock('../src/services/activityService', () => ({ useActivityCatalog: () => [] }));
 jest.mock('../src/services/supabaseClient', () => ({ supabase: { rpc: jest.fn() } }));
 jest.mock('../src/store/appStore', () => ({
+  normalizeMediaUrl: (url?: string) => url || '',
   useAppStore: Object.assign((selector: (state: typeof mockState) => unknown) => selector(mockState), { getState: () => mockState }),
 }));
 
@@ -51,11 +52,30 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => tree?.unmount()); });
 
+it('shows the organizer photo from their public profile, with initials if the image fails', async () => {
+  const uri = 'https://example.test/avatar.jpg';
+  rpc.mockResolvedValueOnce({ data: [{ name: 'Ada Lin', avatar_url: uri }] });
+  await render();
+  expect(rpc).toHaveBeenCalledWith('get_user_profile_public_v1', { p_user_id: 'host' });
+  const image = tree.root.findByType('Image' as any);
+  expect(image.props.source).toEqual({ uri });
+  act(() => image.props.onError());
+  expect(tree.root.findByProps({ children: 'AL' })).toBeTruthy();
+  expect(tree.root.findByProps({ children: 'Location' })).toBeTruthy();
+});
+
 it('sends a host-approval request with one tap', async () => {
   (joinOuting as jest.Mock).mockResolvedValue('pending');
   await render();
   await act(async () => { await button('Request to join')(); });
   expect(joinOuting).toHaveBeenCalledWith(5);
+  expect(tree.root.findAllByProps({ children: 'Request sent to the host.' })).toHaveLength(0);
+});
+it('still explains when the last spot is taken before joining', async () => {
+  (joinOuting as jest.Mock).mockResolvedValue('full');
+  await render();
+  await act(async () => { await button('Request to join')(); });
+  expect(tree.root.findByProps({ children: 'This outing is currently full.' })).toBeTruthy();
 });
 it('lets a guest decline a full private invitation and closes its detail', async () => {
   mockState.outings = [{ ...mockOuting, visibility: 'private', attendees: 3 }];

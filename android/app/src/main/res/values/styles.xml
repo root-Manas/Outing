@@ -2,8 +2,17 @@
 
     <!-- Base application theme. -->
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+        <item name="android:windowBackground">@color/outing_launch_background</item>
         <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
     </style>
+
+    <style name="OutingLaunchBase" parent="AppTheme">
+        <item name="android:windowBackground">@drawable/outing_launch</item>
+        <item name="android:statusBarColor">@color/outing_launch_background</item>
+        <item name="android:navigationBarColor">@color/outing_launch_navigation</item>
+        <item name="android:windowLightStatusBar">@bool/outing_launch_light</item>
+        <item name="android:windowLightNavigationBar">@bool/outing_launch_light</item>
+    </style>
+    <style name="OutingLaunchTheme" parent="OutingLaunchBase" />
 
 </resources>

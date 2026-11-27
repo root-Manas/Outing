@@ -1,5 +1,5 @@
 import { PermissionsAndroid, Platform } from 'react-native';
-import { clearLocationCache, getResolvedCurrentLocation } from '../src/services/locationService';
+import { clearLocationCache, getResolvedCurrentLocation, readHomeLocationFix } from '../src/services/locationService';
 
 const mockRead = jest.fn();
 jest.mock('@react-native-community/geolocation', () => ({
@@ -17,6 +17,31 @@ beforeEach(() => {
   mockRead.mockReset();
 });
 afterEach(() => { Platform.OS = originalOs; jest.restoreAllMocks(); });
+
+it('reads Home GPS only with existing fine permission', async () => {
+  const permission = jest.spyOn(PermissionsAndroid, 'check').mockResolvedValue(false);
+  await expect(readHomeLocationFix()).resolves.toBeNull();
+  expect(mockRead).not.toHaveBeenCalled();
+  permission.mockResolvedValue(true);
+  const timestamp = Date.now() - 500;
+  mockRead.mockImplementation(success => success({ coords: { ...fix.coords, accuracy: 12 }, timestamp }));
+  await expect(readHomeLocationFix()).resolves.toEqual({ ...fix.coords, timestamp });
+  expect(mockRead.mock.calls[0][2]).toMatchObject({ enableHighAccuracy: true, maximumAge: 10_000 });
+});
+
+it.each([
+  [60_001, 8], [-10_000, 8], [100, 101], [100, -1], [100, undefined],
+])('rejects a Home fix aged %s ms with %s metre accuracy', async (age, accuracy) => {
+  jest.spyOn(PermissionsAndroid, 'check').mockResolvedValue(true);
+  mockRead.mockImplementation(success => success({ coords: { ...fix.coords, accuracy }, timestamp: Date.now() - Number(age) }));
+  await expect(readHomeLocationFix()).resolves.toBeNull();
+});
+
+it('rejects native mock-provider positions even when they are fresh and precise', async () => {
+  jest.spyOn(PermissionsAndroid, 'check').mockResolvedValue(true);
+  mockRead.mockImplementation(success => success({ mocked: true, coords: { ...fix.coords, accuracy: 4 }, timestamp: Date.now() }));
+  await expect(readHomeLocationFix()).resolves.toBeNull();
+});
 
 it('uses the network provider when the user granted approximate location only', async () => {
   jest.spyOn(PermissionsAndroid, 'check').mockResolvedValue(false);

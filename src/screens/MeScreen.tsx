@@ -245,9 +245,9 @@ export function MeScreen() {
               <Syne size={17} style={{ color: t.text }}>{followingCount}</Syne>
               <Sans size={10} color={t.textDim}>Following</Sans>
             </Pressable>
-            <Pressable onPress={() => go('MyOutings')} style={{ flex: 1, alignItems: 'center', paddingVertical: 12 }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="My outings" onPress={() => go('MyOutings')} style={{ flex: 1, alignItems: 'center', paddingVertical: 12 }}>
               <Syne size={17} style={{ color: t.text }}>{myOutings.length}</Syne>
-              <Sans size={10} color={t.textDim}>Outings</Sans>
+              <Sans size={12} weight="700" color={t.textSub}>My outings</Sans>
             </Pressable>
           </View>
 
@@ -322,8 +322,8 @@ export function MeScreen() {
         {/* ── My Outings ─────────────────────────────────── */}
         <View style={{ marginTop: 20 }}>
           <SectionTitle label="My Outings" right={
-            <Pressable onPress={() => go('MyOutings')}>
-              <Sans size={11} weight="700" color={t.textDim}>See All ›</Sans>
+            <Pressable accessibilityRole="button" accessibilityLabel="See all my outings" onPress={() => go('MyOutings')} style={{ minHeight: 48, justifyContent: 'center', paddingHorizontal: 8 }}>
+              <Sans size={12} weight="700" color={t.textSub}>See all</Sans>
             </Pressable>
           } t={t} />
 

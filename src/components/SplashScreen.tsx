@@ -9,12 +9,8 @@ import {
   View,
 } from 'react-native';
 
-const SPLASH_COLORS = {
-  stage: '#0C0B0A',
-  cream: '#F4EFE6',
-  muted: '#A39B8F',
-  accent: '#D9833A',
-} as const;
+import { useTheme } from '../theme/ThemeContext';
+import { themes, type ThemeTokens } from '../theme/tokens';
 
 const WORDMARK_LETTERS = ['O', 'u', 't', 'i', 'n', 'g'] as const;
 const LETTER_STAGGER_MS = 65;
@@ -33,10 +29,12 @@ export interface SplashScreenProps {
 }
 
 /**
- * Animated obsidian splash stage for Outing with masked wordmark rise,
+ * Animated splash stage for Outing with masked wordmark rise,
  * bouncing accent dot, left-anchored bar reveal, and reduce-motion support.
  */
 export function SplashScreen({ ready, onFinish }: SplashScreenProps) {
+  const { theme, t } = useTheme();
+  const styles = splashStyles[theme];
   const [animDone, setAnimDone] = useState(false);
   const [skipRequested, setSkipRequested] = useState(false);
 
@@ -271,7 +269,7 @@ export function SplashScreen({ ready, onFinish }: SplashScreenProps) {
 
   return (
     <Animated.View style={[styles.overlay, { opacity: containerOpacity }]}>
-      <StatusBar barStyle="light-content" backgroundColor={SPLASH_COLORS.stage} />
+      <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={t.bg} />
       <Pressable
         style={styles.stage}
         onPress={handlePress}
@@ -347,15 +345,15 @@ export function SplashScreen({ ready, onFinish }: SplashScreenProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const createSplashStyles = (t: ThemeTokens) => StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 999,
-    backgroundColor: SPLASH_COLORS.stage,
+    backgroundColor: t.bg,
   },
   stage: {
     flex: 1,
-    backgroundColor: SPLASH_COLORS.stage,
+    backgroundColor: t.bg,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 32,
@@ -376,20 +374,20 @@ const styles = StyleSheet.create({
     fontSize: 52,
     lineHeight: 62,
     letterSpacing: -2,
-    color: SPLASH_COLORS.cream,
+    color: t.text,
   },
   wordmarkDot: {
     fontFamily: 'Syne_0',
     fontWeight: '800',
     fontSize: 52,
     lineHeight: 62,
-    color: SPLASH_COLORS.accent,
+    color: t.accent,
   },
   bar: {
     width: BAR_WIDTH,
     height: 2,
     borderRadius: 1,
-    backgroundColor: SPLASH_COLORS.cream,
+    backgroundColor: t.text,
     marginTop: 18,
     marginBottom: 16,
   },
@@ -397,7 +395,7 @@ const styles = StyleSheet.create({
     fontFamily: 'DMSans_1',
     fontSize: 16,
     lineHeight: 23,
-    color: SPLASH_COLORS.cream,
+    color: t.text,
     textAlign: 'center',
   },
   footer: {
@@ -406,7 +404,9 @@ const styles = StyleSheet.create({
     fontFamily: 'DMSans_0',
     fontSize: 12,
     letterSpacing: 0.4,
-    color: SPLASH_COLORS.muted,
+    color: t.textMute,
     textAlign: 'center',
   },
 });
+
+const splashStyles = { light: createSplashStyles(themes.light), dark: createSplashStyles(themes.dark) };

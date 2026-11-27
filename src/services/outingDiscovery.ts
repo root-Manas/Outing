@@ -1,4 +1,5 @@
 import { outingAccess } from './outingAccess';
+import { venueCoordinates } from './outingVenue';
 import type { Outing, ParticipantStatus } from '../store/appStore';
 
 export function canBrowseOuting(outing: Outing, userId: number, status?: ParticipantStatus, uid?: string | null, invited = false) {
@@ -17,16 +18,21 @@ export function outingLocationScore(city: string, venue: string, distanceM?: num
 }
 
 export function outingDistanceMeters(latitude: number | undefined, longitude: number | undefined, outing: Outing) {
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return undefined;
-  const pin = outing.venuePoint;
-  // Personal outings from the private account snapshot can carry an older named pin.
-  const legacy = pin ? null : outing.location.match(/(?:^| @ )(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/);
-  if (!pin && !legacy) return undefined;
-  const lat = pin?.latitude ?? Number(legacy![1]);
-  const lng = pin?.longitude ?? Number(legacy![2]);
-  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined;
+  if (latitude == null || longitude == null || !Number.isFinite(latitude) || !Number.isFinite(longitude)
+    || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return undefined;
+  const pin = outing.venuePoint ?? venueCoordinates(outing.location);
+  if (!pin) return undefined;
+  const { latitude: lat, longitude: lng } = pin;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined;
   const rad = Math.PI / 180;
-  const a = Math.sin((lat - latitude!) * rad / 2) ** 2 +
-    Math.cos(latitude! * rad) * Math.cos(lat * rad) * Math.sin((lng - longitude!) * rad / 2) ** 2;
+  const a = Math.sin((lat - latitude) * rad / 2) ** 2 +
+    Math.cos(latitude * rad) * Math.cos(lat * rad) * Math.sin((lng - longitude) * rad / 2) ** 2;
   return Math.round(12_742_000 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, a)))));
+}
+
+export function formatOutingDistance(meters?: number) {
+  if (meters === undefined || !Number.isFinite(meters) || meters < 0) return 'Distance unavailable';
+  if (meters < 100) return 'Less than 100 m away';
+  const rounded = Math.round(meters / 100) * 100;
+  return rounded < 1000 ? `${rounded} m away` : `${rounded / 1000} km away`;
 }

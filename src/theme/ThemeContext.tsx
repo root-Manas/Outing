@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useRef, useState, ReactNode } from 'react';
+import { useColorScheme } from 'react-native';
 import { ThemeTokens, themes } from './tokens';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -17,7 +18,9 @@ const ThemeCtx = createContext<ThemeContextType>({
 export const useTheme = () => useContext(ThemeCtx);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const systemTheme = useColorScheme();
+  const [preference, setTheme] = useState<'light' | 'dark' | null>(null);
+  const theme = preference ?? (systemTheme === 'dark' ? 'dark' : 'light');
   const selected = useRef<'light' | 'dark' | null>(null);
   useEffect(() => {
     let mounted = true;
