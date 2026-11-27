@@ -8,6 +8,7 @@ import { DAY_NAMES, MONTH_NAMES, MONTH_SHORT, addDays, fmt } from '../data/catal
 import { NeoCard } from '../components/NeoCard';
 import { outingAccess } from '../services/outingAccess';
 import { Header } from '../components/Header';
+import { FeedGlyph } from '../components/FeedGlyph';
 import { Syne, Sans } from '../components/Wordmark';
 import { useAppStore } from '../store/appStore';
 
@@ -184,9 +185,17 @@ export function OutingsScreen({ navigation }: any) {
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header wordmark right={
+        <>
         <Pressable accessibilityRole="button" onPress={() => navigation.navigate('MyOutings')} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: sp.sm }}>
           <Sans size={13} weight="700" color={t.text}>My outings</Sans>
         </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Create outing" onPress={() => navigation.navigate('CreateOuting')}
+          style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: t.invBg, alignItems: 'center', justifyContent: 'center' }}>
+            <FeedGlyph name="add" color={t.inv} size={20} />
+          </View>
+        </Pressable>
+        </>
       } />
       <View style={{ flex: 1 }}>
         <View style={{ paddingHorizontal: sp.lg, paddingTop: sp.md }}>
@@ -260,7 +269,7 @@ export function OutingsScreen({ navigation }: any) {
           maxToRenderPerBatch={5}
           windowSize={5}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
-          contentContainerStyle={{ padding: sp.lg, paddingBottom: 120 }}
+          contentContainerStyle={{ padding: sp.lg }}
           ListFooterComponent={signedIn && (listCursor || listError || listLoading) ? (
             <Pressable accessibilityRole="button" disabled={listLoading} onPress={() => void loadList(!!listCursor)}
               style={{ alignItems: 'center', padding: 14 }}>

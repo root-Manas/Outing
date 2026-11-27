@@ -17,7 +17,8 @@ jest.mock('react-native', () => ({
     : ListEmptyComponent,
 }));
 jest.mock('../src/components/NeoCard', () => ({ NeoCard: 'Card' }));
-jest.mock('../src/components/Header', () => ({ Header: 'Header' }));
+jest.mock('../src/components/Header', () => ({ Header: ({ right }: any) => right }));
+jest.mock('../src/components/FeedGlyph', () => ({ FeedGlyph: 'FeedGlyph' }));
 jest.mock('../src/components/Wordmark', () => ({ Sans: 'Sans', Syne: 'Syne' }));
 jest.mock('../src/components/PlaceLink', () => ({ PlaceLink: 'PlaceLink' }));
 jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => ({ t: {} }) }));
@@ -39,6 +40,9 @@ it('opens details from the card title and sends a request directly from the join
   let tree!: ReactTestRenderer;
   try {
     await act(async () => { tree = create(<OutingsScreen navigation={{ navigate }} />); });
+    act(() => tree.root.findByProps({ accessibilityLabel: 'Create outing' }).props.onPress());
+    expect(navigate).toHaveBeenCalledWith('CreateOuting');
+    navigate.mockClear();
     act(() => tree.root.findByProps({ accessibilityLabel: 'View Park walk' }).props.onPress());
     expect(navigate).toHaveBeenCalledWith('OutingDetails', { outingId: 9 });
     expect(joinOuting).not.toHaveBeenCalled();

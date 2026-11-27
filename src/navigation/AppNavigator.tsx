@@ -34,29 +34,11 @@ function BottomTabBar({ state, navigation }: any) {
   ];
 
   const closeCreate = () => setCreateOpen(false);
-  const openCreateOuting = () => {
-    navigation.getParent()?.navigate('CreateOuting');
-  };
   const activeTabName = tabs[state.index]?.name;
-  const showFloatingCreate = activeTabName === 'OutingsTab' || activeTabName === 'FeedTab';
-
-  const actionsByTab: Record<string, { label: string; run: () => void }[]> = {
-    OutingsTab: [{ label: 'Create Outing', run: openCreateOuting }],
-    FeedTab: [
-      { label: 'Post', run: () => navigation.navigate('FeedTab', { openComposer: true }) },
-      { label: 'Story', run: () => navigation.navigate('FeedTab', { openStory: true }) },
-    ],
-    MeTab: [],
-  };
-  const activeActions = actionsByTab[activeTabName] || [];
-
-  const onFabPress = () => {
-    if (activeActions.length === 1) {
-      activeActions[0].run();
-      return;
-    }
-    setCreateOpen(true);
-  };
+  const feedActions = [
+    { label: 'Post', run: () => navigation.navigate('FeedTab', { openComposer: true }) },
+    { label: 'Story', run: () => navigation.navigate('FeedTab', { openStory: true }) },
+  ];
 
   return (
     <View style={{ position: 'relative', backgroundColor: t.bg }}>
@@ -79,7 +61,7 @@ function BottomTabBar({ state, navigation }: any) {
             <Text style={{ fontFamily: 'Syne_0', fontSize: 12, color: t.textMute, letterSpacing: 1, textTransform: 'uppercase' }}>
               Create
             </Text>
-            {activeActions.map((action) => (
+            {feedActions.map((action) => (
               <Pressable key={action.label} accessibilityRole="button" onPress={() => {
                 if (Platform.OS === 'ios') afterDismiss.current = action.run;
                 closeCreate();
@@ -92,10 +74,10 @@ function BottomTabBar({ state, navigation }: any) {
         </Pressable>
       </Modal>
 
-      {showFloatingCreate ? (
+      {activeTabName === 'FeedTab' ? (
         <Pressable
-          accessibilityRole="button" accessibilityLabel={activeTabName === 'OutingsTab' ? 'Create outing' : 'Create'}
-          onPress={onFabPress}
+          accessibilityRole="button" accessibilityLabel="Create"
+          onPress={() => setCreateOpen(true)}
           style={{
             position: 'absolute',
             right: 18,
