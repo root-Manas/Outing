@@ -236,7 +236,40 @@ export function CreateOutingScreen({ navigation }: any) {
               <Sans size={11} color={t.danger} style={{ marginBottom: 12 }}>{venueError(form.location)}</Sans>
             )}
 
-            <View style={{ marginTop: 16 }}><Label t={t}>Date and time</Label></View>
+            <View style={{ marginTop: 16 }}>
+              <Label t={t}>Date and time</Label>
+              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+                {([
+                  { label: 'Tomorrow 9 AM', daysOffset: 1, hour: 9 },
+                  { label: 'Tomorrow 6 PM', daysOffset: 1, hour: 18 },
+                  { label: 'This Weekend', daysOffset: ((6 - new Date().getDay() + 7) % 7) || 7, hour: 10 },
+                ] as const).map((preset) => {
+                  const target = new Date();
+                  target.setDate(target.getDate() + preset.daysOffset);
+                  target.setHours(preset.hour, 0, 0, 0);
+                  const active = fmtDate(dateTime) === fmtDate(target) && dateTime.getHours() === preset.hour;
+                  return (
+                    <Pressable
+                      key={preset.label}
+                      accessibilityRole="button"
+                      onPress={() => setDateTime(target)}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 8,
+                        paddingHorizontal: 6,
+                        borderRadius: 8,
+                        borderWidth: 1,
+                        borderColor: active ? t.accent : t.border,
+                        backgroundColor: active ? t.surfaceHigh : t.surface,
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Sans size={11} weight="700" color={active ? t.accent : t.textSub} numberOfLines={1}>{preset.label}</Sans>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
             <Pressable accessibilityRole="button" accessibilityLabel={'Date and time, ' + scheduleLabel}
               accessibilityState={{ expanded: scheduleOpen }} onPress={() => setScheduleOpen(value => !value)}
               style={{ minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface,
@@ -319,6 +352,15 @@ export function CreateOutingScreen({ navigation }: any) {
             {validCapacity > 0 && !Validation.maxAttendees(validCapacity).isValid && (
               <Sans size={11} color={t.danger} style={{ marginBottom: 12 }}>{Validation.maxAttendees(validCapacity).error}</Sans>
             )}
+
+            <View style={{ backgroundColor: t.surfaceHigh, borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, gap: 4, marginTop: 4 }}>
+              <Sans size={10} weight="700" color={t.accent} style={{ textTransform: 'uppercase', letterSpacing: 0.7 }}>Outing Preview</Sans>
+              <Syne size={16} style={{ color: t.text }}>{form.title.trim() || 'Untitled Outing'}</Syne>
+              <Sans size={12} color={t.textSub}>{scheduleLabel} · {form.location.trim() || 'Venue TBD'}</Sans>
+              <Sans size={12} color={t.textMute}>
+                {access === 'public_open' ? 'Open to join' : 'Host approval'} · {form.capacity || '20'} spots
+              </Sans>
+            </View>
           </View>
         )}
 

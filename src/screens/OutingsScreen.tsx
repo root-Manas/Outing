@@ -39,22 +39,21 @@ export function OutingsScreen({ navigation }: any) {
     for (let day = firstDay; day <= max; day = addDays(day, 1)) result.push(day);
     return result;
   }, [todayKey]);
-  const [viewMode, setViewMode] = useState<'all' | 'for_you' | 'by_date'>('all');
-  const [chosenDate, setSelDate] = useState(todayKey);
-  const selDate = chosenDate < todayKey ? todayKey : chosenDate;
+  const [viewMode, setViewMode] = useState<'all' | 'for_you'>('all');
+  const [chosenDate, setSelDate] = useState<string | null>(null);
+  const selDate = chosenDate && chosenDate < todayKey ? todayKey : chosenDate;
   const dateRail = React.useRef<FlatList<Date>>(null);
-  const selectedDay = new Date(selDate + 'T00:00');
+  const selectedDay = new Date((selDate ?? todayKey) + 'T00:00');
   const lastDay = days[days.length - 1];
   const jumpToMonth = (delta: number) => {
     const first = new Date(selectedDay.getFullYear(), selectedDay.getMonth() + delta, 1);
     const index = Math.max(0, days.findIndex(day => day >= first));
     setSelDate(fmt(days[index]));
-    setViewMode('by_date');
     dateRail.current?.scrollToIndex({ index, animated: false });
   };
 
-  const byDate = viewMode === 'by_date' && signedIn;
-  const dayPage = useDayOutings(owner, selDate, byDate);
+  const byDate = selDate !== null && viewMode === 'all' && signedIn;
+  const dayPage = useDayOutings(owner, selDate ?? todayKey, byDate);
   const loadDay = dayPage.load;
   const currentUserId = useAppStore((s) => s.currentUserId);
   const outings = useAppStore((s) => s.outings);
@@ -140,9 +139,10 @@ export function OutingsScreen({ navigation }: any) {
 
   const visibleOutings = useMemo(() => {
     if (byDate) return (dayPage.cards ?? []).filter(card => Date.parse(card.startsAt) >= now);
-    if (viewMode === 'by_date') return upcoming.filter(o => o.date === selDate).sort((a,b) => a.time.localeCompare(b.time));
+    const base = selDate ? upcoming.filter(o => o.date === selDate) : upcoming;
+    if (selDate && !personal) return base.slice().sort((a, b) => a.time.localeCompare(b.time));
     const joined = groups.filter(g => (groupMembers[g.id] || []).includes(currentUserId));
-    return rankOutings(upcoming, personal, {
+    return rankOutings(base, personal, {
       now, city: profile.city || cityFallback || '', radius: profile.radius || 10, distances,
       interests: new Set([...profile.activities, ...joined.map(g => g.activity)]),
       preferredTimes: preferredOutingTimes(personal && preferences.enabled ? outings.filter(o => {
@@ -151,7 +151,7 @@ export function OutingsScreen({ navigation }: any) {
       }) : []),
       groupIds: new Set(joined.map(g => g.id)), follows: new Set(follows), invitations, weights: preferences.weights,
     });
-  }, [byDate, dayPage.cards, now, viewMode, upcoming, selDate, groups, groupMembers, currentUserId,
+  }, [byDate, dayPage.cards, now, upcoming, selDate, groups, groupMembers, currentUserId,
     personal, profile, cityFallback, distances, follows, invitations, preferences.weights, preferences.enabled, outings, outingParticipants]);
 
   const dayAttendance = useMemo(() => new Map(dayPage.cards?.map(card => [card.id, card.viewerStatus])), [dayPage.cards]);
@@ -160,6 +160,10 @@ export function OutingsScreen({ navigation }: any) {
   const fmtFullDate = (d: string) => {
     const dt = new Date(`${d}T00:00`);
     return `${DAY_NAMES[dt.getDay()]}, ${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]} ${dt.getFullYear()}`;
+  };
+  const fmtShortDate = (d: string) => {
+    const dt = new Date(`${d}T00:00`);
+    return `${DAY_NAMES[dt.getDay()]} ${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}`;
   };
 
   async function join(outingId: number, invited: boolean) {
@@ -198,69 +202,107 @@ export function OutingsScreen({ navigation }: any) {
         </>
       } />
       <View style={{ flex: 1 }}>
-        <View style={{ paddingHorizontal: sp.lg, paddingTop: sp.md }}>
-          <View accessibilityRole="tablist" style={{ flexDirection: 'row', backgroundColor: t.surface, borderWidth: 1, borderColor: t.borderHi, borderRadius: 12, overflow: 'hidden' }}>
-            {(['all', 'for_you', 'by_date'] as const).map(mode => {
+        <View style={{ paddingHorizontal: sp.lg, paddingTop: sp.md, paddingBottom: sp.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: sp.sm }}>
+          <View accessibilityRole="tablist" style={{ flexDirection: 'row', backgroundColor: t.surface, borderWidth: 1, borderColor: t.borderHi, borderRadius: 10, padding: 3, gap: 3 }}>
+            {(['all', 'for_you'] as const).map(mode => {
               const active = viewMode === mode;
-              return <Pressable key={mode} accessibilityRole="tab" accessibilityState={{ selected: active }}
-                onPress={() => setViewMode(mode)}
-                style={{ flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 46, borderLeftWidth: mode === 'all' ? 0 : 1, borderColor: t.borderHi, backgroundColor: active ? t.text : t.surface }}>
-                <Sans size={13} weight="700" color={active ? t.bg : t.textSub}>
-                  {mode === 'all' ? 'All' : mode === 'for_you' ? 'For you' : 'By date'}
-                </Sans>
-              </Pressable>;
+              return (
+                <Pressable key={mode} accessibilityRole="tab" accessibilityState={{ selected: active }}
+                  onPress={() => setViewMode(mode)}
+                  style={{ paddingHorizontal: 14, paddingVertical: 7, borderRadius: 7, backgroundColor: active ? t.invBg : 'transparent' }}>
+                  <Sans size={12} weight="700" color={active ? t.inv : t.textMute}>
+                    {mode === 'all' ? 'All' : 'For You'}
+                  </Sans>
+                </Pressable>
+              );
             })}
           </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            {selDate ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Clear date filter ${fmtShortDate(selDate)}`}
+                onPress={() => setSelDate(null)}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 8, backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.accent }}>
+                <Sans size={11} weight="700" color={t.accent}>{fmtShortDate(selDate)}</Sans>
+                <Sans size={11} weight="700" color={t.accent}>✕</Sans>
+              </Pressable>
+            ) : null}
+            <View style={{ paddingHorizontal: 9, paddingVertical: 5, borderRadius: 8, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border }}>
+              <Sans size={11} weight="700" color={t.textMute}>{visibleOutings.length}</Sans>
+            </View>
+          </View>
         </View>
-            {/* Date strip */}
-            <View style={{ paddingHorizontal: sp.lg, paddingTop: sp.sm, flexDirection: 'row', alignItems: 'center' }}>
-              <Syne size={19} style={{ flex: 1, color: t.text }}>
-                {MONTH_NAMES[Number(selDate.slice(5, 7)) - 1]} {selDate.slice(0, 4)}
-              </Syne>
-              {([-1, 1] as const).map(delta => {
-                const edge = delta < 0 ? days[0] : lastDay;
-                const disabled = edge.getMonth() === selectedDay.getMonth() && edge.getFullYear() === selectedDay.getFullYear();
-                return <Pressable key={delta} accessibilityRole="button" accessibilityLabel={delta < 0 ? 'Previous month' : 'Next month'}
-                  disabled={disabled} accessibilityState={{ disabled }} onPress={() => jumpToMonth(delta)}
-                  style={{ height: 48, width: 48, justifyContent: 'center', alignItems: 'center', opacity: disabled ? 0.3 : 1 }}>
-                  <View style={{ width: 9, height: 9, borderTopWidth: 2, borderRightWidth: 2, borderColor: t.text, transform: [{ rotate: delta < 0 ? '-135deg' : '45deg' }] }} />
-                </Pressable>;
-              })}
-            </View>
 
-            <View style={{ flexDirection: 'row', borderTopWidth: 1, borderBottomWidth: 1, borderColor: t.border }}>
-              <FlatList ref={dateRail} horizontal data={days} keyExtractor={fmt}
-                initialScrollIndex={Math.max(0, days.findIndex(d => fmt(d) === selDate))}
-                initialNumToRender={8} windowSize={5}
-                getItemLayout={(_data, index) => ({ length: 62, offset: index * 62, index })}
-                showsHorizontalScrollIndicator={false} style={{ flex: 1 }}
-                renderItem={({ item: d }) => {
-                  const key = fmt(d);
-                  const active = viewMode === 'by_date' && key === selDate;
-                  const hasOutings = active && byDate && dayPage.cards ? visibleOutings.length > 0 : knownDates.has(key);
-                  return (
-                    <Pressable
-                      key={key} accessibilityRole="button" accessibilityLabel={fmtFullDate(key) + (hasOutings ? ', outings available' : '')} accessibilityState={{ selected: active }}
-                      onPress={() => { setSelDate(key); setViewMode('by_date'); }}
-                      style={{
-                        width: 62,
-                        paddingTop: 13,
-                        paddingBottom: 11,
-                        backgroundColor: active ? t.text : t.bg,
-                        borderRightWidth: 1, borderRightColor: t.border,
-                        alignItems: 'center',
-                        gap: 4,
-                      }}
-                    >
-                      <Sans size={11} weight="700" color={active ? t.bg : t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                        {key === todayKey ? 'Today' : DAY_NAMES[d.getDay()]}
-                      </Sans>
-                      <Syne size={22} style={{ color: active ? t.bg : t.textSub }}>{d.getDate()}</Syne>
-                      <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: hasOutings ? active ? t.bg : t.accent : 'transparent' }} />
-                    </Pressable>
-                  );
-                }} />
-            </View>
+        <View style={{ paddingHorizontal: sp.lg, flexDirection: 'row', alignItems: 'center' }}>
+          <Syne size={17} style={{ flex: 1, color: t.text }}>
+            {MONTH_NAMES[selectedDay.getMonth()]} {selectedDay.getFullYear()}
+          </Syne>
+          {([-1, 1] as const).map(delta => {
+            const edge = delta < 0 ? days[0] : lastDay;
+            const disabled = edge.getMonth() === selectedDay.getMonth() && edge.getFullYear() === selectedDay.getFullYear();
+            return <Pressable key={delta} accessibilityRole="button" accessibilityLabel={delta < 0 ? 'Previous month' : 'Next month'}
+              disabled={disabled} accessibilityState={{ disabled }} onPress={() => jumpToMonth(delta)}
+              style={{ height: 40, width: 40, justifyContent: 'center', alignItems: 'center', opacity: disabled ? 0.3 : 1 }}>
+              <View style={{ width: 8, height: 8, borderTopWidth: 2, borderRightWidth: 2, borderColor: t.text, transform: [{ rotate: delta < 0 ? '-135deg' : '45deg' }] }} />
+            </Pressable>;
+          })}
+        </View>
+
+        <View style={{ flexDirection: 'row', borderTopWidth: 1, borderBottomWidth: 1, borderColor: t.border, paddingVertical: 6 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Any date"
+            accessibilityState={{ selected: selDate === null }}
+            onPress={() => setSelDate(null)}
+            style={{
+              width: 58,
+              marginLeft: sp.lg,
+              marginRight: 6,
+              borderRadius: 10,
+              backgroundColor: selDate === null ? t.invBg : t.surface,
+              borderWidth: 1,
+              borderColor: selDate === null ? t.invBg : t.border,
+              alignItems: 'center',
+              justifyContent: 'center',
+              paddingVertical: 8,
+            }}
+          >
+            <Sans size={10} weight="700" color={selDate === null ? t.inv : t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.5 }}>Any</Sans>
+            <Syne size={13} style={{ color: selDate === null ? t.inv : t.text }}>Dates</Syne>
+          </Pressable>
+          <FlatList ref={dateRail} horizontal data={days} keyExtractor={fmt}
+            initialScrollIndex={0}
+            initialNumToRender={8} windowSize={5}
+            getItemLayout={(_data, index) => ({ length: 58, offset: index * 58, index })}
+            showsHorizontalScrollIndicator={false} style={{ flex: 1 }}
+            contentContainerStyle={{ paddingRight: sp.lg, gap: 6 }}
+            renderItem={({ item: d }) => {
+              const key = fmt(d);
+              const active = key === selDate;
+              const hasOutings = active && byDate && dayPage.cards ? visibleOutings.length > 0 : knownDates.has(key);
+              return (
+                <Pressable
+                  key={key} accessibilityRole="button" accessibilityLabel={fmtFullDate(key) + (hasOutings ? ', outings available' : '')} accessibilityState={{ selected: active }}
+                  onPress={() => setSelDate(prev => (prev === key ? null : key))}
+                  style={{
+                    width: 52,
+                    paddingVertical: 8,
+                    borderRadius: 10,
+                    backgroundColor: active ? t.invBg : t.surface,
+                    borderWidth: 1,
+                    borderColor: active ? t.invBg : hasOutings ? t.borderHi : t.border,
+                    alignItems: 'center',
+                    gap: 2,
+                  }}
+                >
+                  <Sans size={10} weight="700" color={active ? t.inv : t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                    {key === todayKey ? 'Today' : DAY_NAMES[d.getDay()]}
+                  </Sans>
+                  <Syne size={18} style={{ color: active ? t.inv : hasOutings ? t.text : t.textMute }}>{d.getDate()}</Syne>
+                  <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: hasOutings ? t.accent : 'transparent' }} />
+                </Pressable>
+              );
+            }} />
+        </View>
 
         <FlatList
           data={visibleOutings}
@@ -269,7 +311,7 @@ export function OutingsScreen({ navigation }: any) {
           maxToRenderPerBatch={5}
           windowSize={5}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
-          contentContainerStyle={{ padding: sp.lg }}
+          contentContainerStyle={{ padding: sp.lg, paddingBottom: 110 }}
           ListFooterComponent={signedIn && (listCursor || listError || listLoading) ? (
             <Pressable accessibilityRole="button" disabled={listLoading} onPress={() => void loadList(!!listCursor)}
               style={{ alignItems: 'center', padding: 14 }}>
@@ -279,18 +321,25 @@ export function OutingsScreen({ navigation }: any) {
           ListEmptyComponent={!listLoading && !listError ? (
             <NeoCard style={{ flexDirection: 'row', borderRadius: 14, overflow: 'hidden', borderWidth: 1, elevation: 0, shadowOpacity: 0 }}>
               <View style={{ width: 82, backgroundColor: t.surfaceHigh, borderRightWidth: 1, borderColor: t.border, alignItems: 'center', justifyContent: 'center', paddingVertical: sp.md }}>
-                <Sans size={12} weight="700" color={t.textSub} style={{ textTransform: 'uppercase' }}>{MONTH_SHORT[(viewMode === 'by_date' ? selectedDay : today).getMonth()]}</Sans>
-                <Syne size={32} style={{ color: t.text }}>{(viewMode === 'by_date' ? selectedDay : today).getDate()}</Syne>
+                <Sans size={12} weight="700" color={t.textSub} style={{ textTransform: 'uppercase' }}>{MONTH_SHORT[selectedDay.getMonth()]}</Sans>
+                <Syne size={32} style={{ color: t.text }}>{selectedDay.getDate()}</Syne>
                 <View style={{ width: 24, height: 2, backgroundColor: t.accent, marginTop: sp.sm }} />
               </View>
               <View style={{ flex: 1, alignItems: 'flex-start', gap: sp.md, padding: sp.lg }}>
                 <Syne size={21} style={{ color: t.text }}>
-                  {viewMode === 'by_date' ? 'No outings on this date' : viewMode === 'for_you' ? 'No matches for you yet' : 'No upcoming outings here yet'}
+                  {selDate ? 'No outings on this date' : viewMode === 'for_you' ? 'No matches for you yet' : 'No upcoming outings here yet'}
                 </Syne>
-                <Pressable accessibilityRole="button" onPress={() => navigation.navigate('CreateOuting')}
-                  style={{ minHeight: 48, justifyContent: 'center', paddingHorizontal: sp.md, backgroundColor: t.invBg, borderRadius: 10 }}>
-                  <Sans size={14} weight="700" color={t.inv}>Create an outing</Sans>
-                </Pressable>
+                {selDate ? (
+                  <Pressable accessibilityRole="button" onPress={() => setSelDate(null)}
+                    style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: sp.md, backgroundColor: t.invBg, borderRadius: 10 }}>
+                    <Sans size={14} weight="700" color={t.inv}>Show all dates</Sans>
+                  </Pressable>
+                ) : (
+                  <Pressable accessibilityRole="button" onPress={() => navigation.navigate('CreateOuting')}
+                    style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: sp.md, backgroundColor: t.invBg, borderRadius: 10 }}>
+                    <Sans size={14} weight="700" color={t.inv}>Create an outing</Sans>
+                  </Pressable>
+                )}
               </View>
             </NeoCard>
           ) : null}
@@ -303,44 +352,74 @@ export function OutingsScreen({ navigation }: any) {
             });
             const openDetails = () => byDate || (personal && extraById.has(outing.id)) ? navigation.navigate('SharedItem', { kind: 'outing', id: outing.id }) : navigation.navigate('OutingDetails', { outingId: outing.id });
             const spots = Math.max(0, outing.max - outing.attendees);
+            const isFull = spots === 0;
+            const isUrgent = spots > 0 && spots <= 5;
             const distance = distances.get(outing.id);
             const busy = joiningId === outing.id;
             const disabled = access.canJoin && joiningId !== null;
             return (
-              <NeoCard style={{ marginBottom: sp.md, borderRadius: 14, borderWidth: 1, elevation: 0, shadowOpacity: 0, overflow: 'hidden' }}>
-                <View style={{ flexDirection: 'row' }}>
-                  <View style={{ width: 82, padding: sp.sm, paddingVertical: sp.md, alignItems: 'center', backgroundColor: t.surfaceHigh, borderRightWidth: 1, borderColor: t.border }}>
-                    <Sans size={12} weight="700" color={t.textSub} style={{ textTransform: 'uppercase' }}>{MONTH_SHORT[date.getMonth()]}</Sans>
-                    <Syne size={32} style={{ color: t.text }}>{date.getDate()}</Syne>
-                    <View style={{ width: 24, height: 2, backgroundColor: t.accent, marginVertical: sp.sm }} />
-                    <Sans size={13} weight="600" color={t.textSub} style={{ textAlign: 'center', fontVariant: ['tabular-nums'] }}>{date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</Sans>
+              <NeoCard onPress={openDetails} style={{ marginBottom: sp.md, borderRadius: 14, borderWidth: 1, elevation: 0, shadowOpacity: 0, overflow: 'hidden', padding: 0 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: sp.md, paddingVertical: 10, backgroundColor: t.surfaceHigh, borderBottomWidth: 1, borderBottomColor: t.border }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: t.invBg }}>
+                      <Sans size={10} weight="700" color={t.inv} style={{ textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                        {DAY_NAMES[date.getDay()]} {date.getDate()} {MONTH_SHORT[date.getMonth()]}
+                      </Sans>
+                    </View>
+                    <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border }}>
+                      <Sans size={10} weight="700" color={t.textSub} style={{ fontVariant: ['tabular-nums'] }}>
+                        {date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                      </Sans>
+                    </View>
                   </View>
-                  <View style={{ flex: 1, padding: sp.md, gap: sp.sm }}>
-                    <Pressable accessibilityRole="button" accessibilityLabel={`View ${outing.title}`} onPress={openDetails}
-                      style={{ gap: sp.xs, minHeight: 48, justifyContent: 'center' }}>
-                      <Syne size={20} numberOfLines={2} style={{ color: t.text }}>{outing.title}</Syne>
-                      {!!activity && <Sans size={13} weight="600" color={t.textSub}>{activity.emoji} {activity.label}</Sans>}
-                      {!!outing.host && <Sans size={12} color={t.textMute}>Hosted by {outing.host}</Sans>}
-                    </Pressable>
-                    <PlaceLink value={outing.location} size={14} color={t.text} />
-                    {viewMode === 'for_you' && distance !== undefined && <Sans size={12} color={t.textMute}>{(distance / 1000).toFixed(1)} km away</Sans>}
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {outing.visibility === 'private' && (
+                      <View style={{ paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5, backgroundColor: t.surface, borderWidth: 1, borderColor: t.borderHi }}>
+                        <Sans size={9} weight="700" color={t.textSub}>PVT</Sans>
+                      </View>
+                    )}
+                    {!!activity && (
+                      <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border }}>
+                        <Sans size={10} weight="600" color={t.textSub}>{activity.emoji} {activity.label}</Sans>
+                      </View>
+                    )}
                   </View>
                 </View>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: sp.sm, paddingHorizontal: sp.md, paddingVertical: sp.sm, borderTopWidth: 1, borderTopColor: t.border }}>
-                  <View style={{ flexGrow: 1, gap: 2 }}>
-                    <Sans size={13} weight="600" color={t.text}>{spots === 0 ? 'Full' : spots === 1 ? '1 spot left' : `${spots} spots left`}</Sans>
-                    <Sans size={12} color={t.textSub}>{outing.attendees} going</Sans>
+
+                <View style={{ padding: sp.md, gap: sp.sm }}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`View ${outing.title}`} onPress={openDetails}>
+                    <Syne size={19} numberOfLines={2} style={{ color: t.text, marginBottom: 2 }}>{outing.title}</Syne>
+                    {!!outing.host && <Sans size={12} color={t.textMute}>Hosted by <Sans size={12} weight="600" color={t.textSub}>{outing.host}</Sans></Sans>}
+                  </Pressable>
+
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: sp.sm, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, backgroundColor: t.bg, borderWidth: 1, borderColor: t.border }}>
+                    <View style={{ flex: 1 }}>
+                      <Sans size={9} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.6 }}>Venue</Sans>
+                      <PlaceLink value={outing.location} size={13} color={t.text} />
+                      {viewMode === 'for_you' && distance !== undefined && <Sans size={11} color={t.textMute}>{(distance / 1000).toFixed(1)} km away</Sans>}
+                    </View>
+                    <View style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: isFull ? t.danger : isUrgent ? t.accent : t.border }}>
+                      <Sans size={11} weight="700" color={isFull ? t.danger : isUrgent ? t.accent : t.textSub}>
+                        {isFull ? 'Full' : spots === 1 ? '1 spot left' : `${spots} spots left`}
+                      </Sans>
+                    </View>
                   </View>
-                  <Pressable accessibilityRole="button" accessibilityLabel={`Share outing: ${outing.title}`}
-                    onPress={() => { void shareContent('outing', outing.id, outing.title); }}
-                    style={{ minHeight: 48, justifyContent: 'center', paddingHorizontal: 8 }}>
-                    <Sans size={13} weight="600" color={t.textSub}>Share</Sans>
-                  </Pressable>
-                  <Pressable accessibilityRole="button" accessibilityState={{ disabled, busy }}
-                    disabled={disabled} onPress={access.canJoin ? () => void join(outing.id, access.kind === 'invited') : openDetails}
-                    style={{ minHeight: 48, justifyContent: 'center', borderRadius: 10, paddingHorizontal: 14, backgroundColor: access.canJoin ? t.invBg : t.surfaceHigh, opacity: disabled ? 0.6 : 1 }}>
-                    <Sans size={13} weight="700" color={access.canJoin ? t.inv : t.text}>{busy ? 'Saving…' : access.label}</Sans>
-                  </Pressable>
+                </View>
+
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: sp.sm, paddingHorizontal: sp.md, paddingVertical: 10, borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.surface }}>
+                  <Sans size={12} weight="600" color={t.textSub}>{outing.attendees} going</Sans>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Share outing: ${outing.title}`}
+                      onPress={() => { void shareContent('outing', outing.id, outing.title); }}
+                      style={{ minHeight: 40, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: t.border }}>
+                      <Sans size={12} weight="600" color={t.textSub}>Share</Sans>
+                    </Pressable>
+                    <Pressable accessibilityRole="button" accessibilityState={{ disabled, busy }}
+                      disabled={disabled} onPress={access.canJoin ? () => void join(outing.id, access.kind === 'invited') : openDetails}
+                      style={{ minHeight: 40, justifyContent: 'center', borderRadius: 8, paddingHorizontal: 14, backgroundColor: access.canJoin ? t.invBg : t.surfaceHigh, opacity: disabled ? 0.6 : 1 }}>
+                      <Sans size={12} weight="700" color={access.canJoin ? t.inv : t.text}>{busy ? 'Saving…' : access.label}</Sans>
+                    </Pressable>
+                  </View>
                 </View>
               </NeoCard>
             );

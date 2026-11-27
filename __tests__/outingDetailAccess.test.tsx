@@ -82,6 +82,6 @@ it('loads host requests again after an error and approves a request', async () =
 it('opens the actual group thread for a confirmed guest', async () => {
   mockState.outingParticipants = { 5: { 1: 'confirmed' } };
   await render();
-  await act(async () => tree.root.findByProps({ children: 'Outing chat' }).parent!.props.onPress());
+  await act(async () => tree.root.findByProps({ accessibilityLabel: 'Open group chat' }).props.onPress());
   expect(nav.navigate).toHaveBeenCalledWith('ChatThread', { groupId: 12 });
 });

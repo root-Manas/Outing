@@ -350,7 +350,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           </View>
 
           <View style={{ flexDirection: 'row', gap: sp.md, alignItems: 'flex-end' }}>
-            <View style={{ width: 70, height: 80, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center', borderRadius: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 10, elevation: 4 }}>
+            <View style={{ width: 70, height: 80, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center', borderRadius: 12, shadowColor: t.shadow, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 10, elevation: 4 }}>
               <Sans size={12} weight="700" color={t.accent} style={{ marginBottom: 2 }}>
                 {MONTH_SHORT[start.getMonth()]}
               </Sans>
@@ -417,9 +417,19 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           <Sans size={14} color={t.textSub} style={{ lineHeight: 22 }}>{outing.outingDetails}</Sans>
         </View>}
 
-        <View style={{ padding: sp.lg, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: t.border }}>
-          <Syne size={16} style={{ color: t.text }}>{outing.attendees} going</Syne>
-          <Sans size={14} color={t.textSub}>{Math.max(0, outing.max - outing.attendees)} spots left</Sans>
+        <View style={{ paddingHorizontal: sp.lg, paddingTop: sp.lg, paddingBottom: sp.sm }}>
+          <View style={{ flexDirection: 'row', gap: sp.sm }}>
+            <View style={{ flex: 1, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, borderRadius: 12, padding: sp.md }}>
+              <Sans size={10} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4 }}>Attendance</Sans>
+              <Syne size={22} style={{ color: t.text }}>{outing.attendees} going</Syne>
+            </View>
+            <View style={{ flex: 1, backgroundColor: t.surface, borderWidth: 1, borderColor: Math.max(0, outing.max - outing.attendees) === 0 ? t.danger : t.border, borderRadius: 12, padding: sp.md }}>
+              <Sans size={10} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4 }}>Availability</Sans>
+              <Syne size={22} style={{ color: Math.max(0, outing.max - outing.attendees) === 0 ? t.danger : t.accent }}>
+                {Math.max(0, outing.max - outing.attendees) === 0 ? 'Full' : `${Math.max(0, outing.max - outing.attendees)} left`}
+              </Syne>
+            </View>
+          </View>
         </View>
 
         {isHost && !hasStarted && (outing.joinMode === 'host_review' || pendingRequests.length > 0 || requestsError) ? (
@@ -451,13 +461,39 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           </View>
         ) : null}
 
-        <View style={{ paddingHorizontal: sp.lg, flexDirection: 'row', gap: sp.lg }}>
+        <View style={{ paddingHorizontal: sp.lg, paddingVertical: sp.md, gap: sp.sm }}>
           {sessionUid && outing.groupId > 0 && (isHost || status === 'confirmed' || status === 'attended') && (
-            <Pressable accessibilityRole="button" disabled={loadingChat} onPress={openGroupChat} style={{ minHeight: 44, justifyContent: 'center' }}>
-              <Sans size={13} weight="700" color={t.accent}>{loadingChat ? 'Opening chat…' : 'Outing chat'}</Sans>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open group chat"
+              disabled={loadingChat}
+              onPress={openGroupChat}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                backgroundColor: t.surfaceHigh,
+                borderRadius: 12,
+                borderWidth: 1.5,
+                borderColor: t.accent,
+                padding: sp.md,
+                gap: sp.md,
+              }}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Syne size={15} style={{ color: t.text }}>{loadingChat ? 'Opening chat…' : 'Open Group Chat'}</Syne>
+                <Sans size={12} color={t.textSub}>Coordinate plans and message attendees</Sans>
+              </View>
+              <View style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: t.invBg }}>
+                <Sans size={12} weight="700" color={t.inv}>Chat →</Sans>
+              </View>
             </Pressable>
           )}
-          {!isHost && <Pressable accessibilityRole="button" onPress={() => setReportVisible(true)} style={{ minHeight: 44, justifyContent: 'center' }}><Sans size={13} color={t.textMute}>Report</Sans></Pressable>}
+          {!isHost && (
+            <Pressable accessibilityRole="button" onPress={() => setReportVisible(true)} style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}>
+              <Sans size={12} color={t.textMute}>Report this outing</Sans>
+            </Pressable>
+          )}
         </View>
       </ScrollView>
 
