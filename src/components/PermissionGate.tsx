@@ -2,7 +2,6 @@ import React, { useEffect, useRef } from 'react';
 import { View, Modal, Pressable, Animated, Easing, Linking } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { Syne, Sans } from './Wordmark';
-import { NeoBtn } from './NeoBtn';
 import { sp } from '../theme/tokens';
 
 export type PermissionType = 'location' | 'media' | 'camera' | 'notifications' | 'contacts';
@@ -140,13 +139,11 @@ export function PermissionGate({ visible, type, settingsMode, onAllow, onDeny }:
           opacity: fadeAnim,
         }}
       >
-        {/* Backdrop tap */}
         <Pressable
           style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }}
           onPress={onDeny}
         />
 
-        {/* Card */}
         <Animated.View
           style={{
             width: '100%',
@@ -161,10 +158,8 @@ export function PermissionGate({ visible, type, settingsMode, onAllow, onDeny }:
             transform: [{ scale: scaleAnim }],
           }}
         >
-          {/* Top accent bar */}
           <View style={{ height: 4, backgroundColor: t.accent }} />
 
-          {/* Icon */}
           <View
             style={{
               alignItems: 'center',
@@ -192,7 +187,6 @@ export function PermissionGate({ visible, type, settingsMode, onAllow, onDeny }:
             </View>
           </View>
 
-          {/* Copy */}
           <View style={{ padding: sp.lg, paddingTop: sp.md }}>
             <Syne size={26} style={{ color: t.text, lineHeight: 32, marginBottom: sp.sm }}>
               {title}
@@ -201,7 +195,6 @@ export function PermissionGate({ visible, type, settingsMode, onAllow, onDeny }:
               {body}
             </Sans>
 
-            {/* Benefit chip */}
             {!settingsMode && (
               <View
                 style={{
@@ -221,7 +214,6 @@ export function PermissionGate({ visible, type, settingsMode, onAllow, onDeny }:
             )}
           </View>
 
-          {/* Actions */}
           <View
             style={{
               flexDirection: 'row',

@@ -87,9 +87,9 @@ Deno.serve(async (req) => {
         });
       }
 
-      // Only expose public-facing media folders.
+      // Only expose public-facing media folders and block traversal segments.
       const allowedReadPrefixes = ["avatars/", "posts/"];
-      if (!allowedReadPrefixes.some((prefix) => key.startsWith(prefix))) {
+      if (key.includes("..") || !allowedReadPrefixes.some((prefix) => key.startsWith(prefix))) {
         return new Response(JSON.stringify({ error: "Unsupported media key" }), {
           status: 400,
           headers: { "Content-Type": "application/json", ...corsHeaders },

@@ -1,20 +1,24 @@
+import { useActivityCatalog } from '../services/activityService';
 import React, { useMemo, useState } from 'react';
 import { View, ScrollView, Pressable, Text } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
-import { ACTIVITIES, MONTH_SHORT } from '../data/catalog';
+import { MONTH_SHORT } from '../data/catalog';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
+import { useOutingInvitations } from '../services/outingAttendance';
+import { useOutingClock } from '../services/useOutingClock';
 import { useAppStore, Outing } from '../store/appStore';
 
-type Tab = 'Upcoming' | 'Pending' | 'Hosted' | 'Past';
-const TABS: Tab[] = ['Upcoming', 'Pending', 'Hosted', 'Past'];
+type Tab = 'Upcoming' | 'Invited' | 'Pending' | 'Hosted' | 'Past';
+const TABS: Tab[] = ['Upcoming', 'Invited', 'Pending', 'Hosted', 'Past'];
 
 function OutingRow({ outing, onPress, t }: { outing: Outing; onPress: () => void; t: any }) {
-  const activityObj = ACTIVITIES.find((a) => a.id === outing.activity);
+  const activityCatalog = useActivityCatalog();
+  const activityObj = activityCatalog.find((a) => a.id === outing.activity);
   let mth = '';
   let dt = 0;
   try {
-    const d = new Date(outing.date);
+    const d = new Date(`${outing.date}T${outing.time}`);
     if (!isNaN(d.getTime())) {
       mth = MONTH_SHORT[d.getMonth()] || '';
       dt = d.getDate();
@@ -64,6 +68,7 @@ function OutingRow({ outing, onPress, t }: { outing: Outing; onPress: () => void
 function EmptyState({ tab, t }: { tab: Tab; t: any }) {
   const messages: Record<Tab, { emoji: string; title: string; sub: string }> = {
     Upcoming: { emoji: '📅', title: 'No upcoming outings', sub: 'Browse outings and RSVP to get started.' },
+    Invited: { emoji: '✉️', title: 'No outing invitations', sub: 'Invitations from hosts will appear here.' },
     Pending: { emoji: '⏳', title: 'No pending requests', sub: 'When you request to join a host-approved outing, it will appear here.' },
     Hosted: { emoji: '🎤', title: 'You haven\'t hosted yet', sub: 'Create your first outing and rally your crew.' },
     Past: { emoji: '🕰️', title: 'No past outings', sub: 'Outings you\'ve attended will show up here.' },
@@ -84,13 +89,16 @@ export function MyOutingsScreen({ navigation }: any) {
 
   // Pull raw data and compute in-component to avoid selector crash
   const outingsRaw = useAppStore((s) => s.outings);
+  useActivityCatalog(outingsRaw.map(item => item.activity));
   const participants = useAppStore((s) => s.outingParticipants);
   const currentUserId = useAppStore((s) => s.currentUserId);
 
-  const now = useMemo(() => new Date(), []);
+  const now = useOutingClock();
+  const invitations = useOutingInvitations();
 
   const data = useMemo(() => {
     const upcoming: Outing[] = [];
+    const invited: Outing[] = [];
     const pending: Outing[] = [];
     const hosted: Outing[] = [];
     const past: Outing[] = [];
@@ -98,34 +106,35 @@ export function MyOutingsScreen({ navigation }: any) {
     for (const o of outingsRaw) {
       const status = participants[o.id]?.[currentUserId];
 
-      // Hosted
       if (o.createdBy === currentUserId) {
         hosted.push(o);
       }
 
-      // Upcoming
+      if (invitations.has(o.id) || status === 'invited') {
+        if (new Date(`${o.date}T${o.time}`).getTime() >= now) invited.push(o);
+        continue;
+      }
+
       if (status === 'confirmed') {
         try {
-          if (new Date(o.date) >= now) upcoming.push(o);
+          if (new Date(`${o.date}T${o.time}`).getTime() >= now) upcoming.push(o);
           else past.push(o);
         } catch {
           upcoming.push(o);
         }
       }
 
-      // Pending
       if (status === 'pending') {
         pending.push(o);
       }
 
-      // Past (attended/missed)
       if (status === 'attended' || status === 'missed' || status === 'cancelled') {
         if (!past.includes(o)) past.push(o);
       }
     }
 
-    return { Upcoming: upcoming, Pending: pending, Hosted: hosted, Past: past };
-  }, [outingsRaw, participants, currentUserId, now]);
+    return { Upcoming: upcoming, Invited: invited, Pending: pending, Hosted: hosted, Past: past };
+  }, [outingsRaw, participants, currentUserId, now, invitations]);
 
   const list = data[activeTab];
 
@@ -133,7 +142,6 @@ export function MyOutingsScreen({ navigation }: any) {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header back onBack={() => navigation.goBack()} title="My Outings" showNotification={false} />
 
-      {/* Tab Switcher */}
       <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: t.border }}>
         {TABS.map((tab) => {
           const isActive = tab === activeTab;
@@ -152,7 +160,6 @@ export function MyOutingsScreen({ navigation }: any) {
         })}
       </View>
 
-      {/* Content */}
       <ScrollView contentContainerStyle={{ paddingBottom: 100 }}>
         {list.length === 0 ? (
           <EmptyState tab={activeTab} t={t} />
@@ -170,5 +177,3 @@ export function MyOutingsScreen({ navigation }: any) {
     </View>
   );
 }
-
-

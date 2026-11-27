@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
-import { View, ScrollView, TextInput, Pressable, Text, Modal, KeyboardAvoidingView, Platform } from 'react-native';
+import React, { useMemo, useRef, useState } from 'react';
+import { View, ScrollView, TextInput, Pressable, Text, Modal, KeyboardAvoidingView, Platform, Alert } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { Syne, Sans } from './Wordmark';
 import { sp } from '../theme/tokens';
-import { ACTIVITIES, ACTIVITY_CATEGORIES, Activity } from '../data/catalog';
+import { ACTIVITY_CATEGORIES, Activity } from '../data/catalog';
+import { createCustomActivity, resolveActivityIds, useActivityCatalog, useLoadCustomActivities } from '../services/activityService';
 import { useAppStore } from '../store/appStore';
 
 interface ActivityBubblePickerProps {
@@ -110,13 +111,16 @@ export function ActivityBubblePicker({
   const [customName, setCustomName] = useState('');
   const [customEmoji, setCustomEmoji] = useState('✨');
 
-  const customActivities = useAppStore((s) => s.customActivities || []);
-  const addCustomActivity = useAppStore((s) => s.addCustomActivity);
+  const owner = useAppStore(state => state.session?.user?.id);
+  const catalog = useActivityCatalog();
+  const allActivities = useMemo(() => {
+    const savedLabels = new Set(catalog.filter(item => !item.id.startsWith('custom-')).map(item => item.label.toLowerCase()));
+    return catalog.filter(item => !item.id.startsWith('custom-') || selected.includes(item.id) || !savedLabels.has(item.label.toLowerCase()));
+  }, [catalog, selected]);
+  const load = useLoadCustomActivities(!modal || !!visible || selected.some(id => id.startsWith('custom:')), selected);
+  const saving = useRef(false);
+  const [busy, setBusy] = useState(false);
 
-  // Merge built-in + custom activities
-  const allActivities = useMemo(() => [...ACTIVITIES, ...customActivities], [customActivities]);
-
-  // Filter by search
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
     if (!q) return allActivities;
@@ -128,7 +132,6 @@ export function ActivityBubblePicker({
     );
   }, [search, allActivities]);
 
-  // Group by category
   const grouped = useMemo(() => {
     const cats: Record<string, Activity[]> = {};
     for (const a of filtered) {
@@ -145,30 +148,53 @@ export function ActivityBubblePicker({
 
   const displayItems = activeCategory ? (grouped[activeCategory] || []) : filtered;
 
-  // O(1) selection lookup
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const selectedCount = selected.length;
 
-  const handleAddCustom = () => {
+  const selectionFull = !single && max !== undefined && selectedCount >= max;
+
+  const toggleActivity = async (id: string) => {
+    if (selectedSet.has(id) || !id.startsWith('custom-')) {
+      onToggle(id);
+      return;
+    }
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      const [canonical] = await resolveActivityIds(owner, [id]);
+      if (!selectedSet.has(canonical)) onToggle(canonical);
+    } catch (error) {
+      Alert.alert('Activity unavailable', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      saving.current = false;
+    }
+  };
+
+  const handleAddCustom = async () => {
     const name = customName.trim();
-    if (!name) return;
-    const id = `custom-${name.toLowerCase().replace(/\s+/g, '-')}-${Date.now()}`;
-    const newActivity: Activity = {
-      id,
-      label: name,
-      emoji: customEmoji || '✨',
-      category: 'Other',
-    };
-    addCustomActivity(newActivity);
-    onToggle(id);
-    setCustomName('');
-    setCustomEmoji('✨');
-    setAddingCustom(false);
+    if (saving.current || !name || selectionFull) return;
+    saving.current = true;
+    setBusy(true);
+    try {
+      const activity = await createCustomActivity(owner, name, customEmoji || '✨');
+      if (!selectedSet.has(activity.id)) onToggle(activity.id);
+      setCustomName('');
+      setCustomEmoji('✨');
+      setAddingCustom(false);
+    } catch (error) {
+      Alert.alert('Could not add activity', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  };
+
+  const closeCustomForm = () => {
+    if (!saving.current) setAddingCustom(false);
   };
 
   const content = (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      {/* Header */}
       <View style={{ paddingHorizontal: sp.lg, paddingTop: sp.lg, paddingBottom: sp.sm }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
           <Syne size={22} style={{ color: t.text }}>{title}</Syne>
@@ -182,7 +208,6 @@ export function ActivityBubblePicker({
           {selected.length} selected{max ? ` · max ${max}` : ''}
         </Sans>
 
-        {/* Search bar */}
         <TextInput
           value={search}
           onChangeText={setSearch}
@@ -203,7 +228,6 @@ export function ActivityBubblePicker({
         />
       </View>
 
-      {/* Category chips */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -244,20 +268,18 @@ export function ActivityBubblePicker({
       </ScrollView>
       <View style={{ height: 12 }} />
 
-      {/* Bubbles */}
       <ScrollView contentContainerStyle={{ paddingHorizontal: sp.lg, paddingBottom: 120 }}>
         {activeCategory ? (
-          <BubbleGrid items={displayItems} selectedSet={selectedSet} onToggle={onToggle} single={single} max={max} selectedCount={selectedCount} t={t} />
+          <BubbleGrid items={displayItems} selectedSet={selectedSet} onToggle={toggleActivity} single={single} max={max} selectedCount={selectedCount} t={t} />
         ) : (
           activeCats.map((cat) => (
             <View key={cat} style={{ marginBottom: 20 }}>
               <Syne size={13} style={{ color: t.textMute, letterSpacing: 1.2, marginBottom: 10, textTransform: 'uppercase' }}>{cat}</Syne>
-              <BubbleGrid items={grouped[cat]} selectedSet={selectedSet} onToggle={onToggle} single={single} max={max} selectedCount={selectedCount} t={t} />
+              <BubbleGrid items={grouped[cat]} selectedSet={selectedSet} onToggle={toggleActivity} single={single} max={max} selectedCount={selectedCount} t={t} />
             </View>
           ))
         )}
 
-        {/* No results */}
         {filtered.length === 0 && (
           <View style={{ alignItems: 'center', paddingVertical: 32 }}>
             <Text style={{ fontSize: 32, marginBottom: 8 }}>🔍</Text>
@@ -265,8 +287,13 @@ export function ActivityBubblePicker({
           </View>
         )}
 
-        {/* Add yours button */}
-        {showAddCustom && (
+        {load.error && (
+          <Pressable onPress={load.retry}>
+            <Sans size={12} color={t.textSub}>Could not load saved activities. Tap to retry.</Sans>
+          </Pressable>
+        )}
+
+        {showAddCustom && !selectionFull && (
           <Pressable
             onPress={() => setAddingCustom(true)}
             style={{
@@ -290,10 +317,9 @@ export function ActivityBubblePicker({
         )}
       </ScrollView>
 
-      {/* Add Custom Modal */}
-      <Modal visible={addingCustom} transparent animationType="fade" onRequestClose={() => setAddingCustom(false)}>
+      <Modal visible={addingCustom} transparent animationType="fade" onRequestClose={closeCustomForm}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-          <Pressable onPress={() => setAddingCustom(false)} style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
+          <Pressable onPress={closeCustomForm} style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
             <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.bg, borderTopWidth: 2, borderTopColor: t.border, padding: sp.lg, paddingBottom: 40 }}>
               <View style={{ height: 4, backgroundColor: t.text, width: 40, alignSelf: 'center', marginBottom: 16, borderRadius: 2 }} />
               <Syne size={18} style={{ color: t.text, marginBottom: 16 }}>Add Custom Activity</Syne>
@@ -340,7 +366,7 @@ export function ActivityBubblePicker({
               </View>
 
               <Pressable
-                onPress={handleAddCustom}
+                onPress={handleAddCustom} disabled={busy || !customName.trim() || selectionFull}
                 style={{
                   backgroundColor: customName.trim() ? t.text : t.border,
                   paddingVertical: 14,
@@ -348,7 +374,7 @@ export function ActivityBubblePicker({
                   borderRadius: 999,
                 }}
               >
-                <Sans size={14} weight="700" color={t.bg}>Add & Select</Sans>
+                <Sans size={14} weight="700" color={t.bg}>{busy ? 'Saving…' : 'Add & Select'}</Sans>
               </Pressable>
             </Pressable>
           </Pressable>
@@ -367,5 +393,3 @@ export function ActivityBubblePicker({
 
   return content;
 }
-
-

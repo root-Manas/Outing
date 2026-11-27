@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { View, Text, ScrollView, Pressable, Animated } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { NeoBtn } from '../../components/NeoBtn';
@@ -8,6 +8,7 @@ import { Syne, Sans } from '../../components/Wordmark';
 import { SLabel } from '../../components/SLabel';
 import { PermissionGate } from '../../components/PermissionGate';
 import { useAppStore } from '../../store/appStore';
+import { saveProfileEdits } from '../../services/profileService';
 import { Validation } from '../../services/validation';
 import { getResolvedCurrentLocation, checkLocationPermissionSilent } from '../../services/locationService';
 import { requestLocationPermissionOS } from '../../services/permissionService';
@@ -32,9 +33,6 @@ const COUNTRY_OPTIONS: CountryOption[] = getCountries()
   }))
   .sort((a: CountryOption, b: CountryOption) => a.label.localeCompare(b.label));
 
-/* ═══════════════════════════════════════════════════════════════════════ */
-/*  All-Set Animation                                                     */
-/* ═══════════════════════════════════════════════════════════════════════ */
 function AllSetScreen({ onDone }: { onDone: () => void }) {
   const { t } = useTheme();
   const [phase, setPhase] = useState(0);
@@ -80,12 +78,7 @@ function AllSetScreen({ onDone }: { onDone: () => void }) {
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════════════ */
-/*  Main Onboarding                                                       */
-/*  Flow A (new user): Splash → Name → Signup → Identity → Contact → Act  */
-/*  Flow B (returning): Splash → Login → done                             */
-/* ═══════════════════════════════════════════════════════════════════════ */
-export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
+export function OnboardingScreen() {
   const { t } = useTheme();
   const [step, setStep] = useState(0);
   const [, setMode] = useState<'signup' | 'login'>('signup');
@@ -143,7 +136,7 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     return null;
   };
 
-  const fetchGpsLocation = async () => {
+  const fetchGpsLocation = useCallback(async () => {
     setIsResolvingLocation(true);
     setLocationError(null);
     try {
@@ -159,9 +152,9 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     } finally {
       setIsResolvingLocation(false);
     }
-  };
+  }, [profileCity]);
 
-  const handleLocationPermissionFlow = async () => {
+  const handleLocationPermissionFlow = useCallback(async () => {
     // 1. Check if OS permission is already granted (silent)
     const currentStatus = await checkLocationPermissionSilent();
     if (currentStatus === 'granted') {
@@ -176,7 +169,7 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
       return;
     }
     // 3. Cooldown not expired — just let the user type manually
-  };
+  }, [fetchGpsLocation, setPermissionGranted, shouldShowPermissionPrompt]);
 
   const handleLocationGateAllow = async () => {
     setLocationGateVisible(false);
@@ -199,12 +192,11 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
   };
 
   useEffect(() => {
-    if (step === 4 && (!form.latitude || !form.longitude)) {
+    if (step === 4 && (form.latitude == null || form.longitude == null)) {
       void handleLocationPermissionFlow();
     }
-  }, [step, form.latitude, form.longitude]);
+  }, [step, form.latitude, form.longitude, handleLocationPermissionFlow]);
 
-  /* ── Auth handlers ─────────────────────────────── */
   const handleSignUp = async () => {
     const vEmail = Validation.email(form.email);
     const vPass = Validation.password(form.password);
@@ -239,9 +231,13 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
       return;
     }
 
-    const { error: signInErr } = await signInWithEmailPassword(form.email, form.password);
+    const { error: signInErr, errorCode } = await signInWithEmailPassword(form.email, form.password);
     setIsSending(false);
-    if (signInErr) { setError(signInErr); return; }
+    if (signInErr) {
+      if (errorCode === 'EMAIL_NOT_CONFIRMED') setStep(99);
+      setError(signInErr);
+      return;
+    }
     next();
   };
 
@@ -292,16 +288,33 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     next();
   };
 
-  if (allSet) return <AllSetScreen onDone={() => onDone(form)} />;
+  const finish = useCallback(() => setOnboardingComplete(true), [setOnboardingComplete]);
+  const saveInterests = async () => {
+    const owner = useAppStore.getState().session?.user?.id;
+    if (!owner || isSending) return;
+    setError(null);
+    setIsSending(true);
+    const saved = await saveProfileEdits(owner, {
+      name: [form.firstName, form.lastName].join(' ').trim(),
+      firstName: form.firstName, lastName: form.lastName, username: form.username.toLowerCase(),
+      initials: (form.firstName.charAt(0) + form.lastName.charAt(0)).toUpperCase(),
+      mobile: parsedSignupPhone?.number || form.mobile, age: Number(form.age), gender: form.gender,
+      email: form.email, city: form.city.trim(), latitude: form.latitude, longitude: form.longitude,
+      activities: form.activities, discover: form.discover, radius: form.radius,
+    });
+    setIsSending(false);
+    if (saved) setAllSet(true);
+    else setError('Your profile could not be saved. Check your connection and try again.');
+  };
 
-  /* ── Error banner ──────────────────────────────── */
+  if (allSet) return <AllSetScreen onDone={finish} />;
+
   const errorBanner = error ? (
-    <View style={{ backgroundColor: '#fee2e2', borderWidth: 2, borderColor: '#ef4444', padding: 12, marginBottom: 16 }}>
-      <Sans size={12} weight="600" color="#b91c1c">{error}</Sans>
+    <View style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.danger, padding: 12, marginBottom: 16 }}>
+      <Sans size={12} weight="600" color={t.danger}>{error}</Sans>
     </View>
   ) : null;
 
-  /* ── Progress bar (signup only, steps 1+) ─────── */
   const TOTAL = 5;
   const progressBar = (
     <View style={{ paddingHorizontal: 18, paddingVertical: 12, backgroundColor: t.bg, borderBottomWidth: 2, borderBottomColor: t.border, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -315,9 +328,6 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     </View>
   );
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  STEP 0: Splash                                                */
-  /* ═══════════════════════════════════════════════════════════════ */
   const renderSplash = () => (
     <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 48 }}>
       <Syne size={64} style={{ color: t.text, marginBottom: 16 }}>Outing.</Syne>
@@ -336,9 +346,6 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     </View>
   );
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  LOGIN SCREEN (step 99)                                        */
-  /* ═══════════════════════════════════════════════════════════════ */
   const renderLogin = () => {
     const vEmail = Validation.email(form.email);
     return (
@@ -369,9 +376,6 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     );
   };
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  STEP 1: Name                                                  */
-  /* ═══════════════════════════════════════════════════════════════ */
   const renderName = () => {
     const vFirst = Validation.name(form.firstName);
     const vLast = Validation.name(form.lastName);
@@ -395,9 +399,6 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     );
   };
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  STEP 2: Account (Signup)                                      */
-  /* ═══════════════════════════════════════════════════════════════ */
   const renderAccount = () => {
     const vEmail = Validation.email(form.email);
     const vPass = Validation.password(form.password);
@@ -467,9 +468,6 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     );
   };
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  STEP 3: Identity (Username/Age/Gender)                        */
-  /* ═══════════════════════════════════════════════════════════════ */
   const renderIdentity = () => {
     const vAge = Validation.age(form.age);
     const isUsernameValid = form.username.length >= 3;
@@ -514,9 +512,6 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     );
   };
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  STEP 4: Contact & Location                                    */
-  /* ═══════════════════════════════════════════════════════════════ */
   const renderContactLoc = () => {
     const hasCurrentLocation = typeof form.latitude === 'number' && typeof form.longitude === 'number';
     const hasTypedLocation = form.city.trim().length >= 2;
@@ -552,24 +547,18 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     );
   };
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  STEP 5: Activities                                            */
-  /* ═══════════════════════════════════════════════════════════════ */
   const renderActivities = () => (
     <View style={{ flex: 1 }}>
       <ActivityBubblePicker selected={form.activities} onToggle={(id) => toggleAct(id)} title="What moves you?" />
       <View style={{ paddingHorizontal: 20, paddingBottom: 20, backgroundColor: t.bg }}>
-        <NeoBtn full onPress={() => setAllSet(true)} disabled={form.activities.length === 0}>
+        {errorBanner}
+        <NeoBtn full onPress={saveInterests} disabled={isSending || form.activities.length === 0}>
           {form.activities.length > 0 ? 'Explore Outing →' : 'Select at least one'}
         </NeoBtn>
       </View>
     </View>
   );
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  Router                                                        */
-  /* ═══════════════════════════════════════════════════════════════ */
-  // Login is a separate flow at step 99
   if (step === 99) {
     return (
       <View style={{ flex: 1, backgroundColor: t.bg }}>
@@ -594,4 +583,3 @@ export function OnboardingScreen({ onDone }: { onDone: (data: any) => void }) {
     </View>
   );
 }
-

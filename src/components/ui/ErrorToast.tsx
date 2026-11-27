@@ -1,17 +1,27 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Animated, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/ThemeContext';
 import { useAppStore } from '../../store/appStore';
 
 export const ErrorToast = () => {
-  const { t, theme } = useTheme();
+  const { t } = useTheme();
   const insets = useSafeAreaInsets();
   const errors = useAppStore(s => s.errors);
   const removeError = useAppStore(s => s.removeError);
 
   const [slideAnim] = useState(new Animated.Value(-100));
   const currentError = errors.length > 0 ? errors[0] : null;
+
+  const handleDismiss = useCallback((id: string) => {
+    Animated.timing(slideAnim, {
+      toValue: -150,
+      duration: 300,
+      useNativeDriver: true,
+    }).start(() => {
+      removeError(id);
+    });
+  }, [removeError, slideAnim]);
 
   useEffect(() => {
     if (currentError) {
@@ -34,23 +44,11 @@ export const ErrorToast = () => {
         useNativeDriver: true,
       }).start();
     }
-  }, [currentError, slideAnim]);
+  }, [currentError, handleDismiss, slideAnim]);
 
-  const handleDismiss = (id: string) => {
-    Animated.timing(slideAnim, {
-      toValue: -150,
-      duration: 300,
-      useNativeDriver: true,
-    }).start(() => {
-      removeError(id);
-    });
-  };
-
-  if (!currentError && slideAnim.constructor.name === '_Value' && (slideAnim as any)._value <= -149) {
+  if (!currentError) {
     return null;
   }
-
-  const isDark = theme === 'dark';
 
   return (
     <Animated.View
@@ -66,17 +64,17 @@ export const ErrorToast = () => {
       <View style={[
         styles.toast, 
         { 
-          backgroundColor: isDark ? '#FFF' : '#000',
-          borderColor: isDark ? '#000' : '#FFF',
-          shadowColor: isDark ? '#FFF' : '#000',
+          backgroundColor: t.invBg,
+          borderColor: t.inv,
+          shadowColor: t.shadow,
         }
       ]}>
         <View style={styles.textContainer}>
-          <Text style={[styles.title, { color: isDark ? '#000' : '#FFF' }]}>
+          <Text style={[styles.title, { color: t.inv }]}>
             {currentError?.message || 'Error occurred'}
           </Text>
           {!!currentError?.context && (
-            <Text style={[styles.context, { color: isDark ? '#444' : '#CCC' }]} numberOfLines={2}>
+            <Text style={[styles.context, { color: t.inv, opacity: 0.78 }]} numberOfLines={2}>
               {currentError.context}
             </Text>
           )}
@@ -85,7 +83,7 @@ export const ErrorToast = () => {
           onPress={() => currentError && handleDismiss(currentError.id)}
           style={styles.closeButton}
         >
-          <Text style={[styles.closeIcon, { color: isDark ? '#000' : '#FFF' }]}>✕</Text>
+          <Text style={[styles.closeIcon, { color: t.inv }]}>✕</Text>
         </TouchableOpacity>
       </View>
     </Animated.View>

@@ -23,7 +23,6 @@ export function NeoCard({ children, style, onPress, invert }: NeoCardProps) {
           borderWidth: 2,
           borderColor: invert ? t.inv : t.border,
           borderRadius: 0,
-          // Neo-brutalist shadow — uses softer shadow color in dark mode
           shadowColor: invert ? t.bg : t.shadow,
           shadowOffset: { width: 4, height: 4 },
           shadowOpacity: 1,

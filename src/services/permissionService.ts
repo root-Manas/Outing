@@ -5,16 +5,10 @@ const sdkVersion = Number(Platform.Version);
 
 export type PermissionCheckResult = 'granted' | 'denied' | 'blocked';
 
-// ════════════════════════════════════════════════════════════════════
-//  SILENT CHECKS — No UI, just reads current OS state
-// ════════════════════════════════════════════════════════════════════
-
 export async function checkLocationPermissionSilent(): Promise<PermissionCheckResult> {
   if (!isAndroid) return 'granted';
-  const status = await PermissionsAndroid.check(
-    PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-  );
-  return status ? 'granted' : 'denied';
+  const approximate = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION);
+  return approximate ? 'granted' : 'denied';
 }
 
 export async function checkMediaPermissionSilent(): Promise<PermissionCheckResult> {
@@ -62,10 +56,6 @@ export async function checkContactsPermissionSilent(): Promise<PermissionCheckRe
   return status ? 'granted' : 'denied';
 }
 
-// ════════════════════════════════════════════════════════════════════
-//  OS REQUESTS — Triggers the native permission dialog
-// ════════════════════════════════════════════════════════════════════
-
 function mapResult(status: string): PermissionCheckResult {
   if (status === PermissionsAndroid.RESULTS.GRANTED) return 'granted';
   if (status === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) return 'blocked';
@@ -74,10 +64,9 @@ function mapResult(status: string): PermissionCheckResult {
 
 export async function requestLocationPermissionOS(): Promise<PermissionCheckResult> {
   if (!isAndroid) return 'granted';
-  const status = await PermissionsAndroid.request(
-    PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-  );
-  return mapResult(status);
+  const { ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION } = PermissionsAndroid.PERMISSIONS;
+  const statuses = await PermissionsAndroid.requestMultiple([ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION]);
+  return mapResult(statuses[ACCESS_COARSE_LOCATION]);
 }
 
 export async function requestMediaPermissionOS(): Promise<PermissionCheckResult> {
@@ -136,10 +125,6 @@ export async function requestContactsPermissionOS(): Promise<PermissionCheckResu
   );
   return mapResult(status);
 }
-
-// ════════════════════════════════════════════════════════════════════
-//  UTILITIES
-// ════════════════════════════════════════════════════════════════════
 
 /**
  * Opens the device Settings app for this application.

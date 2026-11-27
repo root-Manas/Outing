@@ -21,7 +21,7 @@ export function NeoBtn({ children, onPress, disabled, invert, small, full, dange
   const scaleAnim = useRef(new Animated.Value(1)).current;
 
   const bg  = danger ? t.danger : invert ? t.invBg  : t.surface;
-  const fg  = danger ? '#fff'   : invert ? t.inv    : t.text;
+  const fg  = danger ? t.inv    : invert ? t.inv    : t.text;
   const bdr = danger ? t.danger : invert ? t.inv    : t.border;
 
   const handlePressIn = () => {

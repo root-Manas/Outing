@@ -12,6 +12,7 @@ export function ChatScreen({ route, navigation }: any) {
   const { t } = useTheme();
   const userId = route?.params?.userId as UserRef | undefined;
   const userUid = route?.params?.userUid as string | undefined;
+  const directId = route?.params?.directId as number | undefined;
   const groupId = route?.params?.groupId as number | undefined;
   const syncChatData = useAppStore((s) => s.syncChatData);
   const startChatRealtime = useAppStore((s) => s.startChatRealtime);
@@ -22,13 +23,13 @@ export function ChatScreen({ route, navigation }: any) {
   const routeUserId = typeof userId === 'string' ? userId : '';
   const fallbackUserUid = isUuid(routeUserId) ? routeUserId.trim() : '';
 
-  // If deeplinked with a userId or groupId, open thread directly
   const initialThread: ActiveThread = useMemo(() => (
+    typeof directId === 'number' ? { type: 'direct', id: directId } :
     typeof groupId === 'number' ? { type: 'group', id: groupId } :
     routeUserUid ? { type: 'user', id: routeUserUid } :
     fallbackUserUid ? { type: 'user', id: fallbackUserUid } :
     null
-  ), [fallbackUserUid, groupId, routeUserUid]);
+  ), [directId, fallbackUserUid, groupId, routeUserUid]);
 
   const [active, setActive] = useState<ActiveThread>(initialThread);
 
@@ -73,11 +74,12 @@ export function ChatScreen({ route, navigation }: any) {
 
       {active ? (
         <ChatThreadScreen
+          key={`${active.type}:${active.id}`}
           type={active.type}
           id={active.id}
           onBack={() => {
             setActive(null);
-            navigation.setParams?.({ userId: undefined, userUid: undefined, groupId: undefined });
+            navigation.setParams?.({ userId: undefined, userUid: undefined, groupId: undefined, directId: undefined });
           }}
         />
       ) : (

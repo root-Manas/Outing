@@ -18,12 +18,15 @@ const TABS: Array<{ key: DevTab; label: string }> = [
 
 const LOG_FILTERS: LogFilter[] = ['all', 'error', 'warn', 'info', 'nav', 'network'];
 
-const toneForLevel = (level: LogLevel, textSub: string, danger: string, success: string) => {
-  if (level === 'error') return danger;
-  if (level === 'warn') return '#f59e0b';
-  if (level === 'network') return success;
-  if (level === 'nav') return '#06b6d4';
-  return textSub;
+const toneForLevel = (
+  level: LogLevel,
+  tokens: { textSub: string; textMute: string; danger: string; success: string; accent: string },
+) => {
+  if (level === 'error') return tokens.danger;
+  if (level === 'warn') return tokens.accent;
+  if (level === 'network') return tokens.success;
+  if (level === 'nav') return tokens.textMute;
+  return tokens.textSub;
 };
 
 export function DevMenu({ visible, onClose }: { visible: boolean; onClose: () => void }) {
@@ -128,7 +131,7 @@ export function DevMenu({ visible, onClose }: { visible: boolean; onClose: () =>
   };
 
   const renderLogRow = (entry: LogEntry) => {
-    const tone = toneForLevel(entry.level, t.textSub, t.danger, t.success);
+    const tone = toneForLevel(entry.level, t);
     const expanded = expandedLogId === entry.seq;
     return (
       <Pressable

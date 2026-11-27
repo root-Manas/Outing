@@ -2,7 +2,6 @@ import React, { useEffect, useRef } from 'react';
 import { View, Pressable, Text, Animated, Modal } from 'react-native';
 import { Syne, Sans } from './Wordmark';
 
-/* ─── Chat Avatar ─────────────────────────────────────────────────────────── */
 interface ChatAvatarProps {
   initials: string;
   size?: number;
@@ -36,7 +35,7 @@ export function ChatAvatar({ initials, size = 44, online, t }: ChatAvatarProps) 
             width: size * 0.26,
             height: size * 0.26,
             borderRadius: size * 0.13,
-            backgroundColor: '#22c55e',
+            backgroundColor: t.success,
             borderWidth: 2,
             borderColor: t.bg,
           }}
@@ -46,7 +45,6 @@ export function ChatAvatar({ initials, size = 44, online, t }: ChatAvatarProps) 
   );
 }
 
-/* ─── Date Separator ──────────────────────────────────────────────────────── */
 export function DateSeparator({ label, t }: { label: string; t: any }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 16 }}>
@@ -71,17 +69,13 @@ export function DateSeparator({ label, t }: { label: string; t: any }) {
 
 export function getDateLabel(timestamp: string): string {
   const now = new Date();
-  // Try to parse "HH:mm" or "Today" etc. from time strings
-  // For mock data, times are like "10:30 AM", "Yesterday", etc.
   if (!timestamp) return '';
   const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
 
-  // Mock data uses simple time strings — group by "Today" for now
   return 'Today';
 }
 
-/* ─── Typing Indicator ────────────────────────────────────────────────────── */
 export function TypingIndicator({ name, t }: { name: string; t: any }) {
   const dot1 = useRef(new Animated.Value(0)).current;
   const dot2 = useRef(new Animated.Value(0)).current;
@@ -138,7 +132,6 @@ export function TypingIndicator({ name, t }: { name: string; t: any }) {
   );
 }
 
-/* ─── Message Bubble ──────────────────────────────────────────────────────── */
 interface MessageBubbleProps {
   text: string;
   time: string;
@@ -174,7 +167,6 @@ export const MessageBubble = React.memo(function MessageBubble({
 }: MessageBubbleProps) {
   return (
     <View style={{ flexDirection: 'row', alignItems: mine ? 'flex-end' : 'flex-start', marginBottom: 4, paddingHorizontal: 12 }}>
-      {/* Avatar for other's messages */}
       {!mine && showAvatar ? (
         <View style={{ marginRight: 8, marginBottom: 4, alignSelf: 'flex-end' }}>
           <ChatAvatar initials={avatarInitials || '?'} size={30} t={t} />
@@ -184,7 +176,6 @@ export const MessageBubble = React.memo(function MessageBubble({
       ) : null}
 
       <View style={{ maxWidth: '78%', alignItems: mine ? 'flex-end' : 'flex-start' }}>
-        {/* Sender name for group messages */}
         {senderName && !mine ? (
           <Sans size={10} weight="700" color={t.textMute} style={{ marginBottom: 2, marginLeft: 12 }}>{senderName}</Sans>
         ) : null}
@@ -202,7 +193,6 @@ export const MessageBubble = React.memo(function MessageBubble({
             paddingVertical: 10,
           }}
         >
-          {/* Reply preview */}
           {replyPreview ? (
             <View
               style={{
@@ -222,7 +212,6 @@ export const MessageBubble = React.memo(function MessageBubble({
             </View>
           ) : null}
 
-          {/* Attachments */}
           {(attachments || []).map((item) => (
             <View key={`att-${item.id}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 4 }}>
               <Text style={{ fontSize: 12 }}>
@@ -232,7 +221,6 @@ export const MessageBubble = React.memo(function MessageBubble({
             </View>
           ))}
 
-          {/* Message text */}
           <Sans
             size={14}
             weight="400"
@@ -242,7 +230,6 @@ export const MessageBubble = React.memo(function MessageBubble({
             {text}
           </Sans>
 
-          {/* Time + edited indicator */}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 }}>
             <Sans size={9} color={mine ? `${t.bg}60` : t.textDim}>
               {time}{edited ? ' · edited' : ''}
@@ -253,7 +240,6 @@ export const MessageBubble = React.memo(function MessageBubble({
           </View>
         </Pressable>
 
-        {/* Reactions */}
         {reactions && reactions.length > 0 ? (
           <View style={{ flexDirection: 'row', gap: 4, marginTop: 2, paddingHorizontal: 4 }}>
             {reactions.map(([emoji, users]) => (
@@ -283,7 +269,6 @@ export const MessageBubble = React.memo(function MessageBubble({
   );
 });
 
-/* ─── Thread Row ──────────────────────────────────────────────────────────── */
 interface ThreadRowProps {
   name: string;
   avatar: string;
@@ -353,7 +338,6 @@ export const ThreadRow = React.memo(function ThreadRow({ name, avatar, preview, 
   );
 });
 
-/* ─── Message Action Menu ─────────────────────────────────────────────────── */
 interface MessageActionMenuProps {
   visible: boolean;
   mine: boolean;
@@ -375,7 +359,6 @@ export function MessageActionMenu({ visible, mine, deleted, onClose, onReply, on
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <Pressable onPress={onClose} style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
         <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 40 }}>
-          {/* Reactions row */}
           <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 8, marginBottom: 20 }}>
             {REACTION_SET.map((emoji) => (
               <Pressable
@@ -397,7 +380,6 @@ export function MessageActionMenu({ visible, mine, deleted, onClose, onReply, on
             ))}
           </View>
 
-          {/* Actions */}
           <View style={{ gap: 2 }}>
             {!deleted && (
               <Pressable
@@ -423,7 +405,7 @@ export function MessageActionMenu({ visible, mine, deleted, onClose, onReply, on
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 12 }}
               >
                 <Text style={{ fontSize: 16 }}>🗑️</Text>
-                <Sans size={15} weight="600" color="#ef4444">Delete</Sans>
+                <Sans size={15} weight="600" color={t.danger}>Delete</Sans>
               </Pressable>
             )}
           </View>
@@ -432,4 +414,3 @@ export function MessageActionMenu({ visible, mine, deleted, onClose, onReply, on
     </Modal>
   );
 }
-

@@ -7,7 +7,7 @@ import { Syne, Sans } from '../../components/Wordmark';
 import { ThreadRow, ChatAvatar } from '../../components/ChatComponents';
 import { useAppStore, UserRef, stableUserIdFromUuid } from '../../store/appStore';
 
-const threadKey = (type: 'direct' | 'group', id: number) => `${type}:${id}`;
+import { threadPreferenceKey, useThreadPreferences } from './threadPreferences';
 
 interface ChatListScreenProps {
   onOpenThread: (type: 'direct' | 'group' | 'user', id: UserRef) => void;
@@ -27,9 +27,9 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
   const [tab, setTab] = useState<'direct' | 'groups' | 'requests'>('direct');
   const [search, setSearch] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
-  const [pinned] = useState<Record<string, boolean>>({});
-  const [muted] = useState<Record<string, boolean>>({});
-  const [archived] = useState<Record<string, boolean>>({});
+  const [showArchived, setShowArchived] = useState(false);
+  const account = useAppStore((state) => state.session?.user?.id ?? String(state.currentUserId));
+  const preferences = useThreadPreferences((state) => state.threads);
   const [refreshing, setRefreshing] = useState(false);
 
   const onRefresh = useCallback(async () => {
@@ -41,7 +41,6 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
     }
   }, [syncBackendData]);
 
-  // Use a fallback generator for now since we don't have a backend returning profiles
   const getNumericUserId = useCallback((id: UserRef) => (
     typeof id === 'number' ? id : stableUserIdFromUuid(id)
   ), []);
@@ -55,11 +54,10 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
     return { id, num, name: `User ${num}`, avatar: '👥' };
   }, [currentUserId, getNumericUserId]);
 
-  // Direct conversation rows
   const directRows = useMemo(() => directConversations.map((conv) => {
     const person = getPerson(conv.userId);
     const lastMsg = conv.messages[conv.messages.length - 1];
-    const key = threadKey('direct', conv.id);
+    const key = threadPreferenceKey(account, 'direct', conv.targetUserUid ?? conv.userId);
     return {
       type: 'direct' as const,
       id: conv.id,
@@ -69,19 +67,17 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
       time: lastMsg?.time || '',
       updatedAt: conv.updatedAt,
       unreadCount: conv.unreadCount || 0,
-      pinned: !!pinned[key],
-      muted: !!muted[key],
-      archived: !!archived[key],
-      online: person.num % 3 === 0, // Mock online status
+      pinned: !!preferences[key]?.pinned,
+      muted: !!preferences[key]?.muted,
+      archived: !!preferences[key]?.archived,
     };
-  }), [directConversations, pinned, muted, archived, getPerson]);
+  }), [directConversations, account, preferences, getPerson]);
 
-  // Group conversation rows
   const groupRows = useMemo(() => chatGroups
     .filter((g) => g.memberIds.some((id) => String(id) === String(currentUserId)))
     .map((group) => {
       const lastMsg = group.messages[group.messages.length - 1];
-      const key = threadKey('group', group.id);
+      const key = threadPreferenceKey(account, 'group', group.backendGroupId ?? group.id);
       return {
         type: 'group' as const,
         id: group.id,
@@ -91,15 +87,15 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
         time: lastMsg?.time || '',
         updatedAt: group.updatedAt,
         unreadCount: group.unreadCount || 0,
-        pinned: !!pinned[key],
-        muted: !!muted[key],
-        archived: !!archived[key],
+        pinned: !!preferences[key]?.pinned,
+        muted: !!preferences[key]?.muted,
+        archived: !!preferences[key]?.archived,
       };
-    }), [chatGroups, currentUserId, pinned, muted, archived]);
+    }), [chatGroups, currentUserId, account, preferences]);
 
   const filterSort = <T extends { id: number; updatedAt: number; name: string; preview: string; pinned: boolean; archived: boolean; unreadCount: number }>(rows: T[]) =>
     rows
-      .filter((r) => !r.archived)
+      .filter((r) => r.archived === showArchived)
       .filter((r) => {
         if (!search.trim()) return true;
         const q = search.trim().toLowerCase();
@@ -114,8 +110,8 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
   const visibleDirect = filterSort(directRows);
   const visibleGroups = filterSort(groupRows);
 
-  const unreadDirectCount = directRows.reduce((s, r) => s + r.unreadCount, 0);
-  const unreadGroupCount = groupRows.reduce((s, r) => s + r.unreadCount, 0);
+  const unreadDirectCount = directRows.reduce((s, r) => s + (r.muted || r.archived ? 0 : r.unreadCount), 0);
+  const unreadGroupCount = groupRows.reduce((s, r) => s + (r.muted || r.archived ? 0 : r.unreadCount), 0);
 
   const tabs = [
     { key: 'direct' as const, label: 'Direct', badge: unreadDirectCount },
@@ -127,7 +123,6 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header wordmark showNotification={false} />
 
-      {/* Tab bar with badges */}
       <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: t.border }}>
         {tabs.map((item) => {
           const active = tab === item.key;
@@ -150,7 +145,6 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
         })}
       </View>
 
-      {/* Search bar */}
       {tab !== 'requests' && (
         <View style={{ paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
           <TextInput
@@ -171,6 +165,9 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
               fontSize: 14,
             }}
           />
+          <Pressable onPress={() => setShowArchived((value) => !value)} accessibilityRole="button" accessibilityState={{ selected: showArchived }} style={{ justifyContent: 'center', paddingHorizontal: 6 }}>
+            <Sans size={11} weight="700" color={showArchived ? t.accent : t.textDim}>Archived</Sans>
+          </Pressable>
           <Pressable
             onPress={() => setUnreadOnly((p) => !p)}
             style={{
@@ -191,7 +188,6 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
         contentContainerStyle={{ paddingBottom: 100 }}
       >
-        {/* Direct tab */}
         {tab === 'direct' && (
           visibleDirect.length > 0 ? visibleDirect.map((conv) => (
             <ThreadRow
@@ -200,10 +196,9 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
               avatar={conv.avatar}
               preview={conv.preview}
               time={conv.time}
-              unreadCount={conv.unreadCount}
+              unreadCount={conv.muted ? 0 : conv.unreadCount}
               pinned={conv.pinned}
               muted={conv.muted}
-              online={conv.online}
               onPress={() => onOpenThread('direct', conv.id)}
               t={t}
             />
@@ -218,10 +213,8 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
           )
         )}
 
-        {/* Groups tab */}
         {tab === 'groups' && (
           <>
-            {/* Create group button */}
             <Pressable
               onPress={() => navigation.getParent()?.navigate('CreateChatGroup')}
               style={{
@@ -247,7 +240,7 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
                 avatar={conv.avatar}
                 preview={conv.preview}
                 time={conv.time}
-                unreadCount={conv.unreadCount}
+                unreadCount={conv.muted ? 0 : conv.unreadCount}
                 pinned={conv.pinned}
                 muted={conv.muted}
                 isGroup
@@ -266,7 +259,6 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
           </>
         )}
 
-        {/* Requests tab */}
         {tab === 'requests' && (
           incomingRequests.length > 0 ? incomingRequests.map((req) => {
             const person = getPerson(req.userId);
@@ -274,7 +266,6 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
             return (
               <View key={`req-${req.id}`} style={{ marginHorizontal: 16, marginTop: 12 }}>
                 <View style={{ backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.border, overflow: 'hidden' }}>
-                  {/* Requester info */}
                   <Pressable
                     onPress={() => navigation.navigate('UserDetails', { userId: person.num })}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }}
@@ -288,14 +279,12 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
                     </View>
                   </Pressable>
 
-                  {/* Note text */}
                   {req.text ? (
                     <View style={{ marginHorizontal: 16, marginBottom: 12, padding: 12, backgroundColor: t.surfaceHigh, borderRadius: 12, borderWidth: 1, borderColor: t.border }}>
                       <Sans size={13} color={t.textSub} style={{ fontStyle: 'italic', lineHeight: 20 }}>"{req.text}"</Sans>
                     </View>
                   ) : null}
 
-                  {/* Action buttons */}
                   <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.border }}>
                     <Pressable
                       onPress={() => declineChatRequest(req.id)}
@@ -327,4 +316,3 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
     </View>
   );
 }
-

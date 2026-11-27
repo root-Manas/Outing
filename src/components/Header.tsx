@@ -53,7 +53,6 @@ export function Header({ title, back, onBack, right, wordmark, showNotification 
         </View>
       ) : null}
 
-      {/* Left side */}
       <View style={{ flexDirection: 'row', alignItems: 'center', zIndex: 1 }}>
         {back ? (
           <Pressable
@@ -80,10 +79,8 @@ export function Header({ title, back, onBack, right, wordmark, showNotification 
         ) : null}
       </View>
 
-      {/* Spacer */}
       <View style={{ flex: 1 }} />
 
-      {/* Right side */}
       <View style={{ flexDirection: 'row', gap: sp.sm, alignItems: 'center', zIndex: 1 }}>
         {right}
         {showNotification && (
@@ -111,4 +108,3 @@ export function Header({ title, back, onBack, right, wordmark, showNotification 
     </View>
   );
 }
-

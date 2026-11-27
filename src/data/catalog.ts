@@ -1,6 +1,3 @@
-// ─────────────────────────────────────────────────────────────────────
-// MOCK DATA — ported from OutdoorApp.jsx
-// ─────────────────────────────────────────────────────────────────────
 
 export interface Activity {
   id: string;
@@ -16,7 +13,6 @@ export const ACTIVITY_CATEGORIES = [
 ] as const;
 
 export const ACTIVITIES: Activity[] = [
-  // ─── Sports ───
   { id: "football",      label: "Football",       emoji: "⚽",  category: "Sports" },
   { id: "cricket",       label: "Cricket",        emoji: "🏏",  category: "Sports" },
   { id: "basketball",    label: "Basketball",     emoji: "🏀",  category: "Sports" },
@@ -42,7 +38,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "kabaddi",       label: "Kabaddi",        emoji: "🤼",  category: "Sports" },
   { id: "kho-kho",       label: "Kho Kho",        emoji: "🏃",  category: "Sports" },
 
-  // ─── Fitness ───
   { id: "running",       label: "Running",        emoji: "🏃",  category: "Fitness" },
   { id: "cycling",       label: "Cycling",        emoji: "🚴",  category: "Fitness" },
   { id: "yoga",          label: "Yoga",           emoji: "🧘",  category: "Fitness" },
@@ -61,7 +56,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "trail-running", label: "Trail Running",  emoji: "🌲",  category: "Fitness" },
   { id: "obstacle-race", label: "Obstacle Race",  emoji: "🏁",  category: "Fitness" },
 
-  // ─── Outdoors ───
   { id: "trekking",      label: "Trekking",       emoji: "🥾",  category: "Outdoors" },
   { id: "hiking",        label: "Hiking",         emoji: "⛰️",  category: "Outdoors" },
   { id: "camping",       label: "Camping",        emoji: "⛺",  category: "Outdoors" },
@@ -80,7 +74,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "foraging",      label: "Foraging",       emoji: "🍄",  category: "Outdoors" },
   { id: "off-roading",   label: "Off-roading",    emoji: "🚙",  category: "Outdoors" },
 
-  // ─── Social ───
   { id: "coffee",        label: "Coffee",         emoji: "☕",  category: "Social" },
   { id: "dining",        label: "Dining",         emoji: "🍽️",  category: "Social" },
   { id: "drinks",        label: "Drinks",         emoji: "🍻",  category: "Social" },
@@ -102,7 +95,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "comedy-show",   label: "Comedy Show",    emoji: "😂",  category: "Social" },
   { id: "open-mic",      label: "Open Mic",       emoji: "🎙️",  category: "Social" },
 
-  // ─── Creative ───
   { id: "painting",      label: "Painting",       emoji: "🎨",  category: "Creative" },
   { id: "sketching",     label: "Sketching",      emoji: "✏️",  category: "Creative" },
   { id: "pottery",       label: "Pottery",        emoji: "🏺",  category: "Creative" },
@@ -120,7 +112,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "sculpting",     label: "Sculpting",      emoji: "🗿",  category: "Creative" },
   { id: "embroidery",    label: "Embroidery",     emoji: "🧵",  category: "Creative" },
 
-  // ─── Food & Drink ───
   { id: "cooking",       label: "Cooking",        emoji: "👨‍🍳", category: "Food & Drink" },
   { id: "baking",        label: "Baking",         emoji: "🧁",  category: "Food & Drink" },
   { id: "mixology",      label: "Mixology",       emoji: "🍹",  category: "Food & Drink" },
@@ -132,7 +123,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "fermenting",    label: "Fermenting",     emoji: "🫙",  category: "Food & Drink" },
   { id: "coffee-brew",   label: "Coffee Brewing", emoji: "☕",  category: "Food & Drink" },
 
-  // ─── Wellness ───
   { id: "meditation",    label: "Meditation",     emoji: "🧘",  category: "Wellness" },
   { id: "breathwork",    label: "Breathwork",     emoji: "🌬️",  category: "Wellness" },
   { id: "spa",           label: "Spa Day",        emoji: "💆",  category: "Wellness" },
@@ -146,7 +136,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "acupressure",   label: "Acupressure",    emoji: "👐",  category: "Wellness" },
   { id: "forest-bath",   label: "Forest Bathing", emoji: "🌳",  category: "Wellness" },
 
-  // ─── Tech ───
   { id: "coding",        label: "Coding",         emoji: "💻",  category: "Tech" },
   { id: "hackathon",     label: "Hackathon",      emoji: "👩‍💻", category: "Tech" },
   { id: "robotics",      label: "Robotics",       emoji: "🤖",  category: "Tech" },
@@ -158,7 +147,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "app-dev",       label: "App Dev",        emoji: "📱",  category: "Tech" },
   { id: "data-viz",      label: "Data Viz",       emoji: "📊",  category: "Tech" },
 
-  // ─── Culture ───
   { id: "museum",        label: "Museum",         emoji: "🏛️",  category: "Culture" },
   { id: "theatre",       label: "Theatre",        emoji: "🎭",  category: "Culture" },
   { id: "gallery",       label: "Art Gallery",    emoji: "🖼️",  category: "Culture" },
@@ -172,7 +160,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "opera",         label: "Opera",          emoji: "🎶",  category: "Culture" },
   { id: "puppet-show",   label: "Puppet Show",    emoji: "🧸",  category: "Culture" },
 
-  // ─── Games ───
   { id: "games",         label: "Board Games",    emoji: "🎲",  category: "Games" },
   { id: "chess",         label: "Chess",          emoji: "♟️",  category: "Games" },
   { id: "poker",         label: "Poker",          emoji: "🃏",  category: "Games" },
@@ -186,7 +173,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "scrabble",      label: "Scrabble",       emoji: "🔤",  category: "Games" },
   { id: "mahjong",       label: "Mahjong",        emoji: "🀄",  category: "Games" },
 
-  // ─── Water ───
   { id: "swimming",      label: "Swimming",       emoji: "🏊",  category: "Water" },
   { id: "surfing",       label: "Surfing",        emoji: "🏄",  category: "Water" },
   { id: "kayaking",      label: "Kayaking",       emoji: "🛶",  category: "Water" },
@@ -200,7 +186,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "canoeing",      label: "Canoeing",       emoji: "🛶",  category: "Water" },
   { id: "wakeboard",     label: "Wakeboarding",   emoji: "🏄",  category: "Water" },
 
-  // ─── Combat & Martial Arts ───
   { id: "boxing",        label: "Boxing",         emoji: "🥊",  category: "Combat" },
   { id: "mma",           label: "MMA",            emoji: "🥋",  category: "Combat" },
   { id: "karate",        label: "Karate",         emoji: "🥋",  category: "Combat" },
@@ -212,7 +197,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "krav-maga",     label: "Krav Maga",      emoji: "💥",  category: "Combat" },
   { id: "capoeira",      label: "Capoeira",       emoji: "🤸",  category: "Combat" },
 
-  // ─── Winter ───
   { id: "skiing",        label: "Skiing",         emoji: "⛷️",  category: "Winter" },
   { id: "snowboarding",  label: "Snowboarding",   emoji: "🏂",  category: "Winter" },
   { id: "ice-skating",   label: "Ice Skating",    emoji: "⛸️",  category: "Winter" },
@@ -220,7 +204,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "curling",       label: "Curling",        emoji: "🥌",  category: "Winter" },
   { id: "snowshoeing",   label: "Snowshoeing",    emoji: "❄️",  category: "Winter" },
 
-  // ─── Dance ───
   { id: "salsa",         label: "Salsa",          emoji: "💃",  category: "Dance" },
   { id: "hip-hop",       label: "Hip Hop",        emoji: "🕺",  category: "Dance" },
   { id: "contemporary",  label: "Contemporary",   emoji: "🩰",  category: "Dance" },
@@ -232,7 +215,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "folk-dance",    label: "Folk Dance",     emoji: "👗",  category: "Dance" },
   { id: "breakdance",    label: "Breakdance",     emoji: "🤸",  category: "Dance" },
 
-  // ─── Music ───
   { id: "guitar",        label: "Guitar",         emoji: "🎸",  category: "Music" },
   { id: "piano",         label: "Piano",          emoji: "🎹",  category: "Music" },
   { id: "drums",         label: "Drums",          emoji: "🥁",  category: "Music" },
@@ -244,7 +226,6 @@ export const ACTIVITIES: Activity[] = [
   { id: "ukulele",       label: "Ukulele",        emoji: "🎸",  category: "Music" },
   { id: "beatboxing",    label: "Beatboxing",     emoji: "🎤",  category: "Music" },
 
-  // ─── Extreme ───
   { id: "skydiving",     label: "Skydiving",      emoji: "🪂",  category: "Extreme" },
   { id: "bungee",        label: "Bungee Jump",    emoji: "🤸",  category: "Extreme" },
   { id: "paragliding",   label: "Paragliding",    emoji: "🪂",  category: "Extreme" },

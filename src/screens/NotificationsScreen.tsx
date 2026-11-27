@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useCallback } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import { InboxNotification, refreshNotifications, markInboxRead } from '../services/notificationService';
 import { View, ScrollView, Pressable } from 'react-native';
 import { Header } from '../components/Header';
 import { useTheme } from '../theme/ThemeContext';
@@ -9,17 +11,20 @@ import { useAppStore } from '../store/appStore';
 export function NotificationsScreen({ navigation }: any) {
   const { t } = useTheme();
   const notifications = useAppStore((s) => s.notifications);
-  const markNotificationRead = useAppStore((s) => s.markNotificationRead);
-  const markAllNotificationsRead = useAppStore((s) => s.markAllNotificationsRead);
+  const owner = useAppStore(s => s.session?.user?.id);
+  useFocusEffect(useCallback(() => {
+    if (owner) void refreshNotifications(owner);
+  }, [owner]));
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header
         back
+        showNotification={false}
         onBack={() => navigation.goBack()}
         title="Notifications"
         right={
-          <Pressable onPress={markAllNotificationsRead} style={{ paddingHorizontal: 8, paddingVertical: 6 }}>
+          <Pressable onPress={() => { void markInboxRead(); }} style={{ paddingHorizontal: 8, paddingVertical: 6 }}>
             <Sans size={11} weight="700" color={t.text}>Mark all read</Sans>
           </Pressable>
         }
@@ -32,17 +37,27 @@ export function NotificationsScreen({ navigation }: any) {
           </View>
         ) : null}
 
-        {notifications.map((notification) => (
+        {notifications.map((notification: InboxNotification) => (
           <Pressable
             key={notification.id}
             onPress={() => {
-              markNotificationRead(notification.id);
-              if (notification.outingId) {
+              void markInboxRead(notification.id);
+              if (notification.postId) {
+                navigation.navigate('PostDetails', { postId: notification.postId });
+              } else if (notification.outingId) {
                 navigation.navigate('OutingDetails', { outingId: notification.outingId });
               } else if (notification.groupId) {
                 navigation.navigate('GroupDetails', { groupId: notification.groupId });
               } else if (notification.type === 'chat_request' || notification.type === 'note' || notification.chatId) {
-                navigation.navigate('ChatTab', { userId: notification.userId });
+                const state = useAppStore.getState();
+                const group = state.chatGroups.find(item => notification.chatId && item.backendConversationId === notification.chatId);
+                const direct = state.directConversations.find(item => notification.chatId
+                  ? (notification.id < 0 ? item.backendConversationId : item.id) === notification.chatId
+                  : item.userId === notification.userId);
+                const params = group ? { groupId: group.id } : direct ? { directId: direct.id } : { userUid: notification.actorUid };
+                navigation.navigate('Main', { screen: 'ChatTab', params });
+              } else if (notification.actorUid) {
+                navigation.navigate('UserDetails', { userUid: notification.actorUid });
               } else if (notification.userId) {
                 navigation.navigate('UserDetails', { userId: notification.userId });
               }

@@ -20,7 +20,6 @@ interface GeoPosition {
   };
 }
 
-// ── Location cache ──────────────────────────────────
 let cachedLocation: ResolvedLocation | null = null;
 let cachedAt = 0;
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -43,7 +42,6 @@ export function clearLocationCache(): void {
   cachedAt = 0;
 }
 
-// ── GPS ─────────────────────────────────────────────
 function getCurrentPosition(): Promise<GeoPosition> {
   return new Promise((resolve, reject) => {
     try {
@@ -63,7 +61,6 @@ function getCurrentPosition(): Promise<GeoPosition> {
         return;
       }
     } catch {
-      // fallback below
     }
 
     const fallback = (globalThis as any)?.navigator?.geolocation;
@@ -84,7 +81,6 @@ function getCurrentPosition(): Promise<GeoPosition> {
   });
 }
 
-// ── Reverse Geocoding ───────────────────────────────
 async function reverseGeocode(latitude: number, longitude: number): Promise<string> {
   const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(latitude))}&lon=${encodeURIComponent(String(longitude))}&zoom=10&addressdetails=1`;
   const response = await fetch(url, {
@@ -103,8 +99,6 @@ async function reverseGeocode(latitude: number, longitude: number): Promise<stri
   return address.city || address.town || address.village || address.state_district || address.state || '';
 }
 
-// ── Public API ──────────────────────────────────────
-
 /**
  * Gets the current location using GPS + reverse geocoding.
  * Uses a 10-minute cache to avoid redundant GPS/network calls.
@@ -114,7 +108,6 @@ async function reverseGeocode(latitude: number, longitude: number): Promise<stri
  * The PermissionGate UI flow should be handled before calling this.
  */
 export async function getResolvedCurrentLocation(fallbackCity?: string): Promise<ResolvedLocation> {
-  // Return cache if fresh
   const cached = getCachedLocation();
   if (cached) return cached;
 
@@ -126,7 +119,6 @@ export async function getResolvedCurrentLocation(fallbackCity?: string): Promise
   try {
     city = await reverseGeocode(latitude, longitude);
   } catch {
-    // Use the profile's saved city as fallback
     city = fallbackCity || '';
   }
 

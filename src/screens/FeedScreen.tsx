@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { Alert, FlatList, Image, LayoutAnimation, Modal, Pressable, ScrollView, Share, Text, TextInput, View, ViewToken } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
-import { ACTIVITIES } from '../data/catalog';
+import { useActivityCatalog } from '../services/activityService';
 import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
 import { NeoBtn } from '../components/NeoBtn';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { ActTag } from '../components/Tags';
 import { useAppStore, FeedComment, Post, stableUserIdFromUuid } from '../store/appStore';
+import { joinOuting, useOutingInvitations } from '../services/outingAttendance';
 import { uploadMedia } from '../services/uploadService';
 import { Validation } from '../services/validation';
 import { launchImageLibrary } from 'react-native-image-picker';
@@ -15,6 +16,7 @@ import { ComposerMediaKind, ComposerMode, getComposerValidationError } from './f
 import { checkMediaPermissionSilent, requestMediaPermissionOS } from '../services/permissionService';
 import { PermissionGate } from '../components/PermissionGate';
 import Video from 'react-native-video';
+import { useIsFocused } from '@react-navigation/native';
 
 type CommentSort = 'top' | 'new';
 
@@ -34,13 +36,11 @@ const formatCommentTime = (ts: number) => {
   return `${Math.floor(hours / 24)}d`;
 };
 
-/* ═══════════════════════════════════════════════════════════════════════ */
-/*  CRED-style Feed Screen                                                */
-/* ═══════════════════════════════════════════════════════════════════════ */
 export function FeedScreen({ route, navigation }: any) {
-  const { t } = useTheme();
+  const activityCatalog = useActivityCatalog();
+  const { t, theme } = useTheme();
+  const isFocused = useIsFocused();
 
-  /* ── Store ─────────────────────────────────────────── */
   const posts = useAppStore((s) => s.posts);
   const likePost = useAppStore((s) => s.likePost);
   const createPost = useAppStore((s) => s.createPost);
@@ -56,15 +56,14 @@ export function FeedScreen({ route, navigation }: any) {
   const outingParticipants = useAppStore((s) => s.outingParticipants);
   const profileCity = useAppStore((s) => s.profile.city);
   const outings = useAppStore((s) => s.outings);
-  const canSeeOuting = useAppStore((s) => s.canSeeOuting);
+  const invitations = useOutingInvitations();
   const rsvpOuting = useAppStore((s) => s.rsvpOuting);
   const getOutingStatus = useAppStore((s) => s.getOutingStatus);
   const isUserInvited = useAppStore((s) => s.isUserInvited);
   const acceptInvitation = useAppStore((s) => s.acceptInvitation);
   const toggleSavedPost = useAppStore((s) => s.toggleSavedPost);
-  const isPostSaved = useAppStore((s) => s.isPostSaved);
+  const savedPosts = useAppStore((s) => s.savedPosts);
 
-  /* ── Local state ───────────────────────────────────── */
   const [composeVisible, setComposeVisible] = useState(false);
   const [composerMode, setComposerMode] = useState<ComposerMode>('post');
   const [selectedActivity, setSelectedActivity] = useState('running');
@@ -98,7 +97,6 @@ export function FeedScreen({ route, navigation }: any) {
 
   const isBackendReady = true;
 
-  /* ── Effects ───────────────────────────────────────── */
   useEffect(() => {
     if (isBackendReady) fetchFeed();
   }, [fetchFeed, isBackendReady]);
@@ -110,15 +108,18 @@ export function FeedScreen({ route, navigation }: any) {
     }
   }, [navigation, route?.params?.openComposer]);
 
-  /* ── Helpers ───────────────────────────────────────── */
   const pushNotice = useCallback((text: string) => {
     setNotice(text);
     setTimeout(() => setNotice(null), 2200);
   }, []);
 
   const visibleOutings = useMemo(
-    () => outings.filter((o) => canSeeOuting(o.id, currentUserId)),
-    [canSeeOuting, currentUserId, outings],
+    () => outings.filter((outing) => (
+      outing.visibility === 'public' || outing.createdBy === currentUserId ||
+      outingParticipants[outing.id]?.[currentUserId] === 'confirmed' ||
+      (session?.user?.id ? invitations.has(outing.id) : outing.invitedUserIds.includes(currentUserId))
+    )),
+    [currentUserId, invitations, outingParticipants, outings, session?.user?.id],
   );
 
   const outingOptions = useMemo(
@@ -140,7 +141,6 @@ export function FeedScreen({ route, navigation }: any) {
     }
   }, [fetchFeed, syncBackendData]);
 
-  /* ── Composer logic ────────────────────────────────── */
   const resetComposer = () => { setComposerMode('post'); setSelectedActivity('running'); setSelectedOutingId(null); setDraft(''); setSelectedMedia(null); };
 
   const composerValidationError = useMemo(
@@ -180,15 +180,9 @@ export function FeedScreen({ route, navigation }: any) {
         if (__DEV__ && result.debugError) {
           console.warn('Post upload debug:', result.debugError);
         }
-        if (result.code === 'UPLOAD_QUOTA_BLOCKED' && draft.trim()) {
-          uploadedUrl = undefined;
-          setSelectedMedia(null);
-          pushNotice('Media upload is blocked right now. Posted as text-only.');
-        } else {
-          pushNotice(result.error || 'We could not upload your media right now.');
-          setIsPublishing(false);
-          return;
-        }
+        pushNotice(result.error || 'We could not upload your media right now.');
+        setIsPublishing(false);
+        return;
       }
     }
 
@@ -350,7 +344,6 @@ export function FeedScreen({ route, navigation }: any) {
     );
   };
 
-  /* ── Comment logic ─────────────────────────────────── */
   const openComments = (postId: number) => {
     setActivePostId(postId);
     setCommentDraft('');
@@ -380,23 +373,38 @@ export function FeedScreen({ route, navigation }: any) {
     }
   };
 
-  /* ── Consent ───────────────────────────────────────── */
   const openConsent = (outingId: number) => { setPendingOutingId(outingId); setConsentChecked(false); setConsentVisible(true); };
-  const confirmAction = () => {
-    if (!pendingOutingId || !consentChecked) return;
-    const invited = isUserInvited(pendingOutingId, currentUserId);
-    const result = invited ? acceptInvitation(pendingOutingId, currentUserId) : rsvpOuting(pendingOutingId, currentUserId);
-    setConsentVisible(false); setPendingOutingId(null);
-    if (result === 'confirmed') pushNotice('You\'re in!');
-    if (result === 'pending') pushNotice('Request sent.');
-    if (result === 'full') pushNotice('This outing is full.');
-    if (result === 'blocked') pushNotice('Invite-only outing.');
-    if (result === 'already') pushNotice('Already registered.');
+  const [joining, setJoining] = useState(false);
+  const confirmAction = async () => {
+    if (!pendingOutingId || !consentChecked || joining) return;
+    setJoining(true);
+    try {
+      const result = session?.user?.id
+        ? await joinOuting(pendingOutingId)
+        : isUserInvited(pendingOutingId, currentUserId)
+          ? acceptInvitation(pendingOutingId, currentUserId)
+          : rsvpOuting(pendingOutingId, currentUserId);
+      setConsentVisible(false);
+      setPendingOutingId(null);
+      pushNotice({
+        confirmed: "You're in!",
+        pending: 'Request sent.',
+        full: 'This outing is full.',
+        blocked: 'Invite-only outing.',
+        already: 'Already registered.',
+      }[result]);
+    } catch {
+      setConsentVisible(false);
+      pushNotice('Could not update your RSVP. Please retry.');
+    } finally {
+      setJoining(false);
+    }
   };
 
   const getCtaLabel = (outingId: number) => {
     const status = getOutingStatus(outingId, currentUserId);
     if (status === 'confirmed') return '✓ Joined';
+    if (session?.user?.id ? invitations.has(outingId) : isUserInvited(outingId, currentUserId)) return 'Accept invite';
     if (status === 'pending') return '⌚ Requested';
     const o = outings.find((x) => x.id === outingId);
     return o?.joinMode === 'host_review' ? 'Request' : 'Join';
@@ -417,7 +425,6 @@ export function FeedScreen({ route, navigation }: any) {
     },
   ).current;
 
-  /* ── Comment tree ──────────────────────────────────── */
   const activeComments = useMemo(() => (activePostId ? commentsByPost[activePostId] || [] : []), [activePostId, commentsByPost]);
   const sortedActiveComments = useMemo(() => {
     const list = [...activeComments];
@@ -457,7 +464,7 @@ export function FeedScreen({ route, navigation }: any) {
 
   const renderPostItem = ({ item: post }: { item: Post }) => {
     const isLiked = liked[post.id];
-    const saved = isPostSaved(post.id);
+    const saved = savedPosts.includes(post.id);
     const isOwnPost =
       (!!session?.user?.id && post.authorUserId === session.user.id) ||
       post.user === 'You';
@@ -466,7 +473,7 @@ export function FeedScreen({ route, navigation }: any) {
     const authorScreenId = post.authorUserId ? stableUserIdFromUuid(post.authorUserId) : null;
     const taggedOuting = post.outingId ? visibleOutings.find((o) => o.id === post.outingId) || null : null;
     const muted = videoMutedByPost[post.id] !== false;
-    const playing = activeVideoPostId === post.id;
+    const playing = isFocused && activeVideoPostId === post.id;
 
     return (
       <View style={{ marginBottom: 20, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface }}>
@@ -535,13 +542,13 @@ export function FeedScreen({ route, navigation }: any) {
                     right: 10,
                     bottom: 10,
                     borderWidth: 1,
-                    borderColor: '#fff',
-                    backgroundColor: '#00000088',
+                    borderColor: theme === 'dark' ? t.text : t.inv,
+                    backgroundColor: t.overlay,
                     paddingHorizontal: 10,
                     paddingVertical: 6,
                   }}
                 >
-                  <Sans size={11} weight="700" color="#fff">{muted ? 'Sound Off' : 'Sound On'}</Sans>
+                  <Sans size={11} weight="700" color={theme === 'dark' ? t.text : t.inv}>{muted ? 'Sound Off' : 'Sound On'}</Sans>
                 </Pressable>
               </View>
             )}
@@ -551,7 +558,7 @@ export function FeedScreen({ route, navigation }: any) {
         {taggedOuting ? (() => {
           const ctaLabel = getCtaLabel(taggedOuting.id);
           const disabled = ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested';
-          const pCount = Object.keys(outingParticipants[taggedOuting.id] || {}).length;
+          const pCount = taggedOuting.attendees;
           return (
             <View style={{ borderTopWidth: 1, borderTopColor: t.border }}>
               <Pressable
@@ -604,9 +611,6 @@ export function FeedScreen({ route, navigation }: any) {
     );
   };
 
-  /* ═════════════════════════════════════════════════════════════════════ */
-  /*  RENDER — CRED-inspired: dark, spacious, bold, rigid geometry       */
-  /* ═════════════════════════════════════════════════════════════════════ */
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header wordmark />
@@ -648,13 +652,9 @@ export function FeedScreen({ route, navigation }: any) {
         )}
       />
 
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      {/*  COMPOSER MODAL — Premium Compose Experience                   */}
-      {/* ═══════════════════════════════════════════════════════════════ */}
       <Modal visible={composeVisible} transparent animationType="slide" onRequestClose={() => { setComposeVisible(false); resetComposer(); }}>
         <View style={{ flex: 1, backgroundColor: t.bg }}>
 
-          {/* ── Header ────────────────────────────────────── */}
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: t.border }}>
             <Pressable onPress={() => { setComposeVisible(false); resetComposer(); }} style={{ padding: 8 }}>
               <Sans size={14} weight="600" color={t.textDim}>Discard</Sans>
@@ -667,13 +667,11 @@ export function FeedScreen({ route, navigation }: any) {
 
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingBottom: 200 }}>
 
-            {/* ── Hero ────────────────────────────────────── */}
             <Syne size={24} style={{ color: t.text, marginBottom: 4 }}>Share something</Syne>
             <Sans size={13} color={t.textDim} style={{ marginBottom: 20 }}>
               Drop a thought, attach media, or tag an upcoming outing.
             </Sans>
 
-            {/* ── Input Area ──────────────────────────────── */}
             <View style={{ borderWidth: 1, borderColor: t.border, marginBottom: 16 }}>
               <View style={{ flexDirection: 'row', gap: 12, padding: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
                 <View style={{ width: 36, height: 36, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
@@ -690,7 +688,6 @@ export function FeedScreen({ route, navigation }: any) {
                 placeholderTextColor={t.textDim} multiline maxLength={500}
                 style={{ color: t.text, fontFamily: 'DMSans_1', fontSize: 16, minHeight: 100, padding: 14, textAlignVertical: 'top' }}
               />
-              {/* Character progress */}
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingBottom: 10 }}>
                 <View style={{ flex: 1, height: 2, backgroundColor: t.border, marginRight: 12 }}>
                   <View style={{ width: `${Math.min(100, (draft.length / 500) * 100)}%`, height: '100%', backgroundColor: draft.length > 450 ? t.danger : t.text }} />
@@ -699,14 +696,12 @@ export function FeedScreen({ route, navigation }: any) {
               </View>
             </View>
 
-            {/* ── Validation ──────────────────────────────── */}
             {composerValidationError ? (
               <View style={{ borderWidth: 1, borderColor: t.danger, padding: 12, marginBottom: 14, backgroundColor: t.surface }}>
                 <Sans size={12} weight="600" color={t.danger}>{composerValidationError}</Sans>
               </View>
             ) : null}
 
-            {/* ── Tagged Outing Preview ────────────────────── */}
             {selectedOutingId ? (() => {
               const o = visibleOutings.find(x => x.id === selectedOutingId);
               return o ? (
@@ -726,7 +721,6 @@ export function FeedScreen({ route, navigation }: any) {
               ) : null;
             })() : null}
 
-            {/* ── Media Preview ────────────────────────────── */}
             {selectedMedia?.uri ? (
               <View style={{ borderWidth: 1, borderColor: t.border, overflow: 'hidden', marginBottom: 14 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 10, borderBottomWidth: 1, borderBottomColor: t.border }}>
@@ -747,17 +741,15 @@ export function FeedScreen({ route, navigation }: any) {
             ) : null}
           </ScrollView>
 
-          {/* ── Bottom Shelf — Attach & Tag ────────────── */}
           <View style={{ borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg }}>
 
-            {/* Activity selector */}
             {composerMode !== 'outing' && !selectedOutingId ? (
               <View style={{ paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border }}>
                 <Sans size={9} weight="700" color={t.textDim} style={{ letterSpacing: 1, marginBottom: 8 }}>ACTIVITY</Sans>
                 {selectedActivity ? (
                   <Pressable onPress={() => setSelectedActivity('')} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: t.text, backgroundColor: t.text, paddingHorizontal: 12, paddingVertical: 7, alignSelf: 'flex-start' }}>
-                    <Text style={{ fontSize: 13 }}>{ACTIVITIES.find(a => a.id === selectedActivity)?.emoji}</Text>
-                    <Sans size={12} weight="700" color={t.bg}>{ACTIVITIES.find(a => a.id === selectedActivity)?.label}</Sans>
+                    <Text style={{ fontSize: 13 }}>{activityCatalog.find(a => a.id === selectedActivity)?.emoji}</Text>
+                    <Sans size={12} weight="700" color={t.bg}>{activityCatalog.find(a => a.id === selectedActivity)?.label}</Sans>
                     <Sans size={11} color={t.bg} style={{ opacity: 0.6 }}> ✕</Sans>
                   </Pressable>
                 ) : (
@@ -771,7 +763,6 @@ export function FeedScreen({ route, navigation }: any) {
               </View>
             ) : null}
 
-            {/* Outing picker */}
             {composerMode === 'outing' && !selectedOutingId ? (
               <View style={{ paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
@@ -795,7 +786,6 @@ export function FeedScreen({ route, navigation }: any) {
               </View>
             ) : null}
 
-            {/* Action buttons */}
             <View style={{ flexDirection: 'row', padding: 14, gap: 10 }}>
               <Pressable onPress={() => void pickFromLibrary()} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderWidth: 1, borderColor: t.border }}>
                 <Text style={{ fontSize: 14 }}>{isPickingMedia ? '⏳' : '📷'}</Text>
@@ -812,9 +802,6 @@ export function FeedScreen({ route, navigation }: any) {
         </View>
       </Modal>
 
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      {/*  COMMENTS MODAL                                                */}
-      {/* ═══════════════════════════════════════════════════════════════ */}
       <Modal visible={commentVisible} transparent animationType="slide" onRequestClose={() => setCommentVisible(false)}>
         <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: 48 }}>
           <View style={{ paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
@@ -862,10 +849,7 @@ export function FeedScreen({ route, navigation }: any) {
         </View>
       </Modal>
 
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      {/*  CONSENT MODAL                                                 */}
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      <Modal visible={consentVisible} transparent animationType="fade" onRequestClose={() => setConsentVisible(false)}>
+      <Modal visible={consentVisible} transparent animationType="fade" onRequestClose={() => { if (!joining) setConsentVisible(false); }}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: 20 }}>
           <View style={{ backgroundColor: t.bg, borderWidth: 2, borderColor: t.border }}>
             <View style={{ padding: 20, borderBottomWidth: 1, borderBottomColor: t.border }}>
@@ -875,20 +859,19 @@ export function FeedScreen({ route, navigation }: any) {
             <View style={{ padding: 20 }}>
               <Pressable onPress={() => setConsentChecked(v => !v)} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 20 }}>
                 <View style={{ width: 20, height: 20, borderWidth: 2, borderColor: consentChecked ? t.accent : t.border, backgroundColor: consentChecked ? t.accent : 'transparent', alignItems: 'center', justifyContent: 'center', marginTop: 2 }}>
-                  {consentChecked ? <Text style={{ color: '#fff', fontSize: 12 }}>✓</Text> : null}
+                  {consentChecked ? <Text style={{ color: t.inv, fontSize: 12 }}>✓</Text> : null}
                 </View>
                 <Sans size={13} color={t.textSub} style={{ flex: 1, lineHeight: 20 }}>I agree to the group guidelines and participation terms.</Sans>
               </Pressable>
               <View style={{ flexDirection: 'row', gap: 8 }}>
-                <NeoBtn full small onPress={() => setConsentVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
-                <NeoBtn full small invert onPress={confirmAction} disabled={!consentChecked} style={{ flex: 1 }}>Confirm</NeoBtn>
+                <NeoBtn full small disabled={joining} onPress={() => setConsentVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
+                <NeoBtn full small invert onPress={confirmAction} disabled={!consentChecked || joining} style={{ flex: 1 }}>Confirm</NeoBtn>
               </View>
             </View>
           </View>
         </View>
       </Modal>
 
-      {/* ── Toast ────────────────────────────────────── */}
       {notice ? (
         <View style={{ position: 'absolute', left: 20, right: 20, bottom: 90, backgroundColor: t.text, borderWidth: 2, borderColor: t.text, padding: 12 }}>
           <Sans size={12} weight="600" color={t.bg}>{notice}</Sans>
@@ -904,4 +887,3 @@ export function FeedScreen({ route, navigation }: any) {
     </View>
   );
 }
-

@@ -1,6 +1,6 @@
 import 'react-native-url-polyfill/auto';
 import React, { useEffect, useRef, useState } from 'react';
-import { StatusBar, View, ActivityIndicator, Text } from 'react-native';
+import { StatusBar, View, ActivityIndicator, Text, Button } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
@@ -11,12 +11,18 @@ import { navigationRef, devControls } from './src/navigation/navigationRef';
 import { DevLogger } from './src/components/dev/DevLogger';
 import { useAppStore } from './src/store/appStore';
 import { supabase, supabaseConfigError } from './src/services/supabaseClient';
+import { refreshRelationships } from './src/services/socialService';
+import { refreshNotifications } from './src/services/notificationService';
+import { restoreAppSession } from './src/services/appSession';
+import { saveProfileEdits } from './src/services/profileService';
 import { flushPendingUploads } from './src/services/uploadService';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { ErrorToast } from './src/components/ui/ErrorToast';
+import { SplashScreen } from './src/components/SplashScreen';
+import { installGlobalErrorHandlers, recordPerf } from './src/services/telemetryService';
 import { APP_ENV } from '@env';
 
-const isProductionRuntime = APP_ENV === 'production';
+const isProductionRuntime = !__DEV__ || APP_ENV === 'production';
 
 function getActiveRouteName(state: any): string {
   if (!state) return 'Unknown';
@@ -27,117 +33,138 @@ function getActiveRouteName(state: any): string {
 
 function AppContent() {
   const { t, theme } = useTheme();
-  const [readyOverride, setReadyOverride] = useState(false);
   const onboardingComplete = useAppStore((s) => s.onboardingComplete);
-  const completeOnboarding = useAppStore((s) => s.completeOnboarding);
   const setOnboardingComplete = useAppStore((s) => s.setOnboardingComplete);
-  const refreshSession = useAppStore((s) => s.refreshSession);
-  const updateProfile = useAppStore((s) => s.updateProfile);
+  const [restoreStatus, setRestoreStatus] = useState<'checking' | 'signedIn' | 'signedOut' | 'unavailable'>('checking');
+  const [retry, setRetry] = useState(0);
   const sessionUserId = useAppStore((s) => s.session?.user?.id || null);
-  const ready = readyOverride || onboardingComplete;
+  const ready = onboardingComplete;
   const prevRoute = useRef('');
 
   const [hydrated, setHydrated] = useState(false);
+  const [storageDelayed, setStorageDelayed] = useState(false);
+  const [hydrationAttempt, setHydrationAttempt] = useState(0);
+  const [splashDone, setSplashDone] = useState(false);
   useEffect(() => {
-    try {
-      const unsub = useAppStore.persist.onFinishHydration(() => setHydrated(true));
-      
-      const timer = setTimeout(() => {
-        setHydrated(true);
-      }, 3000);
-
-      if (useAppStore.persist.hasHydrated()) {
-        setHydrated(true);
-        clearTimeout(timer);
-      }
-      
-      return () => {
-        unsub();
-        clearTimeout(timer);
-      };
-    } catch (e: any) {
-      console.error('Hydration Error:', e);
-      setHydrated(true);
-    }
+    installGlobalErrorHandlers();
   }, []);
 
   useEffect(() => {
-    if (!hydrated) return;
-    void refreshSession();
-  }, [hydrated, refreshSession]);
+    const finish = () => { setHydrated(true); setStorageDelayed(false); };
+    const unsub = useAppStore.persist.onFinishHydration(finish);
+    const timer = setTimeout(() => setStorageDelayed(!useAppStore.persist.hasHydrated()), 5000);
+    if (useAppStore.persist.hasHydrated()) finish();
+    else if (hydrationAttempt > 0) void useAppStore.persist.rehydrate();
+    return () => { unsub(); clearTimeout(timer); };
+  }, [hydrationAttempt]);
 
   useEffect(() => {
     if (!hydrated) return;
-    const auth = supabase.auth as any;
-    const { data: sub } = auth.onAuthStateChange(() => {
-      void refreshSession();
+    let active = true;
+    let revision = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    // Supabase emits INITIAL_SESSION on subscription. Defer auth calls until its lock is released.
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY' || event === 'USER_UPDATED') return;
+      clearTimeout(timer);
+      const revisionAtStart = ++revision;
+      if (!session || (useAppStore.getState().onboardingComplete &&
+        session.user.id !== useAppStore.getState().currentUserUid)) setRestoreStatus('checking');
+      timer = setTimeout(async () => {
+        const startedAt = Date.now();
+        const status = await restoreAppSession();
+        recordPerf('session_restore', Date.now() - startedAt, status !== 'unavailable');
+        if (active && revisionAtStart === revision) setRestoreStatus(status);
+      }, 0);
     });
     return () => {
-      sub?.subscription?.unsubscribe?.();
+      active = false;
+      clearTimeout(timer);
+      data.subscription.unsubscribe();
     };
-  }, [hydrated, refreshSession]);
+  }, [hydrated, retry]);
 
   useEffect(() => {
-    if (!hydrated || !sessionUserId) return;
-    void flushPendingUploads({
+    if (restoreStatus !== 'signedIn' || !sessionUserId) return;
+    const flush = () => flushPendingUploads({
       currentUserId: sessionUserId,
-      onAvatarUploaded: async (url) => {
-        updateProfile({ avatarUrl: url });
-      },
+      onAvatarUploaded: url => saveProfileEdits(sessionUserId, { avatarUrl: url }),
     });
-    const timer = setInterval(() => {
-      void flushPendingUploads({
-        currentUserId: sessionUserId,
-        onAvatarUploaded: async (url) => {
-          updateProfile({ avatarUrl: url });
-        },
-      });
-    }, 60_000);
+    const refresh = () => {
+      void flush();
+      void refreshNotifications(sessionUserId);
+      void refreshRelationships(sessionUserId).catch(() => {});
+    };
+    refresh();
+    const timer = setInterval(refresh, 60_000);
     return () => clearInterval(timer);
-  }, [hydrated, sessionUserId, updateProfile]);
-  
+  }, [restoreStatus, sessionUserId]);
+
   if (__DEV__) {
     devControls.setReady = (value: boolean) => {
-      setReadyOverride(value);
       setOnboardingComplete(value);
     };
   }
 
-  if (!hydrated) {
-    return (
+  const splashReady = (hydrated && restoreStatus !== 'checking') || storageDelayed;
+
+  let content: React.ReactNode;
+  if (!hydrated && storageDelayed) {
+    content = (
+      <SafeAreaView style={{ flex: 1, backgroundColor: t.bg, justifyContent: 'center', padding: 24 }}>
+        <Text style={{ color: t.text }}>Your saved app data could not be loaded.</Text>
+        <Button title="Retry" onPress={() => { setStorageDelayed(false); setHydrationAttempt(value => value + 1); }} />
+      </SafeAreaView>
+    );
+  } else if (restoreStatus === 'unavailable') {
+    content = (
+      <SafeAreaView style={{ flex: 1, backgroundColor: t.bg, justifyContent: 'center', padding: 24 }}>
+        <Text style={{ color: t.text }}>We couldn't check your session. Check your connection and try again.</Text>
+        <Button title="Retry" onPress={() => { setRestoreStatus('checking'); setRetry(value => value + 1); }} />
+      </SafeAreaView>
+    );
+  } else if (!hydrated || restoreStatus === 'checking') {
+    content = (
       <View style={{ flex: 1, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center' }}>
-        <ActivityIndicator size="small" color={t.text} />
+        {splashDone ? <ActivityIndicator size="small" color={t.text} /> : null}
       </View>
     );
-  }
-
-  if (!ready) {
-    return (
+  } else if (!ready || (restoreStatus !== 'signedIn' && isProductionRuntime)) {
+    content = (
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top', 'bottom']}>
         <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={t.bg} />
-        <OnboardingScreen onDone={(data) => completeOnboarding(data)} />
+        <OnboardingScreen />
+      </SafeAreaView>
+    );
+  } else {
+    content = (
+      <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top', 'bottom']}>
+        <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={t.bg} />
+        <NavigationContainer
+          ref={navigationRef}
+          onStateChange={(state) => {
+            const current = getActiveRouteName(state);
+            if (current !== prevRoute.current) {
+              if (!isProductionRuntime) {
+                DevLogger.logNavigation(prevRoute.current || 'Init', current);
+              }
+              prevRoute.current = current;
+            }
+          }}
+        >
+          <AppNavigator />
+        </NavigationContainer>
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top', 'bottom']}>
-      <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={t.bg} />
-      <NavigationContainer
-        ref={navigationRef}
-        onStateChange={(state) => {
-          const current = getActiveRouteName(state);
-          if (current !== prevRoute.current) {
-            if (!isProductionRuntime) {
-              DevLogger.logNavigation(prevRoute.current || 'Init', current);
-            }
-            prevRoute.current = current;
-          }
-        }}
-      >
-        <AppNavigator />
-      </NavigationContainer>
-    </SafeAreaView>
+    <View style={{ flex: 1 }}>
+      {content}
+      {!splashDone ? (
+        <SplashScreen ready={splashReady} onFinish={() => setSplashDone(true)} />
+      ) : null}
+    </View>
   );
 }
 

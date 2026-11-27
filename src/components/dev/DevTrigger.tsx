@@ -171,7 +171,7 @@ export function DevTrigger({ children }: { children: React.ReactNode }) {
               position: 'absolute',
               top: -4,
               right: -4,
-              backgroundColor: '#ef4444',
+              backgroundColor: t.danger,
               minWidth: 16,
               height: 16,
               borderRadius: 8,
@@ -182,7 +182,7 @@ export function DevTrigger({ children }: { children: React.ReactNode }) {
               borderColor: t.bg,
             }}
           >
-            <Sans size={8} weight="700" color="#fff">{errorCount > 99 ? '99+' : errorCount}</Sans>
+            <Sans size={8} weight="700" color={t.inv}>{errorCount > 99 ? '99+' : errorCount}</Sans>
           </View>
         ) : null}
       </Animated.View>

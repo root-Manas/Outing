@@ -84,10 +84,24 @@ jobs:
           deno check --node-modules-dir=auto supabase/functions/generate-upload-url/index.ts
           deno check --node-modules-dir=auto supabase/functions/keepalive/index.ts
 
+  database-contracts:
+    name: Local database migrations and contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.84.4
+      - run: supabase start
+      - run: supabase test db
+      - if: always()
+        run: supabase stop --no-backup
+
   build-android:
     name: Build Android (Debug + Release)
     runs-on: ubuntu-latest
-    needs: [lint-and-typecheck, edge-function-check]
+    environment: development
+    needs: [lint-and-typecheck, test, edge-function-check, database-contracts]
     if: github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
@@ -111,6 +125,15 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Configure development backend for the installable APK
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL_DEV }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY_DEV }}
+          R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL_DEV }}
+        run: |
+          : "${SUPABASE_URL:?Missing development URL}" "${SUPABASE_ANON_KEY:?Missing development key}"
+          printf '%s\n' APP_ENV=development "SUPABASE_URL=$SUPABASE_URL" "SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY" "R2_PUBLIC_URL=$R2_PUBLIC_URL" > .env
 
       - name: Ensure Gradle wrapper is executable
         run: chmod +x android/gradlew
@@ -160,6 +183,7 @@ jobs:
       - name: Publish rolling prerelease asset
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           TAG="latest-apk"
@@ -168,14 +192,16 @@ jobs:
           TITLE="Latest Android APKs"
           NOTES="Auto-updated Android APKs from CI.\n\nAssets:\n- outing-debug.apk\n- outing-release.apk\n\nCommit: $GITHUB_SHA"
 
+          mv "$DEBUG_FILE" ./outing-debug.apk
+          mv "$RELEASE_FILE" ./outing-release.apk
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$DEBUG_FILE#outing-debug.apk" --clobber
-            gh release upload "$TAG" "$RELEASE_FILE#outing-release.apk" --clobber
+            gh release upload "$TAG" ./outing-debug.apk --clobber
+            gh release upload "$TAG" ./outing-release.apk --clobber
             gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --prerelease
           else
             gh release create "$TAG" \
-              "$DEBUG_FILE#outing-debug.apk" \
-              "$RELEASE_FILE#outing-release.apk" \
+              ./outing-debug.apk \
+              ./outing-release.apk \
               --title "$TITLE" \
               --notes "$NOTES" \
               --prerelease

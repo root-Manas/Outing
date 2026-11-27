@@ -1,15 +1,17 @@
+import { useActivityCatalog } from '../services/activityService';
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, ScrollView, Pressable, Text, Share, Image, RefreshControl } from 'react-native';
+import { View, ScrollView, Pressable, Text, Share, Image, RefreshControl, Modal } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
-import { skillInfo, ACTIVITIES } from '../data/catalog';
+import { skillInfo } from '../data/catalog';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { SkillTag } from '../components/Tags';
-import { useAppStore } from '../store/appStore';
+import { supabase } from '../services/supabaseClient';
+import { applySocialAction, refreshRelationships } from '../services/socialService';
+import { stableUserIdFromUuid, useAppStore } from '../store/appStore';
 import { CustomPrompt } from '../components/CustomPrompt';
 import { useNavigation } from '@react-navigation/native';
 
-/* ─── Section Title ───────────────────────────────────────────────────────── */
 function SectionTitle({ label, right, t }: { label: string; right?: React.ReactNode; t: any }) {
   return (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
@@ -19,12 +21,11 @@ function SectionTitle({ label, right, t }: { label: string; right?: React.ReactN
   );
 }
 
-/* ─── Settings Row ────────────────────────────────────────────────────────── */
 function SettingsRow({ icon, label, onPress, right, danger, t }: { icon: string; label: string; onPress: () => void; right?: React.ReactNode; danger?: boolean; t: any }) {
   return (
     <Pressable onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
       <Text style={{ fontSize: 16, marginRight: 12 }}>{icon}</Text>
-      <Sans size={14} weight="500" color={danger ? '#ef4444' : t.text} style={{ flex: 1 }}>{label}</Sans>
+      <Sans size={14} weight="500" color={danger ? t.danger : t.text} style={{ flex: 1 }}>{label}</Sans>
       {right || (!danger ? <View style={{ width: 8, height: 8, borderRightWidth: 2, borderBottomWidth: 2, borderColor: t.textDim, transform: [{ rotate: '-45deg' }] }} /> : null)}
     </Pressable>
   );
@@ -57,12 +58,48 @@ export function MeScreen() {
 
   const [prompt, setPrompt] = useState<{ visible: boolean; title: string; message: string }>({ visible: false, title: '', message: '' });
 
-  // Gamification
   const cur = useMemo(() => skillInfo(profile.skill), [profile.skill]);
   const nextLevel = 700;
   const progressPct = Math.min(100, Math.round(((profile.points - cur.min) / (nextLevel - cur.min)) * 100));
 
-  // Counts
+  const [privacy, setPrivacy] = useState<{ hidden: boolean } | null>(null);
+  const [privacyBusy, setPrivacyBusy] = useState(false);
+  const showPrivacy = async () => {
+    if (!sessionUserId || privacyBusy) return;
+    setPrivacyBusy(true);
+    try {
+      const { data, error } = await supabase.from('user_settings').select('profile_private')
+        .eq('user_id', sessionUserId).maybeSingle();
+      if (error) throw error;
+      if (sessionUserId === useAppStore.getState().session?.user?.id) setPrivacy({ hidden: !!data?.profile_private });
+    } catch {
+      setPrompt({ visible: true, title: 'Privacy', message: 'Could not load your privacy setting. Please retry.' });
+    } finally { setPrivacyBusy(false); }
+  };
+  const changePrivacy = async () => {
+    if (!privacy || !sessionUserId || privacyBusy) return;
+    setPrivacyBusy(true);
+    try {
+      const { error } = await supabase.from('user_settings').upsert({ user_id: sessionUserId, profile_private: !privacy.hidden });
+      if (error) throw error;
+      setPrivacy(null);
+    } catch {
+      setPrivacy(null);
+      setPrompt({ visible: true, title: 'Privacy', message: 'Your privacy setting could not be changed.' });
+    } finally { setPrivacyBusy(false); }
+  };
+  const blocked = useAppStore(s => s.blockedUsers);
+  const [blockedList, setBlockedList] = useState<{ targets: string[] } | null>(null);
+  const showBlocked = async () => {
+    if (!sessionUserId) return;
+    try {
+      const targets = await refreshRelationships(sessionUserId);
+      if (!targets) throw new Error();
+      setBlockedList({ targets });
+    } catch {
+      setPrompt({ visible: true, title: 'Blocked members', message: 'Could not load blocked members. Please try again.' });
+    }
+  };
   const followingCount = follows.length;
   const followerCount = incomingFollows.length;
   const myPosts = useMemo(
@@ -70,10 +107,9 @@ export function MeScreen() {
       (sessionUserId && p.authorUserId === sessionUserId)
       || p.user === 'You'
     )),
-    [posts, profile.name, sessionUserId],
+    [posts, sessionUserId],
   );
 
-  // My outings = created + participating
   const myOutings = useMemo(() => outings.filter((o) => {
     if (o.createdBy === currentUserId) return true;
     const participants = outingParticipants[o.id] || {};
@@ -82,13 +118,13 @@ export function MeScreen() {
 
   const mySavedPosts = useMemo(() => posts.filter((p) => savedPosts.includes(p.id)), [posts, savedPosts]);
 
-  // Activities
+  const activityCatalog = useActivityCatalog([...profile.activities, ...outings.map(outing => outing.activity)]);
   const profileActivities = useMemo(() => {
     return profile.activities.slice(0, 6).map((id) => {
-      const act = ACTIVITIES.find((a) => a.id === id);
+      const act = activityCatalog.find((a) => a.id === id);
       return act ? { emoji: act.emoji, label: act.label } : { emoji: '✨', label: id };
     });
-  }, [profile.activities]);
+  }, [profile.activities, activityCatalog]);
 
   // Navigation helpers (MeScreen is inside tab, stack screens need parent navigator)
   const go = (screen: string, params?: any) => {
@@ -114,11 +150,9 @@ export function MeScreen() {
         contentContainerStyle={{ paddingBottom: 100, paddingHorizontal: 16 }}
       >
 
-        {/* ── Identity Card ──────────────────────────────── */}
         <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, overflow: 'hidden', marginTop: 12 }}>
           <View style={{ padding: 20 }}>
             <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 16 }}>
-              {/* Avatar */}
               <View style={{ width: 72, height: 72, backgroundColor: t.bg, borderWidth: 3, borderColor: t.text, alignItems: 'center', justifyContent: 'center' }}>
                 {profile.avatarUrl ? (
                   <Image source={{ uri: profile.avatarUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
@@ -130,20 +164,17 @@ export function MeScreen() {
                 <Syne size={20} style={{ color: t.text, marginBottom: 2 }}>{profile.name}</Syne>
                 <Sans size={12} color={t.textDim}>{profile.city} · Since {profile.memberSince}</Sans>
 
-                {/* Skill badge */}
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 }}>
                   <SkillTag level={profile.skill} />
                 </View>
               </View>
             </View>
 
-            {/* Bio */}
             {profile.bio ? (
               <Sans size={13} color={t.textSub} style={{ marginTop: 12, lineHeight: 19 }}>{profile.bio}</Sans>
             ) : null}
           </View>
 
-          {/* Followers / Following / Outings */}
           <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.border }}>
             <Pressable style={{ flex: 1, alignItems: 'center', paddingVertical: 12, borderRightWidth: 1, borderRightColor: t.border }}>
               <Syne size={17} style={{ color: t.text }}>{followerCount}</Syne>
@@ -159,7 +190,6 @@ export function MeScreen() {
             </Pressable>
           </View>
 
-          {/* CTA row */}
           <View style={{ flexDirection: 'row', padding: 12, gap: 8, borderTopWidth: 1, borderTopColor: t.border }}>
             <Pressable onPress={() => go('EditProfile')} style={{ flex: 1, backgroundColor: t.text, paddingVertical: 10, alignItems: 'center' }}>
               <Sans size={13} weight="700" color={t.bg}>Edit Profile</Sans>
@@ -170,7 +200,6 @@ export function MeScreen() {
           </View>
         </View>
 
-        {/* ── What I'm Into ──────────────────────────────── */}
         {profileActivities.length > 0 ? (
           <View style={{ marginTop: 20 }}>
             <SectionTitle label="What I'm Into" right={
@@ -194,9 +223,7 @@ export function MeScreen() {
           </View>
         ) : null}
 
-        {/* ── Gamification Card ───────────────────────────── */}
         <View style={{ marginTop: 20, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, overflow: 'hidden' }}>
-          {/* XP Header */}
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <SkillTag level={profile.skill} />
@@ -204,13 +231,11 @@ export function MeScreen() {
             </View>
             <Sans size={11} color={t.textDim}>{nextLevel - profile.points} XP to {cur.label === 'Explorer' ? 'Connector' : 'next'}</Sans>
           </View>
-          {/* Progress bar */}
           <View style={{ paddingHorizontal: 14, paddingVertical: 10 }}>
             <View style={{ height: 6, backgroundColor: t.bg, overflow: 'hidden' }}>
               <View style={{ width: `${progressPct}%`, height: '100%', backgroundColor: t.text }} />
             </View>
           </View>
-          {/* Stats row */}
           <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.border }}>
             <View style={{ flex: 1, alignItems: 'center', paddingVertical: 12, borderRightWidth: 1, borderRightColor: t.border }}>
               <Syne size={18} style={{ color: t.text }}>{profile.sessions}</Syne>
@@ -227,7 +252,6 @@ export function MeScreen() {
           </View>
         </View>
 
-        {/* ── My Outings ─────────────────────────────────── */}
         <View style={{ marginTop: 20 }}>
           <SectionTitle label="My Outings" right={
             <Pressable onPress={() => go('MyOutings')}>
@@ -238,7 +262,7 @@ export function MeScreen() {
           {myOutings.length > 0 ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
               {myOutings.slice(0, 6).map((outing) => {
-                const act = ACTIVITIES.find((a) => a.id === outing.activity);
+                const act = activityCatalog.find((a) => a.id === outing.activity);
                 const pCount = Object.keys(outingParticipants[outing.id] || {}).length;
                 return (
                   <Pressable
@@ -279,7 +303,6 @@ export function MeScreen() {
           )}
         </View>
 
-        {/* ── My Posts ────────────────────────────────────── */}
         <View style={{ marginTop: 20 }}>
           <SectionTitle label={`Posts (${myPosts.length})`} t={t} />
           {myPosts.length > 0 ? myPosts.slice(0, 3).map((post) => (
@@ -302,7 +325,6 @@ export function MeScreen() {
           )}
         </View>
 
-        {/* ── Saved ──────────────────────────────────────── */}
         <View style={{ marginTop: 20 }}>
           <SectionTitle label={`Saved (${mySavedPosts.length})`} t={t} />
           {mySavedPosts.length > 0 ? mySavedPosts.slice(0, 2).map((post) => (
@@ -318,7 +340,6 @@ export function MeScreen() {
           )}
         </View>
 
-        {/* ── Activity Log ───────────────────────────────── */}
         {profile.recent.length > 0 ? (
           <View style={{ marginTop: 20 }}>
             <SectionTitle label="Activity Log" t={t} />
@@ -338,46 +359,66 @@ export function MeScreen() {
           </View>
         ) : null}
 
-        {/* ── Settings ───────────────────────────────────── */}
         <View style={{ marginTop: 24 }}>
           <SectionTitle label="Settings" t={t} />
           <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, overflow: 'hidden' }}>
-            {/* Appearance */}
             <SettingsRow icon={theme === 'dark' ? '☀️' : '🌙'} label={theme === 'dark' ? 'Light Mode' : 'Dark Mode'} onPress={toggle} right={
               <View style={{ width: 42, height: 24, borderRadius: 12, backgroundColor: theme === 'dark' ? t.text : t.bg, borderWidth: 1, borderColor: t.border, justifyContent: 'center', paddingHorizontal: 2 }}>
                 <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: theme === 'dark' ? t.bg : t.textDim, alignSelf: theme === 'dark' ? 'flex-end' : 'flex-start' }} />
               </View>
             } t={t} />
 
-            {/* Account */}
             <SettingsRow icon="👤" label="Edit Profile" onPress={() => go('EditProfile')} t={t} />
             <SettingsRow icon="📋" label="My Outings" onPress={() => go('MyOutings')} t={t} />
             <SettingsRow icon="🔔" label="Notifications" onPress={() => go('Notifications')} t={t} />
 
-            <SettingsRow icon="🔒" label="Privacy" onPress={() => setPrompt({ visible: true, title: 'Privacy', message: 'Control who can see your profile, message you, and find you in search. Full privacy controls coming in the next update.' })} t={t} />
-            <SettingsRow icon="🛡️" label="Blocked Users" onPress={() => setPrompt({ visible: true, title: 'Blocked Users', message: 'You haven\'t blocked anyone yet. Long-press on a user\'s profile to block them.' })} t={t} />
+            <SettingsRow icon="🔒" label="Privacy" onPress={showPrivacy} t={t} />
+            <SettingsRow icon="🛡️" label="Blocked Users" onPress={showBlocked} t={t} />
 
-            {/* Social */}
             <SettingsRow icon="📨" label="Invite Friends" onPress={async () => {
               try { await Share.share({ message: 'Join me on Outing - the app for finding your crew! 🎯 https://outing.app/invite' }); } catch {}
             }} t={t} />
 
-            {/* Support */}
             <SettingsRow icon="❓" label="Help & Support" onPress={() => setPrompt({ visible: true, title: 'Help & Support', message: 'Need help? Reach us at support@outing.app\n\nFAQ, community guidelines, and tutorials available soon.' })} t={t} />
             <SettingsRow icon="📜" label="Terms & Privacy Policy" onPress={() => setPrompt({ visible: true, title: 'Terms of Service', message: 'By using Outing, you agree to our Terms of Service and Privacy Policy.\n\nFull policies at outing.app/legal' })} t={t} />
             <SettingsRow icon="⭐" label="Rate the App" onPress={() => setPrompt({ visible: true, title: 'Rate Us ⭐', message: 'Thanks for using Outing! Your rating helps us grow.\n\nApp Store and Play Store links coming soon.' })} t={t} />
 
-            {/* Danger zone */}
             <SettingsRow icon="🚪" label="Sign Out" danger onPress={() => setPrompt({ visible: true, title: 'Sign out?', message: 'This will clear your session and return you to the welcome screen.' })} t={t} />
           </View>
 
-          {/* App version */}
           <Sans size={10} color={t.textDim} style={{ textAlign: 'center', marginTop: 16 }}>
             Outing v1.0.0 · Made with ❤️
           </Sans>
         </View>
 
       </ScrollView>
+
+      <Modal visible={!!blockedList} onRequestClose={() => setBlockedList(null)} animationType="slide">
+        <View style={{ flex: 1, backgroundColor: t.bg }}>
+          <Header title="Blocked members" back onBack={() => setBlockedList(null)} showNotification={false} />
+          <ScrollView contentContainerStyle={{ padding: 20 }}>
+            {blocked.length === 0 && <Sans size={14} color={t.textDim}>No blocked members.</Sans>}
+            {blocked.map(id => {
+              const uid = blockedList?.targets.find(target => stableUserIdFromUuid(target) === id);
+              return <SettingsRow key={id} t={t} icon="👤" label={`Unblock member ${uid ? uid.slice(0, 8) : id}`} onPress={async () => {
+                if (uid && sessionUserId) {
+                  if (!await applySocialAction(sessionUserId, uid, 'unblock')) {
+                    setBlockedList(null);
+                    setPrompt({ visible: true, title: 'Update failed', message: 'Could not unblock this member.' });
+                  }
+                } else {
+                  useAppStore.setState(state => ({ blockedUsers: state.blockedUsers.filter(member => member !== id) }));
+                }
+              }} />;
+            })}
+          </ScrollView>
+        </View>
+      </Modal>
+
+      <CustomPrompt visible={!!privacy} title="Profile visibility"
+        message={privacy?.hidden ? 'Your profile is hidden from other members in people search and profile lookups.' : 'Other members can find and open your profile.'}
+        primaryAction={privacyBusy ? 'Saving...' : privacy?.hidden ? 'Show my profile' : 'Hide my profile'}
+        secondaryAction="Close" onPrimary={changePrivacy} onSecondary={() => setPrivacy(null)} onClose={() => setPrivacy(null)} />
 
       <CustomPrompt
         visible={prompt.visible}
@@ -387,7 +428,11 @@ export function MeScreen() {
         secondaryAction={prompt.title === 'Sign out?' ? 'Cancel' : undefined}
         onPrimary={async () => {
           if (prompt.title === 'Sign out?') {
-            await signOut();
+            const result = await signOut();
+            if (result.error) {
+              setPrompt({ visible: true, title: 'Sign out failed', message: result.error });
+              return;
+            }
           }
           setPrompt((p) => ({ ...p, visible: false }));
         }}
@@ -397,6 +442,3 @@ export function MeScreen() {
     </View>
   );
 }
-
-
-

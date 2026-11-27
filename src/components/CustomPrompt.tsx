@@ -32,21 +32,18 @@ export function CustomPrompt({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose || onSecondary}>
       <View style={{
-        flex: 1, backgroundColor: 'rgba(0,0,0,0.4)',
+        flex: 1, backgroundColor: t.overlay,
         alignItems: 'center', justifyContent: 'center',
         padding: sp.xl
       }}>
-        {/* Backdrop Tap */}
         <Pressable style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }} onPress={onClose || onSecondary} />
 
-        {/* Modal Card */}
         <View style={{
           backgroundColor: t.bg,
           width: '100%',
           borderWidth: 2, borderColor: t.border,
           shadowColor: t.shadow, shadowOffset: { width: 4, height: 4 }, shadowOpacity: 1, shadowRadius: 0, elevation: 5,
         }}>
-          {/* Header Line */}
           <View style={{ height: 4, backgroundColor: t.text, width: '100%' }} />
 
           <View style={{ padding: sp.lg }}>

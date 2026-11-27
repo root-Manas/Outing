@@ -25,6 +25,7 @@ jest.mock('../src/services/supabaseClient', () => {
     supabase: {
       auth: {
         getSession: jest.fn(async () => ({ data: { session: null }, error: null })),
+        getUser: jest.fn(),
         refreshSession: jest.fn(async () => ({ data: { session: null }, error: null })),
         signInWithPassword: jest.fn(),
         signUp: jest.fn(),
@@ -38,6 +39,99 @@ jest.mock('../src/services/supabaseClient', () => {
 });
 
 import { useAppStore, Group, Outing, Post } from '../src/store/appStore';
+import { restoreAppSession } from '../src/services/appSession';
+import { supabase } from '../src/services/supabaseClient';
+import { createCustomActivity, resolveActivityIds } from '../src/services/activityService';
+import { saveProfileEdits } from '../src/services/profileService';
+
+describe('custom activity persistence', () => {
+  const owner = 'account-a';
+  const legacy = { id: 'custom-star-gazing-1700000000000', label: 'Star Gazing', emoji: '🌟', category: 'Other' };
+  const saved = { ...legacy, id: 'custom:account-a:canonical' };
+
+  beforeEach(() => {
+    useAppStore.getState().resetStore();
+    useAppStore.setState({ session: { user: { id: owner } }, customActivities: [legacy] });
+    jest.clearAllMocks();
+  });
+
+  it('writes canonical IDs for saved local selections and collapses duplicates', async () => {
+    (supabase.rpc as jest.Mock)
+      .mockReturnValueOnce({ single: async () => ({ data: saved, error: null }) })
+      .mockResolvedValueOnce({ data: null, error: null });
+    await expect(saveProfileEdits(owner, { activities: ['football', legacy.id, saved.id] })).resolves.toBe(true);
+    expect(supabase.rpc).toHaveBeenNthCalledWith(1, 'create_custom_activity_v1', {
+      p_owner: owner, p_label: 'Star Gazing', p_emoji: '🌟',
+    });
+    expect(supabase.rpc).toHaveBeenNthCalledWith(2, 'update_my_profile_v1', {
+      p_owner: owner, p_patch: { activities: ['football', saved.id] },
+    });
+    expect(useAppStore.getState().profile.activities).toEqual(['football', saved.id]);
+  });
+
+  it('keeps the saved profile when the database rejects creating an activity', async () => {
+    (supabase.rpc as jest.Mock).mockReturnValueOnce({ single: async () => ({ data: null, error: { message: 'offline' } }) });
+    await expect(saveProfileEdits(owner, { activities: [legacy.id] })).resolves.toBe(false);
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().profile.activities).toEqual([]);
+  });
+
+  it('reuses built-ins and reconstructs legacy labels absent from the cache', async () => {
+    (supabase.rpc as jest.Mock).mockReturnValueOnce({ single: async () => ({ data: saved, error: null }) });
+    await expect(createCustomActivity(owner, ' Football ', '✨')).resolves.toMatchObject({ id: 'football' });
+    await expect(resolveActivityIds(owner, ['custom-star-gazing-10'])).resolves.toEqual([saved.id]);
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    expect(supabase.rpc).toHaveBeenCalledWith('create_custom_activity_v1', {
+      p_owner: owner, p_label: 'star gazing', p_emoji: '✨',
+    });
+  });
+});
+
+describe('restoring authenticated app data', () => {
+  const session = { user: { id: 'account-b' }, access_token: 'token-b' };
+
+  beforeEach(() => {
+    useAppStore.getState().resetStore();
+    useAppStore.setState({ currentUserUid: 'account-a', savedPosts: [123], onboardingComplete: true });
+    jest.clearAllMocks();
+  });
+
+  it('clears persisted account data when the auth session is gone', async () => {
+    await expect(restoreAppSession()).resolves.toBe('signedOut');
+    expect(useAppStore.getState()).toMatchObject({ currentUserUid: null, savedPosts: [], onboardingComplete: false });
+  });
+
+  it('preserves persisted data on a transient auth check error', async () => {
+    (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce({ data: { session }, error: null });
+    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ error: { message: 'Network request failed', status: 503 } });
+    await expect(restoreAppSession()).resolves.toBe('unavailable');
+    expect(useAppStore.getState().savedPosts).toEqual([123]);
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  });
+
+  it('keeps locally persisted state if refreshing an expired JWT fails offline', async () => {
+    (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce({ data: { session }, error: null });
+    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ error: { message: 'Expired JWT', status: 401 } });
+    (supabase.auth.refreshSession as jest.Mock).mockResolvedValueOnce({ data: { session: null }, error: { message: 'Network request failed', status: 503 } });
+    await expect(restoreAppSession()).resolves.toBe('unavailable');
+    expect(useAppStore.getState().savedPosts).toEqual([123]);
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  });
+
+  it('clears the prior account before syncing a new identity', async () => {
+    (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce({ data: { session }, error: null });
+    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ error: null });
+    const sync = jest.spyOn(useAppStore.getState(), 'syncBackendData').mockResolvedValue();
+    try {
+      await expect(restoreAppSession()).resolves.toBe('signedIn');
+      expect(sync).toHaveBeenCalled();
+      expect(useAppStore.getState()).toMatchObject({ currentUserUid: 'account-b', savedPosts: [], session });
+    } finally {
+      useAppStore.setState({ syncBackendData: useAppStore.getInitialState().syncBackendData });
+      sync.mockRestore();
+    }
+  });
+});
 
 describe('appStore behavior', () => {
   beforeEach(() => {
@@ -177,25 +271,16 @@ describe('appStore behavior', () => {
     expect(state.posts[0].likes).toBe(10);
   });
 
-  it('adds comment and increments the comment count', () => {
+  it('adds comment locally when unauthenticated and increments the comment count', async () => {
     seedPost({ comments: 3 });
 
-    useAppStore.getState().addComment(501, 'Great post', null);
+    const result = await useAppStore.getState().addComment(501, 'Great post', null);
     const state = useAppStore.getState();
 
+    expect(result).toBe(true);
     expect(state.posts[0].comments).toBe(4);
     expect(state.commentsByPost[501]).toHaveLength(1);
     expect(state.commentsByPost[501][0].text).toBe('Great post');
-  });
-
-  it('adds comments locally when there is no authenticated session', async () => {
-    seedPost();
-
-    const result = await useAppStore.getState().addComment(501, 'Great post', null);
-
-    expect(result).toBe(true);
-    expect(useAppStore.getState().commentsByPost[501]).toHaveLength(1);
-    expect(useAppStore.getState().commentsByPost[501][0].text).toBe('Great post');
   });
 
   it('reports local post creation as successful when there is no backend session', async () => {

@@ -8,7 +8,6 @@ export interface ValidationResult {
 }
 
 export const Validation = {
-  // ─── AUTH & PROFILE ───
   
   name: (val: string): ValidationResult => {
     if (!val || val.trim().length < 2) return { isValid: false, error: "Name must be at least 2 characters." };
@@ -33,7 +32,7 @@ export const Validation = {
 
   age: (val: string | number): ValidationResult => {
     const age = Number(val);
-    if (isNaN(age)) return { isValid: false, error: "Age must be a number." };
+    if (!Number.isInteger(age)) return { isValid: false, error: "Age must be a number." };
     if (age < 13) return { isValid: false, error: "You must be at least 13 to use Outing." };
     if (age > 120) return { isValid: false, error: "Please enter a valid age." };
     return { isValid: true, error: null };
@@ -51,8 +50,6 @@ export const Validation = {
     return { isValid: true, error: null };
   },
 
-  // ─── OUTINGS ───
-
   outingTitle: (val: string): ValidationResult => {
     if (!val || val.trim().length < 5) return { isValid: false, error: "Title must be at least 5 characters." };
     if (val.length > 100) return { isValid: false, error: "Title is too long." };
@@ -63,7 +60,10 @@ export const Validation = {
     try {
       const now = new Date();
       const selected = new Date(`${date}T${time}`);
-      if (isNaN(selected.getTime())) return { isValid: false, error: "Invalid date or time format." };
+      const actualDate = [selected.getFullYear(), String(selected.getMonth() + 1).padStart(2, '0'),
+        String(selected.getDate()).padStart(2, '0')].join('-');
+      const actualTime = [selected.getHours(), selected.getMinutes()].map(n => String(n).padStart(2, '0')).join(':');
+      if (actualDate !== date || actualTime !== time) return { isValid: false, error: "Invalid date or time format." };
       if (selected < now) return { isValid: false, error: "Outing cannot be in the past." };
       return { isValid: true, error: null };
     } catch {
@@ -72,12 +72,11 @@ export const Validation = {
   },
 
   maxAttendees: (val: number): ValidationResult => {
+    if (!Number.isInteger(val)) return { isValid: false, error: "Enter a whole number of attendees." };
     if (val < 2) return { isValid: false, error: "Outings need at least 2 people." };
     if (val > 1000) return { isValid: false, error: "Max attendees cannot exceed 1000." };
     return { isValid: true, error: null };
   },
-
-  // ─── SOCIAL ───
 
   postText: (val: string, hasMedia: boolean): ValidationResult => {
     if (!val.trim() && !hasMedia) return { isValid: false, error: "Please add some text or media." };
