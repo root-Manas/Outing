@@ -201,7 +201,10 @@ export function OutingsScreen({ navigation }: any) {
             const spots = Math.max(0, outing.max - outing.attendees);
             const isFull = spots === 0;
             const isUrgent = spots > 0 && spots <= 5;
-            const distance = deviceCoordinates ? distances.get(outing.id) : undefined;
+            // `distances` is already calculated from the fresh GPS fix when
+            // available, then the member's saved home coordinates. Do not
+            // discard the latter while the GPS hook is refreshing.
+            const distance = distances.get(outing.id);
             const busy = joiningId === outing.id;
             const disabled = access.canJoin && joiningId !== null;
             return (

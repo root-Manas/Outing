@@ -15,6 +15,12 @@ jest.mock('../src/components/CustomPrompt', () => ({ CustomPrompt: 'CustomPrompt
 jest.mock('../src/components/ActivityBubblePicker', () => ({ ActivityBubblePicker: 'Picker' }));
 jest.mock('../src/services/usePeopleSearch', () => ({ usePeopleSearch: () => ({ peopleResults: [{ id: 'guest-id', name: 'Guest' }] }) }));
 jest.mock('../src/services/activityService', () => ({ useActivityCatalog: () => [], resolveActivityIds: async () => ['coffee'] }));
+const mockRequestLocationPermissionOS = jest.fn().mockResolvedValue('granted');
+const mockGetCurrentCoordinates = jest.fn().mockResolvedValue({ latitude: 18.510123, longitude: 73.810123 });
+jest.mock('../src/services/locationService', () => ({
+  requestLocationPermissionOS: () => mockRequestLocationPermissionOS(),
+  getCurrentCoordinates: () => mockGetCurrentCoordinates(),
+}));
 const mockRpc = jest.fn().mockResolvedValue({ data: { outing_id: 34 }, error: null });
 jest.mock('../src/services/supabaseClient', () => ({ supabase: { rpc: (...args: unknown[]) => mockRpc(...args) } }));
 jest.mock('../src/store/appStore', () => ({ useAppStore: (select: (s: object) => unknown) => select({ groups: [], groupMembers: {}, session: { user: { id: 'host-id' } }, syncBackendData: async () => {} }) }));
@@ -60,6 +66,18 @@ it('validates the details inline and keeps draft fields when returning to an ear
   expect(groupName().props.value).toBe('Park walkers');
   expect(screen.root.findByType('Venue' as any).props.value).toBe('River Park');
   await act(async () => screen.unmount());
+});
+
+it('pins the host-selected venue so distance can be shown on outing cards', async () => {
+  let screen!: ReactTestRenderer;
+  try {
+    await act(async () => { screen = create(<CreateOutingScreen navigation={{ goBack: jest.fn() }} />); });
+    await act(async () => screen.root.findByType('Venue' as any).props.onChange('River Park'));
+    await act(async () => screen.root.findByProps({ accessibilityLabel: 'Use current location for venue' }).props.onPress());
+    expect(mockRequestLocationPermissionOS).toHaveBeenCalledTimes(1);
+    expect(mockGetCurrentCoordinates).toHaveBeenCalledTimes(1);
+    expect(screen.root.findByType('Venue' as any).props.value).toBe('River Park @ 18.51012, 73.81012');
+  } finally { await act(async () => screen?.unmount()); }
 });
 
 it.each(['Open', 'Host Approval'])('publishes %s directly from Access and keeps Private unavailable', async mode => {

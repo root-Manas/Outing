@@ -1,9 +1,10 @@
 import { OutingVenueInput } from '../components/OutingVenueInput';
-import { venueError } from '../services/outingVenue';
+import { venueError, venueWithPin } from '../services/outingVenue';
 import React, { useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { BackHandler, Keyboard, View, ScrollView, Text, TextInput, Pressable } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
+import { sp } from '../theme/tokens';
 import { OutingCalendar } from '../components/OutingCalendar';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
@@ -16,6 +17,7 @@ import { supabase } from '../services/supabaseClient';
 import { usePeopleSearch } from '../services/usePeopleSearch';
 import { outingScheduleWindow, validNewOutingDate } from '../services/outingSchedule';
 import { Validation } from '../services/validation';
+import { getCurrentCoordinates, requestLocationPermissionOS } from '../services/locationService';
 
 type AccessType = 'public_open' | 'public_review';
 type Step = 'create' | 'access';
@@ -76,6 +78,7 @@ export function CreateOutingScreen({ navigation }: any) {
   const [invitedUsers, setInvitedUsers] = useState<string[]>([]);
   const [userSearch, setUserSearch] = useState('');
   const [prompt, setPrompt] = useState({ visible: false, title: '', message: '' });
+  const [pinningVenue, setPinningVenue] = useState(false);
 
   const toggleGroup = (id: number) => setSelectedGroupIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
   const toggleUser = (id: string) => setInvitedUsers(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
@@ -114,6 +117,22 @@ export function CreateOutingScreen({ navigation }: any) {
     Keyboard.dismiss();
     setShowErrors(false);
     setStep(key);
+  };
+
+  const pinCurrentLocation = async () => {
+    if (pinningVenue) return;
+    setPinningVenue(true);
+    try {
+      if (await requestLocationPermissionOS() !== 'granted') {
+        throw new Error('Location permission is needed to pin this venue.');
+      }
+      const { latitude, longitude } = await getCurrentCoordinates();
+      setForm(current => ({ ...current, location: venueWithPin(current.location, latitude, longitude) }));
+    } catch (error) {
+      setPrompt({ visible: true, title: 'Could not pin the venue', message: (error as { message?: string })?.message || 'Enter a Google Maps link instead.' });
+    } finally {
+      setPinningVenue(false);
+    }
   };
 
   const next = () => {
@@ -232,17 +251,23 @@ export function CreateOutingScreen({ navigation }: any) {
 
             <Label t={t}>Location</Label>
             <OutingVenueInput value={form.location} onChange={location => setForm(p => ({ ...p, location }))} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: sp.sm, marginTop: 8, marginBottom: 4 }}>
+              <Sans size={11} color={t.textMute} style={{ flex: 1 }}>Pin the venue so people can see how far away it is.</Sans>
+              <Pressable accessibilityRole="button" accessibilityLabel="Use current location for venue" disabled={pinningVenue} onPress={() => void pinCurrentLocation()} style={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 18, backgroundColor: t.surfaceHigh, opacity: pinningVenue ? 0.6 : 1 }}>
+                <Sans size={11} weight="700" color={t.accent}>{pinningVenue ? 'Locating…' : 'Use my location'}</Sans>
+              </Pressable>
+            </View>
             {form.location.length > 0 && venueError(form.location) && (
               <Sans size={11} color={t.danger} style={{ marginBottom: 12 }}>{venueError(form.location)}</Sans>
             )}
 
-            <View style={{ marginTop: 16 }}>
-              <Label t={t}>Date and time</Label>
+            <View style={{ marginTop: 20 }}>
+              <Label t={t}>When</Label>
               <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
                 {([
-                  { label: 'Tomorrow 9 AM', daysOffset: 1, hour: 9 },
-                  { label: 'Tomorrow 6 PM', daysOffset: 1, hour: 18 },
-                  { label: 'This Weekend', daysOffset: ((6 - new Date().getDay() + 7) % 7) || 7, hour: 10 },
+                  { label: 'Morning', daysOffset: 1, hour: 9 },
+                  { label: 'Evening', daysOffset: 1, hour: 18 },
+                  { label: 'Weekend', daysOffset: ((6 - new Date().getDay() + 7) % 7) || 7, hour: 10 },
                 ] as const).map((preset) => {
                   const target = new Date();
                   target.setDate(target.getDate() + preset.daysOffset);
@@ -255,7 +280,7 @@ export function CreateOutingScreen({ navigation }: any) {
                       onPress={() => setDateTime(target)}
                       style={{
                         flex: 1,
-                        paddingVertical: 8,
+                        minHeight: 44,
                         paddingHorizontal: 6,
                         borderRadius: 8,
                         borderWidth: 1,
@@ -264,7 +289,7 @@ export function CreateOutingScreen({ navigation }: any) {
                         alignItems: 'center',
                       }}
                     >
-                      <Sans size={11} weight="700" color={active ? t.accent : t.textSub} numberOfLines={1}>{preset.label}</Sans>
+                      <Sans size={12} weight="700" color={active ? t.accent : t.textSub} numberOfLines={1}>{preset.label}</Sans>
                     </Pressable>
                   );
                 })}
@@ -272,10 +297,12 @@ export function CreateOutingScreen({ navigation }: any) {
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel={'Date and time, ' + scheduleLabel}
               accessibilityState={{ expanded: scheduleOpen }} onPress={() => setScheduleOpen(value => !value)}
-              style={{ minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface,
+              style={{ minHeight: 76, borderRadius: 14, borderWidth: 1, borderColor: scheduleOpen ? t.accent : t.border, backgroundColor: t.surface,
                 flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingHorizontal: 14 }}>
-              <Syne size={16} style={{ flexShrink: 1, color: t.text }}>{scheduleLabel}</Syne>
-              <Sans size={13} weight="600" color={t.textSub}>{scheduleOpen ? 'Done' : 'Change'}</Sans>
+              <Syne size={17} style={{ flex: 1, color: t.text }}>{scheduleLabel}</Syne>
+              <View style={{ minWidth: 54, minHeight: 36, borderRadius: 18, backgroundColor: scheduleOpen ? t.accent : t.surfaceHigh, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 }}>
+                <Sans size={12} weight="700" color={scheduleOpen ? t.inv : t.text}>{scheduleOpen ? 'Done' : 'Edit'}</Sans>
+              </View>
             </Pressable>
             {scheduleOpen && <View style={{ marginTop: 10 }}>
               <OutingCalendar date={dateTime} onChange={setDateTime} />

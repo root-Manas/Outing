@@ -3139,6 +3139,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             host: existing?.host,
             groupId: o.group_id,
             ...localOutingSchedule(o.start_time),
+            venuePoint: typeof o.venue_latitude === 'number' && Number.isFinite(o.venue_latitude)
+              && typeof o.venue_longitude === 'number' && Number.isFinite(o.venue_longitude)
+              && Math.abs(o.venue_latitude) <= 90 && Math.abs(o.venue_longitude) <= 180
+              ? { latitude: o.venue_latitude, longitude: o.venue_longitude }
+              : existing?.venuePoint,
             location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || 'TBD',
             attendees: typeof o.attendance_count === 'number' ? o.attendance_count : existing?.attendees ?? 0,
             max: o.max_attendees,

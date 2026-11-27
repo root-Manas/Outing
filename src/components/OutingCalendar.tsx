@@ -6,6 +6,7 @@ import { Sans, Syne } from './Wordmark';
 
 const column = { width: '14.2857%' } as const;
 const weekdays = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+const quickHours = [9, 12, 18] as const;
 
 export function OutingCalendar({ date, onChange }: { date: Date; onChange: (next: Date) => void }) {
   const { t } = useTheme();
@@ -46,11 +47,16 @@ export function OutingCalendar({ date, onChange }: { date: Date; onChange: (next
           fontSize: 18, padding: 4, textAlign: 'center', fontVariant: ['tabular-nums'] }} />
     );
   };
+  const setHour = (hour: number) => {
+    const next = new Date(date);
+    next.setHours(hour, 0, 0, 0);
+    onChange(next);
+  };
 
   return (
     <View>
-      <View style={{ borderRadius: 16, borderWidth: 1, borderColor: t.border, padding: 8 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+      <View style={{ borderRadius: 16, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface, padding: 12 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
           {monthButton(-1)}
           <Syne size={16} style={{ color: t.text }}>{month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</Syne>
           {monthButton(1)}
@@ -69,22 +75,34 @@ export function OutingCalendar({ date, onChange }: { date: Date; onChange: (next
               <Pressable key={day} disabled={disabled} accessibilityRole="button" accessibilityLabel={cell.toDateString()}
                 accessibilityState={{ selected, disabled }} onPress={() => selectDay(day)}
                 style={[column, { height: 41, alignItems: 'center', justifyContent: 'center' }]}>
-                <View style={{ height: 34, width: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: selected ? t.text : 'transparent' }}>
-                  <Sans size={14} weight={selected ? '700' : '500'} color={selected ? t.bg : disabled ? t.textDim : t.text}>{day}</Sans>
+                <View style={{ height: 36, width: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: selected ? t.accent : 'transparent' }}>
+                  <Sans size={14} weight={selected ? '700' : '500'} color={selected ? t.inv : disabled ? t.textDim : t.text}>{day}</Sans>
                 </View>
               </Pressable>
             );
           })}
         </View>
       </View>
-      <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', marginTop: 16 }}>
+      <View style={{ marginTop: 16, paddingTop: 16, borderTopWidth: 1, borderTopColor: t.border }}>
         <View style={{ flex: 1 }}>
-          <Sans size={14} weight="600" color={t.text}>Start time</Sans>
-          <Sans size={12} color={t.textMute}>Local time, 24-hour clock</Sans>
+          <Sans size={14} weight="700" color={t.text}>Starts at</Sans>
+          <Sans size={12} color={t.textMute}>Your local time</Sans>
         </View>
-        {timeField('hour')}<Sans size={18} color={t.text}>:</Sans>{timeField('minute')}
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+          {quickHours.map(hour => {
+            const selected = date.getHours() === hour && date.getMinutes() === 0;
+            return <Pressable key={hour} accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={`Set time to ${hour}:00`}
+              onPress={() => setHour(hour)} style={{ flex: 1, minHeight: 44, borderRadius: 10, borderWidth: 1, borderColor: selected ? t.accent : t.border, backgroundColor: selected ? t.accent : t.surfaceHigh, alignItems: 'center', justifyContent: 'center' }}>
+              <Sans size={13} weight="700" color={selected ? t.inv : t.text}>{new Date(2000, 0, 1, hour).toLocaleTimeString(undefined, { hour: 'numeric' })}</Sans>
+            </Pressable>;
+          })}
+        </View>
+        <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', marginTop: 12, justifyContent: 'flex-end' }}>
+          <Sans size={12} color={t.textMute}>Custom</Sans>
+          {timeField('hour')}<Sans size={18} color={t.text}>:</Sans>{timeField('minute')}
+        </View>
       </View>
-      <Sans size={13} color={t.textSub} style={{ marginTop: 14 }}>
+      <Sans size={13} weight="600" color={t.textSub} style={{ marginTop: 14 }}>
         {date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}{' at '}
         {date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
       </Sans>

@@ -42,7 +42,9 @@ export const themes = {
     invBg: '#18181b', // Inverted background (black button)
     danger: '#ef4444',
     success: '#22c55e',
-    accent: '#3b82f6',
+    // One warm brand accent across themes keeps selection and status cues
+    // recognisable when the device appearance changes.
+    accent: '#D98543',
     shadow: 'rgba(0,0,0,0.06)',
     overlay: 'rgba(0,0,0,0.4)',
   } as ThemeTokens,

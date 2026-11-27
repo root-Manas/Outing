@@ -66,9 +66,12 @@ it('shows venue distance in All and For You with no date ribbon', async () => {
     expect(tree.root.findAllByProps({ children: '5 km away' }).length).toBeGreaterThan(0);
     act(() => tree.root.findByProps({ children: 'For You' }).parent!.props.onPress());
     expect(tree.root.findAllByProps({ children: '5 km away' }).length).toBeGreaterThan(0);
+    // A profile location remains a valid fallback while a fresh GPS fix is
+    // unavailable; the card should not discard its calculated distance.
     mockHomeCoordinates.mockReturnValueOnce(null);
     act(() => tree.update(<OutingsScreen navigation={{ navigate: jest.fn() }} />));
-    expect(tree.root.findAllByProps({ children: 'Distance unavailable' }).length).toBeGreaterThan(0);
+    expect(tree.root.findAllByProps({ children: 'Distance unavailable' })).toHaveLength(0);
+    expect(tree.root.findAll(node => typeof node.props.children === 'string' && node.props.children.endsWith('km away')).length).toBeGreaterThan(0);
   } finally {
     await act(async () => tree?.unmount());
   }

@@ -1,12 +1,12 @@
 import { PlaceLink } from '../../components/PlaceLink';
+import { OutingCalendar } from '../../components/OutingCalendar';
 import { useOutingViewInterest } from '../../services/useOutingViewInterest';
 import { OutingVenueInput } from '../../components/OutingVenueInput';
 import { venueError } from '../../services/outingVenue';
 import { daysToOutingLabel, validNewOutingDate } from '../../services/outingSchedule';
 import { shareContent } from '../../services/shareContent';
-import { useActivityCatalog } from '../../services/activityService';
 import React, { useEffect, useState } from 'react';
-import { View, ScrollView, Pressable, Text, Modal, TextInput, Linking, Image } from 'react-native';
+import { View, ScrollView, Pressable, Modal, TextInput, Linking, Image } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { BackArrow } from '../../components/BackArrow';
@@ -106,8 +106,6 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const [editVisibility, setEditVisibility] = useState<'public' | 'private'>('public');
   const [editJoinMode, setEditJoinMode] = useState<'instant' | 'host_review'>('instant');
 
-  const activityCatalog = useActivityCatalog(outing ? [outing.activity] : []);
-  const activity = activityCatalog.find(item => item.id === outing?.activity);
   const access = outing && outingAccess(outing, { userId: currentUserId, uid: sessionUid ?? currentUserUid, status,
     invited: invitations.has(outing.id), now });
   const isHost = access?.kind === 'host';
@@ -181,6 +179,15 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   }
 
   const start = new Date(`${outing.date}T${outing.time}`);
+  const editSchedule = (() => {
+    const parsed = new Date(`${editDate}T${editTime}`);
+    return Number.isNaN(parsed.getTime()) ? start : parsed;
+  })();
+  const setEditSchedule = (next: Date) => {
+    const pad = (value: number) => String(value).padStart(2, '0');
+    setEditDate(`${next.getFullYear()}-${pad(next.getMonth() + 1)}-${pad(next.getDate())}`);
+    setEditTime(`${pad(next.getHours())}:${pad(next.getMinutes())}`);
+  };
   const withdrawLabel = access.kind === 'joined' ? 'Leave outing' : access.kind === 'pending' ? 'Withdraw request' : 'Decline invitation';
 
   const confirm = async () => {
@@ -361,30 +368,25 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <ScrollView contentContainerStyle={{ paddingBottom: 110 }} bounces={false} showsVerticalScrollIndicator={false}>
-        {/* Immersive Borderless Hero Section */}
-        <View style={{ paddingTop: 12, paddingBottom: 24, paddingHorizontal: sp.lg, backgroundColor: t.text, overflow: 'hidden', position: 'relative' }}>
-          <Text style={{ position: 'absolute', right: -30, top: 40, fontSize: 180, opacity: 0.15, color: t.bg }}>
-            {activity?.emoji}
-          </Text>
-          
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', zIndex: 10, marginBottom: sp.xl }}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()} style={{ width: 44, height: 44, backgroundColor: t.bg, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
-              <BackArrow color={t.text} />
+        <View style={{ paddingTop: 12, paddingBottom: 28, paddingHorizontal: sp.lg, backgroundColor: t.invBg }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: sp.xxl }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()} style={{ width: 44, height: 44, backgroundColor: t.inv, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
+              <BackArrow color={t.invBg} />
             </Pressable>
             <View style={{ flexDirection: 'row', gap: 8 }}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Share outing" onPress={onShare} style={{ minHeight: 44, borderRadius: 22, backgroundColor: t.bg, justifyContent: 'center', paddingHorizontal: 14 }}>
-              <Sans size={13} weight="700" color={t.text}>Share</Sans>
+            <Pressable accessibilityRole="button" accessibilityLabel="Share outing" onPress={onShare} style={{ minHeight: 44, borderRadius: 22, backgroundColor: t.inv, justifyContent: 'center', paddingHorizontal: 14 }}>
+              <Sans size={13} weight="700" color={t.invBg}>Share</Sans>
             </Pressable>
             {isHost && !hasStarted ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="Edit outing" onPress={openEdit} style={{ minWidth: 44, height: 44, paddingHorizontal: 12, backgroundColor: t.bg, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
-                <Sans size={13} weight="700" color={t.text}>Edit</Sans>
+              <Pressable accessibilityRole="button" accessibilityLabel="Edit outing" onPress={openEdit} style={{ minWidth: 44, height: 44, paddingHorizontal: 12, backgroundColor: t.inv, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
+                <Sans size={13} weight="700" color={t.invBg}>Edit</Sans>
               </Pressable>
              ) : null}
             </View>
           </View>
 
           <View style={{ flexDirection: 'row', gap: sp.md, alignItems: 'flex-end' }}>
-            <View style={{ width: 70, height: 80, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center', borderRadius: 12, shadowColor: t.shadow, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 10, elevation: 4 }}>
+            <View style={{ width: 70, height: 80, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center', borderRadius: 14 }}>
               <Sans size={12} weight="700" color={t.accent} style={{ marginBottom: 2 }}>
                 {MONTH_SHORT[start.getMonth()]}
               </Sans>
@@ -392,19 +394,20 @@ export function OutingDetailsScreen({ navigation, route }: any) {
             </View>
 
             <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-                <View style={{ backgroundColor: t.bg, borderRadius: 4, paddingHorizontal: 8, paddingVertical: 4 }}>
-                  <Sans size={10} weight="700" color={t.text}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 8 }}>
+                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.accent }} />
+                <View style={{ backgroundColor: t.inv, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 4 }}>
+                  <Sans size={10} weight="700" color={t.invBg}>
                     {outing.visibility === 'private' ? 'Invite only' : outing.joinMode === 'host_review' ? 'Host approval' : 'Open to join'}
                   </Sans>
                 </View>
               </View>
-              <Syne size={32} style={{ color: t.bg, lineHeight: 36 }}>{outing.title}</Syne>
+              <Syne size={31} style={{ color: t.inv, lineHeight: 36 }}>{outing.title}</Syne>
             </View>
           </View>
         </View>
 
-        <View style={{ padding: sp.lg, gap: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
+        <View style={{ margin: sp.lg, marginBottom: 0, gap: 14, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, borderRadius: 16, padding: sp.md }}>
           <View style={{ gap: 3 }}>
             <Sans size={12} color={t.textMute}>When</Sans>
             <Sans size={15} weight="600" color={t.text}>
@@ -590,20 +593,35 @@ export function OutingDetailsScreen({ navigation, route }: any) {
 
       <Modal visible={isHost && editVisible} transparent animationType="slide" onRequestClose={() => setEditVisible(false)}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
-          <View style={{ backgroundColor: t.bg, borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: '85%' }}>
+          <View style={{ backgroundColor: t.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '90%' }}>
             <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Syne size={18} style={{ color: t.text }}>Edit Outing</Syne>
-              <Pressable onPress={() => setEditVisible(false)}><Sans size={13} weight="700" color={t.textDim}>Close</Sans></Pressable>
-            </View>
-            <ScrollView contentContainerStyle={{ padding: sp.lg, gap: 10 }}>
-              <TextInput value={editTitle} onChangeText={setEditTitle} placeholder="Title" placeholderTextColor={t.textDim} style={{ borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface }} />
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                <TextInput value={editDate} onChangeText={setEditDate} placeholder="YYYY-MM-DD" placeholderTextColor={t.textDim} style={{ flex: 1, borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface }} />
-                <TextInput value={editTime} onChangeText={setEditTime} placeholder="HH:MM" placeholderTextColor={t.textDim} style={{ flex: 1, borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface }} />
+              <View>
+                <Syne size={20} style={{ color: t.text }}>Edit outing</Syne>
+                <Sans size={12} color={t.textMute}>Update the details people rely on.</Sans>
               </View>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close edit outing" onPress={() => setEditVisible(false)} style={{ minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' }}><Sans size={13} weight="700" color={t.textSub}>Close</Sans></Pressable>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: sp.lg, gap: sp.md, paddingBottom: sp.xxl }}>
+              <View style={{ gap: 7 }}>
+                <Sans size={12} weight="700" color={t.textSub}>Title</Sans>
+                <TextInput accessibilityLabel="Outing title" value={editTitle} onChangeText={setEditTitle} placeholder="Title" placeholderTextColor={t.textDim} style={{ borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, backgroundColor: t.surface, fontFamily: 'Syne_0', fontSize: 16 }} />
+              </View>
+              <View style={{ gap: 7 }}>
+                <Sans size={12} weight="700" color={t.textSub}>Date and time</Sans>
+                <OutingCalendar date={editSchedule} onChange={setEditSchedule} />
+              </View>
+              <View style={{ gap: 7 }}>
+                <Sans size={12} weight="700" color={t.textSub}>Location</Sans>
               <OutingVenueInput value={editLocation} onChange={setEditLocation} />
-              <TextInput value={editDetails} onChangeText={setEditDetails} multiline placeholder="Details" placeholderTextColor={t.textDim} style={{ borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface, minHeight: 96, textAlignVertical: 'top' }} />
-              <TextInput value={editMax} onChangeText={setEditMax} keyboardType="number-pad" placeholder="Capacity" placeholderTextColor={t.textDim} style={{ borderWidth: 1, borderColor: t.border, padding: 12, color: t.text, backgroundColor: t.surface }} />
+              </View>
+              <View style={{ gap: 7 }}>
+                <Sans size={12} weight="700" color={t.textSub}>Details</Sans>
+                <TextInput accessibilityLabel="Outing details" value={editDetails} onChangeText={setEditDetails} multiline placeholder="What should people know?" placeholderTextColor={t.textDim} style={{ borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, backgroundColor: t.surface, minHeight: 96, textAlignVertical: 'top' }} />
+              </View>
+              <View style={{ gap: 7 }}>
+                <Sans size={12} weight="700" color={t.textSub}>Total capacity</Sans>
+                <TextInput accessibilityLabel="Outing capacity" value={editMax} onChangeText={setEditMax} keyboardType="number-pad" placeholder="Capacity" placeholderTextColor={t.textDim} style={{ borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, backgroundColor: t.surface }} />
+              </View>
 
               <View style={{ marginTop: 6 }}>
                 <Sans size={11} color={t.textDim} style={{ marginBottom: 8 }}>Visibility</Sans>
