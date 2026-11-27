@@ -536,6 +536,46 @@ describe('live chat delivery', () => {
 
 describe('area discovery pages', () => {
   const row = (id: number) => ({ id, start_time: '2027-01-01T12:00:00Z', title: 'Outing', is_private: false, max_attendees: 8 });
+  it('keeps public discovery cards when the account snapshot finishes second', async () => {
+    useAppStore.setState({ session: {user: {id:'owner'}} as any, outings: [] });
+    const rpc = supabase.rpc as jest.Mock;
+    let finishSnapshot!: (response: unknown) => void;
+    const snapshot = new Promise(resolve => { finishSnapshot = resolve; });
+    rpc.mockResolvedValueOnce({data: [row(5)]}).mockReturnValueOnce(snapshot);
+    const chat = jest.spyOn(useAppStore.getState(), 'syncChatData').mockResolvedValue(undefined);
+    try {
+      const sync = useAppStore.getState().syncBackendData({ force: true });
+      await Promise.resolve();
+      expect(useAppStore.getState().outings.map(o => o.id)).toEqual([5]);
+      finishSnapshot({ data: { outings: [row(6)] } });
+      await sync;
+      expect(useAppStore.getState().outings.map(o => o.id).sort()).toEqual([5, 6]);
+    } finally {
+      chat.mockRestore();
+    }
+  });
+  it('drops a bootstrap reply captured before a committed RSVP and fetches a fresh snapshot', async () => {
+    useAppStore.setState({session:{user:{id:'owner'}}, outings:[], outingParticipants:{}});
+    let finish!: (reply: unknown) => void;
+    const delayed = new Promise(resolve => { finish=resolve; });
+    const rpc = supabase.rpc as jest.Mock;
+    rpc.mockResolvedValueOnce({data:[]}).mockReturnValueOnce(delayed);
+    const chat = jest.spyOn(useAppStore.getState(), 'syncChatData').mockResolvedValue(undefined);
+    let finishFresh!: (reply: unknown) => void;
+    const fresh = new Promise(resolve => { finishFresh=resolve; });
+    try {
+      const active = useAppStore.getState().syncBackendData({force:true});
+      const guest = useAppStore.getState().currentUserId;
+      useAppStore.setState(s => ({attendanceWriteRevision:s.attendanceWriteRevision+1, outingParticipants:{5:{[guest]:'confirmed'}}}));
+      rpc.mockResolvedValueOnce({data:[]}).mockReturnValueOnce(fresh);
+      finish({data:{outings:[],attendance:[]}});
+      await active;
+      expect(useAppStore.getState().outingParticipants[5][guest]).toBe('confirmed');
+      finishFresh({data:{outings:[row(5)],attendance:[{outing_id:5,status:'going'}]}});
+      await useAppStore.getState().syncBackendData();
+      expect(useAppStore.getState().outingParticipants[5][guest]).toBe('confirmed');
+    } finally { chat.mockRestore(); }
+  });
   it('pages from the last displayed card and drops stale discovery-only cards on refresh', async () => {
     const rpc = supabase.rpc as jest.Mock;
     useAppStore.setState({ session: {user: {id:'owner'}} as any, outings: [] });
@@ -550,5 +590,71 @@ describe('area discovery pages', () => {
     await useAppStore.getState().loadDiscoveryPage();
     expect(useAppStore.getState().outings.map(o=>o.id)).toEqual([2]);
     expect(useAppStore.getState().discoveryCursor).toBeNull();
+  });
+});
+
+
+describe('group admission', () => {
+  const lookup = supabase.rpc as jest.Mock;
+  const originalLookup = lookup.getMockImplementation();
+  const originalFrom = (supabase.from as jest.Mock).getMockImplementation();
+  afterEach(() => {
+    lookup.mockImplementation(originalLookup!);
+    (supabase.from as jest.Mock).mockImplementation(originalFrom!);
+  });
+  const insert = jest.fn();
+  const group = { id: 211, members: 2, open: true } as Group;
+  beforeEach(() => {
+    useAppStore.getState().resetStore();
+    useAppStore.setState({ groups: [group], outings: [], groupMembers: {}, currentUserId: 43, session: { user: { id: 'viewer' } } as any });
+    jest.clearAllMocks();
+    lookup.mockResolvedValue({ data: null, error: null });
+    insert.mockResolvedValue({ error: null });
+    (supabase.from as jest.Mock).mockReturnValue({ insert });
+  });
+
+  it('keeps the viewer outside after a server denial', async () => {
+    insert.mockResolvedValueOnce({ error: { code: '42501' } });
+    await expect(useAppStore.getState().joinGroup(group.id)).resolves.toBe('blocked');
+    expect(useAppStore.getState().groupMembers).toEqual({});
+    expect(useAppStore.getState().groups[0].members).toBe(2);
+  });
+
+  it('joins a standalone group after a confirmed insert', async () => {
+    await expect(useAppStore.getState().joinGroup(group.id)).resolves.toBe('joined');
+    expect(useAppStore.getState().groupMembers[group.id]).toEqual([43]);
+    await expect(useAppStore.getState().joinGroup(group.id)).resolves.toBe('already');
+    expect(useAppStore.getState().groups[0].members).toBe(3);
+  });
+
+  it('uses outing admission for a group linked to an outing', async () => {
+    useAppStore.setState({ outings: [{ id: 7, groupId: group.id } as Outing] });
+    lookup.mockResolvedValueOnce({ data: 7, error: null });
+    await expect(useAppStore.getState().joinGroup(group.id)).resolves.toEqual({ outingId: 7 });
+    expect(lookup).toHaveBeenCalledWith('get_group_outing_v1', { p_group: group.id });
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it('allows standalone membership when an unrelated outing references the same group', async () => {
+    useAppStore.setState({ outings: [{ id: 9, groupId: group.id } as Outing] });
+    await expect(useAppStore.getState().joinGroup(group.id)).resolves.toBe('joined');
+    expect(lookup).toHaveBeenCalledWith('get_group_outing_v1', { p_group: group.id });
+    expect(insert).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps access closed when the group outing lookup fails', async () => {
+    lookup.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202' } });
+    await expect(useAppStore.getState().joinGroup(group.id)).resolves.toBe('blocked');
+    expect(insert).not.toHaveBeenCalled();
+    expect(useAppStore.getState().groupMembers).toEqual({});
+  });
+
+  it('guards the signed-in account when a membership write completes late', async () => {
+    insert.mockImplementationOnce(async () => {
+      useAppStore.setState({ session: null });
+      return { error: null };
+    });
+    await expect(useAppStore.getState().joinGroup(group.id)).resolves.toBe('blocked');
+    expect(useAppStore.getState().groupMembers).toEqual({});
   });
 });

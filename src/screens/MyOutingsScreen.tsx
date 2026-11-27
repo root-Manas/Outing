@@ -95,6 +95,7 @@ export function MyOutingsScreen({ navigation }: any) {
   const participants = useAppStore((s) => s.outingParticipants);
   const currentUserId = useAppStore((s) => s.currentUserId);
 
+  const owner = useAppStore(s => s.session?.user?.id);
   const now = useOutingClock();
   const invitations = useOutingInvitations();
 
@@ -108,39 +109,23 @@ export function MyOutingsScreen({ navigation }: any) {
     for (const o of outingsRaw) {
       const status = participants[o.id]?.[currentUserId];
 
-      // Hosted
-      if (o.createdBy === currentUserId) {
-        hosted.push(o);
-      }
+      const future = new Date(o.date + 'T' + o.time).getTime() >= now;
+      const isHost = o.hostUserId ? o.hostUserId === owner : o.createdBy === currentUserId;
+      if (isHost) hosted.push(o);
 
-      if (invitations.has(o.id) || status === 'invited') {
-        if (new Date(`${o.date}T${o.time}`).getTime() >= now) invited.push(o);
-        continue;
-      }
-
-      // Upcoming
-      if (status === 'confirmed') {
-        try {
-          if (new Date(`${o.date}T${o.time}`).getTime() >= now) upcoming.push(o);
-          else past.push(o);
-        } catch {
-          upcoming.push(o);
-        }
-      }
-
-      // Pending
-      if (status === 'pending') {
+      if (status === 'confirmed' || isHost) {
+        (future ? upcoming : past).push(o);
+      } else if (future && (status === 'invited' || (!status && invitations.has(o.id)))) {
+        invited.push(o);
+      } else if (future && status === 'pending') {
         pending.push(o);
-      }
-
-      // Past (attended/missed)
-      if (status === 'attended' || status === 'missed' || status === 'cancelled') {
-        if (!past.includes(o)) past.push(o);
+      } else if (!future && (status === 'attended' || status === 'missed' || status === 'cancelled')) {
+        past.push(o);
       }
     }
 
     return { Upcoming: upcoming, Invited: invited, Pending: pending, Hosted: hosted, Past: past };
-  }, [outingsRaw, participants, currentUserId, now, invitations]);
+  }, [outingsRaw, participants, currentUserId, owner, now, invitations]);
 
   const list = data[activeTab];
 

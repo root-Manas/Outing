@@ -1,4 +1,5 @@
 import { useSavedPostList } from '../services/savedPosts';
+import { readRecommendationPreferences, setRecommendationPreferences } from '../services/recommendationPreferences';
 import { PlaceLink } from '../components/PlaceLink';
 import { shareContent } from '../services/shareContent';
 import { useActivityCatalog } from '../services/activityService';
@@ -78,6 +79,29 @@ export function MeScreen() {
   // Counts
   const [privacy, setPrivacy] = useState<{ hidden: boolean } | null>(null);
   const [privacyBusy, setPrivacyBusy] = useState(false);
+  const [recommendationChoice, setRecommendationChoice] = useState<boolean | null>(null);
+  const [recommendationBusy, setRecommendationBusy] = useState(false);
+  const openRecommendations = async () => {
+    if (!sessionUserId || recommendationBusy) return;
+    setRecommendationBusy(true);
+    try {
+      const value = await readRecommendationPreferences(sessionUserId);
+      if (useAppStore.getState().session?.user?.id === sessionUserId) setRecommendationChoice(value.enabled);
+    } catch {
+      setPrompt({ visible: true, title: 'Recommendations', message: 'Could not load your preference. Try again.' });
+    } finally { setRecommendationBusy(false); }
+  };
+  const saveRecommendations = async () => {
+    if (!sessionUserId || recommendationChoice === null || recommendationBusy) return;
+    setRecommendationBusy(true);
+    try {
+      await setRecommendationPreferences(sessionUserId, !recommendationChoice);
+      setRecommendationChoice(null);
+    } catch {
+      setRecommendationChoice(null);
+      setPrompt({ visible: true, title: 'Recommendations', message: 'Could not save your preference. Try again.' });
+    } finally { setRecommendationBusy(false); }
+  };
   const showPrivacy = async () => {
     if (!sessionUserId || privacyBusy) return;
     setPrivacyBusy(true);
@@ -425,6 +449,7 @@ export function MeScreen() {
             <SettingsRow icon="📲" label="Device notifications" onPress={openPushSettings} t={t} />
 
             <SettingsRow icon="🔒" label="Privacy" onPress={showPrivacy} t={t} />
+            <SettingsRow icon="✦" label="Personalized discovery" onPress={openRecommendations} t={t} />
             <SettingsRow icon="🛡️" label="Blocked Users" onPress={showBlocked} t={t} />
 
             {/* Social */}
@@ -478,6 +503,10 @@ export function MeScreen() {
         primaryAction={pushBusy ? 'Saving...' : pushPreference ? 'Disable' : 'Enable'} secondaryAction="Close"
         onPrimary={changePush} onSecondary={() => setPushPreference(null)} onClose={() => setPushPreference(null)} />
 
+      <CustomPrompt visible={recommendationChoice !== null} title="Personalized discovery"
+        message={recommendationChoice ? 'Turning this off deletes your learned activity preferences.' : 'Use your likes, comments, saves, shares, outing views and RSVPs to learn which activities you prefer. If your location is missing, discovery can use your approximate city from your internet connection.'}
+        primaryAction={recommendationBusy ? 'Saving…' : recommendationChoice ? 'Turn off and clear' : 'Turn on'}
+        secondaryAction="Cancel" onPrimary={saveRecommendations} onSecondary={() => setRecommendationChoice(null)} onClose={() => setRecommendationChoice(null)} />
       <CustomPrompt visible={!!privacy} title="Profile visibility"
         message={privacy?.hidden ? 'Your profile is hidden from other members in people search and profile lookups.' : 'Other members can find and open your profile.'}
         primaryAction={privacyBusy ? 'Saving...' : privacy?.hidden ? 'Show my profile' : 'Hide my profile'}

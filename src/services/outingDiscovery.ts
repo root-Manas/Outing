@@ -1,8 +1,8 @@
-import type { Outing } from '../store/appStore';
+import { outingAccess } from './outingAccess';
+import type { Outing, ParticipantStatus } from '../store/appStore';
 
-export function canBrowseOuting(outing: Outing, viewer: number, attendance?: string) {
-  return outing.visibility === 'public' || outing.createdBy === viewer ||
-    outing.invitedUserIds.includes(viewer) || attendance === 'confirmed';
+export function canBrowseOuting(outing: Outing, userId: number, status?: ParticipantStatus, uid?: string | null, invited = false) {
+  return outing.visibility === 'public' || outingAccess(outing, { userId, status, uid, invited, now: Date.now() }).kind !== 'private';
 }
 
 export function outingLocationScore(city: string, venue: string, distanceM?: number, radiusKm = 10): number {

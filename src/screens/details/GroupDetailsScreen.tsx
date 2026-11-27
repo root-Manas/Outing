@@ -1,6 +1,6 @@
 import { PlaceLink } from '../../components/PlaceLink';
 import { shareContent } from '../../services/shareContent';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, ScrollView, Text, Pressable, Modal } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
@@ -14,7 +14,7 @@ export function GroupDetailsScreen({ navigation, route }: any) {
   const { t } = useTheme();
   const { groupId } = route.params || {};
   const getGroupById = useAppStore((s) => s.getGroupById);
-  const getGroupMembers = useAppStore((s) => s.getGroupMembers);
+  const memberIds = useAppStore(s => s.groupMembers[groupId]);
   const joinGroup = useAppStore((s) => s.joinGroup);
   const currentUserId = useAppStore((s) => s.currentUserId);
   const currentUserUid = useAppStore((s) => s.currentUserUid);
@@ -26,15 +26,35 @@ export function GroupDetailsScreen({ navigation, route }: any) {
 
   const activityCatalog = useActivityCatalog(group ? [group.activity] : []);
   const act = activityCatalog.find(item => item.id === group?.activity);
-  const memberIds = group ? getGroupMembers(group.id) : [];
+  const busy = useRef(false);
+  const [joining, setJoining] = useState(false);
   // In a real app, this would fetch profiles from supabase
-  const members = memberIds.map((id) => ({
+  const members = (memberIds ?? []).map((id) => ({
     id,
     name: id === currentUserId ? 'You' : `Member ${id}`,
     avatar: id === currentUserId ? 'YOU' : 'U',
     sessions: 0,
   }));
-  const joined = memberIds.includes(currentUserId);
+  const joined = memberIds?.includes(currentUserId) ?? false;
+  const onJoin = async () => {
+    if (!group || busy.current) return;
+    busy.current = true;
+    setJoining(true);
+    setNotice(null);
+    try {
+      const status = await joinGroup(group.id);
+      if (typeof status === 'object') {
+        navigation.navigate('SharedItem', { kind: 'outing', id: status.outingId });
+        return;
+      }
+      if (status === 'blocked') setNotice('Could not join this group. Check your access or try again.');
+    } catch {
+      setNotice('Could not check group access. Try again.');
+    } finally {
+      busy.current = false;
+      setJoining(false);
+    }
+  };
   const openMemberProfile = (id: number) => {
     if (id === currentUserId && currentUserUid) {
       navigation.navigate('UserDetails', { userUid: currentUserUid, userId: currentUserId });
@@ -76,16 +96,12 @@ export function GroupDetailsScreen({ navigation, route }: any) {
             full
             small
             invert={joined}
-            onPress={() => {
-              const status = joinGroup(group.id);
-              if (status === 'joined') setNotice('You are now part of this group.');
-              if (status === 'already') setNotice('You are already a member.');
-              if (status === 'blocked') setNotice('Unable to join this group.');
-              setTimeout(() => setNotice(null), 2200);
-            }}
+            disabled={joining || joined}
+            onPress={() => { void onJoin(); }}
           >
-            {joined ? '✓ You are in' : 'Join Group'}
+            {joined ? 'Joined' : joining ? 'Checking…' : 'Join group'}
           </NeoBtn>
+          {notice && <View accessibilityLiveRegion="polite" style={{ marginTop: 8 }}><Sans size={13} color={t.danger}>{notice}</Sans></View>}
         </View>
 
         <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
@@ -107,7 +123,7 @@ export function GroupDetailsScreen({ navigation, route }: any) {
             </View>
             <View style={{ flex: 1 }}>
               <Sans size={11} color={t.textDim} style={{ textTransform: 'uppercase', marginBottom: 4 }}>Status</Sans>
-              <Sans size={14} weight="600" color={t.text}>{group.open ? 'Open to Join' : 'Invite Only'}</Sans>
+              <Sans size={14} weight="600" color={t.text}>{group.open ? 'Public' : 'Private'}</Sans>
             </View>
           </View>
         </View>
@@ -174,11 +190,7 @@ export function GroupDetailsScreen({ navigation, route }: any) {
         </View>
       </Modal>
 
-      {notice ? (
-        <View style={{ position: 'absolute', left: sp.lg, right: sp.lg, bottom: 90, backgroundColor: t.text, borderWidth: 2, borderColor: t.text, padding: 12 }}>
-          <Sans size={12} color={t.bg}>{notice}</Sans>
-        </View>
-      ) : null}
+
     </View>
   );
 }

@@ -20,8 +20,10 @@ export function usePeopleSearch(query: string, userUid?: string | null, reload =
   const [peopleError, setPeopleError] = useState('');
   const [peopleResults, setPeopleResults] = useState<SearchPerson[]>([]);
   const [peopleLoading, setPeopleLoading] = useState(false);
+  const [resultKey, setResultKey] = useState('');
   useFocusEffect(useCallback(() => {
     let cancelled = false;
+    setResultKey(cacheKey);
     setPeopleError('');
     if (!userUid || normalized.length < 2) {
       setPeopleResults([]);
@@ -83,5 +85,6 @@ export function usePeopleSearch(query: string, userUid?: string | null, reload =
     };
   }, [normalized, cacheKey, userUid]));
 
-  return { peopleResults, peopleLoading, peopleError };
+  return resultKey === cacheKey ? { peopleResults, peopleLoading, peopleError }
+    : { peopleResults: [], peopleLoading: !!userUid && normalized.length >= 2, peopleError: '' };
 }

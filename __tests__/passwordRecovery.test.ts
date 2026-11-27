@@ -65,3 +65,16 @@ test('sending failures remain retryable', async () => {
   await expect(r.request(email)).rejects.toThrow('Try again shortly');
   await expect(r.request(email)).resolves.toBeUndefined();
 });
+
+test.each<[string, number, string]>([
+  ['email_address_not_authorized', 403, 'Couldn’t request a code'],
+  ['over_request_rate_limit', 429, 'Too many requests'],
+])('reports an operational failure for %s', async (code, status, message) => {
+  auth.resetPasswordForEmail.mockResolvedValueOnce(fail(code, status));
+  await expect(createPasswordRecovery().request(email)).rejects.toThrow(message);
+});
+
+test('keeps recipient-specific cooldowns private', async () => {
+  auth.resetPasswordForEmail.mockResolvedValueOnce(fail('over_email_send_rate_limit', 429));
+  await expect(createPasswordRecovery().request(email)).resolves.toBeUndefined();
+});

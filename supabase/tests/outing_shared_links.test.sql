@@ -12,12 +12,16 @@ SELECT throws_ok($$SELECT public.create_outing_v2('Schedule window','coffee','Fr
 SELECT throws_ok($$SELECT public.create_outing_v2('Schedule window','coffee','Friends','Venue','',
   (current_date + interval '6 months 1 day')::timestamptz,3,false,'instant','{}','{}','too-late','Pacific/Kiritimati')$$,
   '22023','Choose a date from tomorrow through six months ahead.','past the last calendar day is rejected');
+-- Seed legacy private rows that predate the premium creation gate.
+ALTER TABLE public.outings DISABLE TRIGGER guard_private_outing;
 CREATE TEMP TABLE link_outings AS SELECT
   (public.create_outing_v2('Public shared outing','coffee','Open crew','Park','',current_date+interval '1 day',
     5,false,'instant','{}','{}','public','Pacific/Kiritimati')->>'outing_id')::bigint AS public_id,
   (public.create_outing_v2('Private shared outing','coffee','Members','Cafe','',current_date+interval '6 months',
     5,true,'host_review',ARRAY[invitee],'{}','private','Pacific/Kiritimati')->>'outing_id')::bigint AS private_id
   FROM link_users;
+
+ALTER TABLE public.outings ENABLE TRIGGER guard_private_outing;
 CREATE TEMP TABLE link_posts AS WITH inserted AS (
   INSERT INTO public.posts(user_id,text,outing_id)
   SELECT host,'Public content',public_id FROM link_users,link_outings

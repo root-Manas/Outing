@@ -94,3 +94,14 @@ test('cold HEAD and unchanged conditional requests read only metadata', async ()
   assert.equal((await fetch({'If-None-Match':'"a"'})).status,304);
   assert.deepEqual(calls,['head','head']);
 });
+
+test('approximate area is per-request and never shared through the media cache', async () => {
+  for (const city of ['Pune', 'Mumbai', null]) {
+    const req = new Request(host+'/area');
+    Object.defineProperty(req, 'cf', {value: {city}});
+    const res = await serveMedia(req, {}, {}, undefined);
+    assert.deepEqual(await res.json(), {city});
+    assert.equal(res.headers.has('access-control-allow-origin'), false);
+    assert.match(res.headers.get('cache-control'), /no-store/);
+  }
+});

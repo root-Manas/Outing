@@ -1,6 +1,7 @@
 import { PlaceLink } from '../../components/PlaceLink';
+import { useOutingViewInterest } from '../../services/useOutingViewInterest';
 import { OutingVenueInput } from '../../components/OutingVenueInput';
-import { outingVenue, venueError } from '../../services/outingVenue';
+import { venueError } from '../../services/outingVenue';
 import { validNewOutingDate } from '../../services/outingSchedule';
 import { shareContent } from '../../services/shareContent';
 import { useActivityCatalog } from '../../services/activityService';
@@ -14,9 +15,10 @@ import { NeoBtn } from '../../components/NeoBtn';
 import { sp } from '../../theme/tokens';
 import { MONTH_SHORT } from '../../data/catalog';
 import { Validation } from '../../services/validation';
-import { useFocusEffect } from '@react-navigation/native';
+import { useIsFocused } from '@react-navigation/native';
 import { supabase } from '../../services/supabaseClient';
-import { joinOuting, useOutingInvitations } from '../../services/outingAttendance';
+import { outingAccess } from '../../services/outingAccess';
+import { joinOuting, leaveOuting, useOutingInvitations } from '../../services/outingAttendance';
 import { useOutingClock } from '../../services/useOutingClock';
 import { useOutingOccupancy } from '../../services/useOutingOccupancy';
 import { useAppStore, type Outing } from '../../store/appStore';
@@ -34,9 +36,8 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const profile = useAppStore((s) => s.profile);
   const outing = useAppStore((s) => s.outings.find((item) => item.id === outingId))
     || (sessionUid && route.params.sharedFor === sessionUid ? route.params.sharedOuting as Outing : undefined);
-  const getOutingStatus = useAppStore((s) => s.getOutingStatus);
-  const isUserInvited = useAppStore((s) => s.isUserInvited);
-  const outingParticipants = useAppStore((s) => s.outingParticipants);
+  const status = useAppStore(s => s.outingParticipants[outingId]?.[s.currentUserId]);
+  const leaveLocal = useAppStore(s => s.leaveOuting);
   const rsvpOuting = useAppStore((s) => s.rsvpOuting);
   const acceptInvitation = useAppStore((s) => s.acceptInvitation);
   const getPendingOutingRequests = useAppStore((s) => s.getPendingOutingRequests);
@@ -44,18 +45,21 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const declineOutingRequest = useAppStore((s) => s.declineOutingRequest);
   const updateOuting = useAppStore((s) => s.updateOuting);
 
-  const [consentVisible, setConsentVisible] = useState(false);
+  const [withdrawVisible, setWithdrawVisible] = useState(false);
   const [joining, setJoining] = useState(false);
   const joiningLock = React.useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const reviewLock = React.useRef(false);
+  const [requestRefresh, setRequestRefresh] = useState(0);
+  const [loadingRequests, setLoadingRequests] = useState(false);
   const [hostActionBusyId, setHostActionBusyId] = useState<string | number | null>(null);
 
-  const [attendeesVisible, setAttendeesVisible] = useState(false);
   const [reportVisible, setReportVisible] = useState(false);
   const [reportReason, setReportReason] = useState<string | null>(null);
   const [reportInput, setReportInput] = useState('');
   const [editVisible, setEditVisible] = useState(false);
   const [editBusy, setEditBusy] = useState(false);
+  const [loadingChat, setLoadingChat] = useState(false);
   const [editTitle, setEditTitle] = useState('');
   const [editDate, setEditDate] = useState('');
   const [editTime, setEditTime] = useState('');
@@ -67,17 +71,22 @@ export function OutingDetailsScreen({ navigation, route }: any) {
 
   const activityCatalog = useActivityCatalog(outing ? [outing.activity] : []);
   const activity = activityCatalog.find(item => item.id === outing?.activity);
-  const status = outing ? getOutingStatus(outing.id, currentUserId) : null;
-  const invited = outing ? (invitations.has(outing.id) || isUserInvited(outing.id, currentUserId)) : false;
-  const isHost = outing ? (outing.createdBy === currentUserId || (!!outing.hostUserId && outing.hostUserId === currentUserUid)) : false;
-
+  const access = outing && outingAccess(outing, { userId: currentUserId, uid: sessionUid ?? currentUserUid, status,
+    invited: invitations.has(outing.id), now });
+  const isHost = access?.kind === 'host';
+  const hasStarted = outing ? !(new Date(outing.date + 'T' + outing.time).getTime() > now) : true;
   const [pendingRows, setPendingRows] = useState<{user_id: string; display_name: string}[]>([]);
   const [requestsError, setRequestsError] = useState(false);
-  useFocusEffect(React.useCallback(() => {
+  const focused = useIsFocused();
+  useOutingViewInterest(sessionUid, outing?.id, outing?.activity,
+    focused && !!access && access.kind !== 'private' && !isHost && !hasStarted && !editVisible && !reportVisible && !withdrawVisible);
+  useEffect(() => {
+    if (!focused) return;
     let active = true;
     setPendingRows([]);
     setRequestsError(false);
-    if (sessionUid && isHost && outingId) {
+    setLoadingRequests(!!sessionUid && isHost && !!outingId && !hasStarted);
+    if (sessionUid && isHost && outingId && !hasStarted) {
       void (async () => {
         try {
           const { data, error } = await supabase.rpc('get_outing_requests_v1', { p_outing: outingId });
@@ -85,16 +94,13 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           if (active) setPendingRows(data || []);
         } catch {
           if (active) setRequestsError(true);
+        } finally {
+          if (active) setLoadingRequests(false);
         }
       })();
     }
     return () => { active = false; };
-  }, [outingId, isHost, sessionUid]));
-
-  const participantMap = outing ? (outingParticipants[outing.id] || {}) : {};
-  const confirmedIds = Object.entries(participantMap)
-    .filter(([, status]) => status === 'confirmed')
-    .map(([id]) => Number(id));
+  }, [focused, outingId, isHost, sessionUid, requestRefresh, hasStarted]);
 
   const getFallbackPerson = (id: number) => {
     if (id === currentUserId) {
@@ -126,7 +132,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     setEditVisible(true);
   };
 
-  if (!outing) {
+  if (!outing || !access || access.kind === 'private') {
     return (
       <View style={{ flex: 1, backgroundColor: t.bg }}>
         <Header back onBack={() => navigation.goBack()} title="Outing Details" />
@@ -139,39 +145,47 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   }
 
   const start = new Date(`${outing.date}T${outing.time}`);
-  const hasStarted = start.getTime() < now;
-  const ctaLabel = (() => {
-    if (hasStarted) return 'Outing has started';
-    if (status === 'confirmed') return '✓ Joined';
-    if (status === 'pending') return '⌚ Requested';
-    if (outing.attendees >= outing.max) return 'Full';
-    if (invited) return 'Join';
-    return outing.joinMode === 'host_review' ? 'Request to Join' : 'Join';
-  })();
+  const withdrawLabel = access.kind === 'joined' ? 'Leave outing' : access.kind === 'pending' ? 'Withdraw request' : 'Decline invitation';
 
   const confirm = async () => {
-    if (joiningLock.current) return;
+    if (joiningLock.current || !access.canJoin) return;
     if (start.getTime() <= Date.now()) {
-      setConsentVisible(false);
       setNotice('This outing has already started.');
       return;
     }
-    setConsentVisible(false);
     joiningLock.current = true;
     setJoining(true);
     let result;
     try {
-      result = sessionUid ? await joinOuting(outing.id) : invited ? acceptInvitation(outing.id, currentUserId) : rsvpOuting(outing.id, currentUserId);
+      result = sessionUid ? await joinOuting(outing.id) : access.kind === 'invited' ? acceptInvitation(outing.id, currentUserId) : rsvpOuting(outing.id, currentUserId);
     } catch {
       setNotice('Could not save your RSVP. Please try again.');
       return;
     } finally { joiningLock.current = false; setJoining(false); }
 
-    if (result === 'confirmed') setNotice('Your place is confirmed. You are in!');
-    if (result === 'pending') setNotice('Request sent. Waiting for host approval.');
+    if (result === 'confirmed') setNotice('You’re going.');
+    if (result === 'pending') setNotice('Request sent to the host.');
     if (result === 'full') setNotice('This outing is currently full.');
     if (result === 'blocked') setNotice('This outing is no longer available to join.');
     if (result === 'already') setNotice('You are already registered.');
+  };
+
+  const withdraw = async () => {
+    if (joiningLock.current || !access.canWithdraw) return;
+    joiningLock.current = true;
+    setJoining(true);
+    setWithdrawVisible(false);
+    try {
+      const result = sessionUid ? await leaveOuting(outing.id) : leaveLocal(outing.id);
+      if (result === 'blocked') { setNotice('This outing can no longer be changed.'); return; }
+      if (outing.visibility === 'private') { navigation.goBack(); return; }
+      setNotice(access.kind === 'joined' ? 'You left the outing.' : access.kind === 'pending' ? 'Request withdrawn.' : 'Invitation declined.');
+    } catch {
+      setNotice('Could not update your RSVP. Try again.');
+    } finally {
+      joiningLock.current = false;
+      setJoining(false);
+    }
   };
 
   const pendingRequests = sessionUid
@@ -179,6 +193,8 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     : getPendingOutingRequests(outing.id).map(id => getFallbackPerson(id));
 
   const reviewRequest = async (member: string | number, approve: boolean) => {
+    if (reviewLock.current || !isHost || hasStarted) return;
+    reviewLock.current = true;
     setHostActionBusyId(member);
     try {
       let result;
@@ -203,7 +219,28 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     } catch {
       setNotice('Could not update this request. Please try again.');
     } finally {
+      reviewLock.current = false;
       setHostActionBusyId(null);
+    }
+  };
+
+  const openGroupChat = async () => {
+    if (loadingChat || !sessionUid || !outing.groupId) return;
+    setLoadingChat(true);
+    try {
+      const findThread = () => useAppStore.getState().chatGroups.find(group => group.backendGroupId === outing.groupId);
+      let thread = findThread();
+      if (!thread) {
+        await useAppStore.getState().syncChatData({ force: true });
+        if (useAppStore.getState().session?.user?.id !== sessionUid || !navigation.isFocused()) return;
+        thread = findThread();
+      }
+      if (thread) navigation.navigate('ChatThread', { groupId: thread.id });
+      else setNotice('The outing chat is unavailable. Try again.');
+    } catch {
+      setNotice('Could not open the outing chat. Try again.');
+    } finally {
+      setLoadingChat(false);
     }
   };
 
@@ -225,7 +262,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
 
   const onOrganizerPress = () => {
     if (!outing) return;
-    if (outing.createdBy === currentUserId || (!!outing.hostUserId && outing.hostUserId === currentUserUid)) {
+    if (isHost) {
       navigation.navigate('UserDetails', { userUid: currentUserUid, userId: currentUserId });
       return;
     }
@@ -299,11 +336,16 @@ export function OutingDetailsScreen({ navigation, route }: any) {
             <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()} style={{ width: 44, height: 44, backgroundColor: t.bg, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
               <Syne size={20} style={{ color: t.text }}>←</Syne>
             </Pressable>
-            {isHost ? (
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Share outing" onPress={onShare} style={{ minHeight: 44, borderRadius: 22, backgroundColor: t.bg, justifyContent: 'center', paddingHorizontal: 14 }}>
+              <Sans size={13} weight="700" color={t.text}>Share</Sans>
+            </Pressable>
+            {isHost && !hasStarted ? (
               <Pressable accessibilityRole="button" accessibilityLabel="Edit outing" onPress={openEdit} style={{ minWidth: 44, height: 44, paddingHorizontal: 12, backgroundColor: t.bg, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
                 <Sans size={13} weight="700" color={t.text}>Edit</Sans>
               </Pressable>
-            ) : <View style={{ width: 44, height: 44 }} />}
+             ) : null}
+            </View>
           </View>
 
           <View style={{ flexDirection: 'row', gap: sp.md, alignItems: 'flex-end' }}>
@@ -316,14 +358,9 @@ export function OutingDetailsScreen({ navigation, route }: any) {
 
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-                {outing.visibility === 'private' && (
-                  <View style={{ backgroundColor: t.surfaceHigh, borderRadius: 4, paddingHorizontal: 8, paddingVertical: 4 }}>
-                    <Sans size={10} weight="700" color={t.text}>Private</Sans>
-                  </View>
-                )}
                 <View style={{ backgroundColor: t.bg, borderRadius: 4, paddingHorizontal: 8, paddingVertical: 4 }}>
                   <Sans size={10} weight="700" color={t.text}>
-                    {outing.joinMode === 'host_review' ? 'Host approval' : 'Open to join'}
+                    {outing.visibility === 'private' ? 'Invite only' : outing.joinMode === 'host_review' ? 'Host approval' : 'Open to join'}
                   </Sans>
                 </View>
               </View>
@@ -379,44 +416,23 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           <Sans size={14} color={t.textSub} style={{ lineHeight: 22 }}>{outing.outingDetails}</Sans>
         </View>}
 
-        {/* Elegant Attendee Cluster */}
-        <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: sp.md }}>
-            <Syne size={16} style={{ color: t.text }}>Attendees</Syne>
-            <Sans size={13} weight="600" color={outing.attendees >= outing.max ? t.danger : t.textSub}>
-              {Math.max(0, outing.max - outing.attendees)} spots left
-            </Sans>
-          </View>
-          
-          <Pressable onPress={() => setAttendeesVisible(true)} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: sp.sm }}>
-            {confirmedIds.length > 0 ? (
-              <View style={{ flexDirection: 'row', marginRight: 12 }}>
-                {confirmedIds.slice(0, 5).map((id, i) => {
-                const person = getFallbackPerson(id);
-                if (!person) return null;
-                  return (
-                    <View key={person.id} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: t.surfaceHigh, borderWidth: 2, borderColor: t.bg, marginLeft: i > 0 ? -12 : 0, alignItems: 'center', justifyContent: 'center', zIndex: 10 - i }}>
-                      <Sans size={13} weight="700" color={t.text}>{person.avatar}</Sans>
-                    </View>
-                  );
-                })}
-              </View>
-            ) : null}
-            <Sans size={14} color={t.textSub}>
-              <Sans size={14} weight="600" color={t.text}>{outing.attendees}</Sans> joined
-            </Sans>
-          </Pressable>
+        <View style={{ padding: sp.lg, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: t.border }}>
+          <Syne size={16} style={{ color: t.text }}>{outing.attendees} going</Syne>
+          <Sans size={14} color={t.textSub}>{Math.max(0, outing.max - outing.attendees)} spots left</Sans>
         </View>
 
-        {isHost ? (
+        {isHost && !hasStarted && (outing.joinMode === 'host_review' || pendingRequests.length > 0 || requestsError) ? (
           <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
-            <Syne size={15} style={{ color: t.text, marginBottom: sp.md }}>Join Requests</Syne>
+            <Syne size={15} style={{ color: t.text, marginBottom: sp.md }}>Join requests</Syne>
+            {requestsError && <Pressable accessibilityRole="button" onPress={() => setRequestRefresh(i => i + 1)} style={{ minHeight: 44, justifyContent: 'center' }}>
+              <Sans size={14} weight="700" color={t.accent}>Retry loading requests</Sans>
+            </Pressable>}
             {pendingRequests.length === 0 ? (
-              <Sans size={13} color={t.textDim}>{requestsError ? 'Could not load requests.' : 'No pending requests.'}</Sans>
+              <Sans size={13} color={t.textDim}>{loadingRequests ? 'Loading requests…' : requestsError ? 'Could not load requests.' : 'No pending requests.'}</Sans>
             ) : (
               pendingRequests.map((person) => {
                 const uid = person.id;
-                const busy = hostActionBusyId === uid;
+                const busy = hostActionBusyId !== null;
                 return (
                   <View key={uid} style={{ borderWidth: 1, borderColor: t.border, borderRadius: 8, padding: 12, marginBottom: 8 }}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
@@ -424,8 +440,8 @@ export function OutingDetailsScreen({ navigation, route }: any) {
                       <Sans size={12} color={t.textDim}>Pending</Sans>
                     </View>
                     <View style={{ flexDirection: 'row', gap: 8 }}>
-                      <NeoBtn small full onPress={() => reviewRequest(uid, true)} disabled={busy} style={{ flex: 1 }}>Approve</NeoBtn>
-                      <NeoBtn small full invert onPress={() => reviewRequest(uid, false)} disabled={busy} style={{ flex: 1 }}>Decline</NeoBtn>
+                      <NeoBtn small full onPress={() => reviewRequest(uid, true)} disabled={busy || outing.attendees >= outing.max} style={{ flex: 1, borderRadius: 12 }}>Approve</NeoBtn>
+                      <NeoBtn small full invert onPress={() => reviewRequest(uid, false)} disabled={busy} style={{ flex: 1, borderRadius: 12 }}>Decline</NeoBtn>
                     </View>
                   </View>
                 );
@@ -435,8 +451,12 @@ export function OutingDetailsScreen({ navigation, route }: any) {
         ) : null}
 
         <View style={{ paddingHorizontal: sp.lg, flexDirection: 'row', gap: sp.lg }}>
-          <Pressable accessibilityRole="button" onPress={onShare} style={{ minHeight: 44, justifyContent: 'center' }}><Sans size={13} weight="700" color={t.text}>Share outing</Sans></Pressable>
-          <Pressable accessibilityRole="button" onPress={() => setReportVisible(true)} style={{ minHeight: 44, justifyContent: 'center' }}><Sans size={13} color={t.textMute}>Report</Sans></Pressable>
+          {sessionUid && outing.groupId > 0 && (isHost || status === 'confirmed' || status === 'attended') && (
+            <Pressable accessibilityRole="button" disabled={loadingChat} onPress={openGroupChat} style={{ minHeight: 44, justifyContent: 'center' }}>
+              <Sans size={13} weight="700" color={t.accent}>{loadingChat ? 'Opening chat…' : 'Outing chat'}</Sans>
+            </Pressable>
+          )}
+          {!isHost && <Pressable accessibilityRole="button" onPress={() => setReportVisible(true)} style={{ minHeight: 44, justifyContent: 'center' }}><Sans size={13} color={t.textMute}>Report</Sans></Pressable>}
         </View>
       </ScrollView>
 
@@ -446,61 +466,26 @@ export function OutingDetailsScreen({ navigation, route }: any) {
         </View>
       ) : null}
 
-      {/* Elegant Bottom Action Bar */}
-      {!isHost ? (
-        <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: sp.lg, paddingVertical: 10, borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg }}>
-          <NeoBtn
-            full
-            small invert style={{ borderRadius: 14, minHeight: 44, elevation: 0, shadowOpacity: 0 }}
-            disabled={joining || ctaLabel === 'Full' || hasStarted || ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested'}
-            onPress={() => setConsentVisible(true)}
-          >
-            {joining ? 'Saving…' : ctaLabel}
-          </NeoBtn>
+      {!isHost && (
+        <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: sp.lg, paddingVertical: 10, borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg, flexDirection: 'row', alignItems: 'center', gap: sp.md }}>
+          {access.canWithdraw && <Pressable accessibilityRole="button" disabled={joining} onPress={() => setWithdrawVisible(true)} style={{ minHeight: 44, justifyContent: 'center' }}>
+            <Sans size={13} weight="600" color={t.textSub}>{withdrawLabel}</Sans>
+          </Pressable>}
+          {access.canJoin ? <NeoBtn small invert disabled={joining} onPress={confirm} style={{ flex: 1, borderRadius: 14, minHeight: 44, elevation: 0, shadowOpacity: 0 }}>
+            {joining ? 'Saving…' : access.label}
+          </NeoBtn> : <Sans size={15} weight="700" style={{ flex: 1, textAlign: 'right', paddingVertical: 10 }} color={t.text}>{access.label}</Sans>}
         </View>
-      ) : null}
+      )}
 
-      <Modal visible={consentVisible} transparent animationType="fade" onRequestClose={() => setConsentVisible(false)}>
+      <Modal visible={withdrawVisible} transparent animationType="fade" onRequestClose={() => setWithdrawVisible(false)}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: sp.lg }}>
           <View style={{ backgroundColor: t.bg, borderRadius: 18, padding: sp.lg, gap: 12 }}>
-            <Syne size={20} style={{ color: t.text }}>{ctaLabel === 'Join' ? 'Join this outing?' : 'Send a join request?'}</Syne>
+            <Syne size={20} style={{ color: t.text }}>{withdrawLabel}?</Syne>
             <Sans size={14} color={t.textSub}>{outing.title}</Sans>
-            <Sans size={13} color={t.textMute}>{outingVenue(outing.location).label}</Sans>
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: sp.md }}>
-              <Pressable accessibilityRole="button" onPress={() => setConsentVisible(false)} style={{ padding: 12 }}><Sans color={t.text}>Cancel</Sans></Pressable>
-              <NeoBtn small invert onPress={confirm} style={{ borderRadius: 12 }}>{ctaLabel === 'Join' ? 'Join outing' : 'Send request'}</NeoBtn>
+              <Pressable accessibilityRole="button" onPress={() => setWithdrawVisible(false)} style={{ padding: 12 }}><Sans color={t.text}>Cancel</Sans></Pressable>
+              <NeoBtn small invert onPress={withdraw} style={{ borderRadius: 12 }}>{withdrawLabel}</NeoBtn>
             </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Attendees List Modal */}
-      <Modal visible={attendeesVisible} transparent animationType="slide" onRequestClose={() => setAttendeesVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
-          <View style={{ height: '80%', backgroundColor: t.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: sp.lg }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: sp.lg }}>
-              <Syne size={20} style={{ color: t.text }}>Crew</Syne>
-              <Pressable onPress={() => setAttendeesVisible(false)} style={{ padding: 8 }}>
-                <Syne size={18} style={{ color: t.textDim }}>✕</Syne>
-              </Pressable>
-            </View>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: sp.md, paddingBottom: 40 }}>
-              {confirmedIds.map(uid => {
-                const person = getFallbackPerson(uid);
-                if (!person) return null;
-                return (
-                  <View key={uid} style={{ flexDirection: 'row', alignItems: 'center', gap: sp.md, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: t.border }}>
-                    <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: t.surfaceHigh, alignItems: 'center', justifyContent: 'center' }}>
-                      <Sans size={20}>{person.avatar}</Sans>
-                    </View>
-                    <View>
-                      <Syne size={16} style={{ color: t.text }}>{person.name}</Syne>
-                      <Sans size={13} color={t.textDim}>Verified Member</Sans>
-                    </View>
-                  </View>
-                );
-              })}
-            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -560,17 +545,20 @@ export function OutingDetailsScreen({ navigation, route }: any) {
                 <Sans size={11} color={t.textDim} style={{ marginBottom: 8 }}>Visibility</Sans>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <NeoBtn small invert={editVisibility !== 'public'} onPress={() => setEditVisibility('public')} style={{ flex: 1 }}>Public</NeoBtn>
-                  <NeoBtn small invert={editVisibility !== 'private'} onPress={() => setEditVisibility('private')} style={{ flex: 1 }}>Private</NeoBtn>
+                  <Pressable accessibilityRole="button" accessibilityState={{ disabled: outing.visibility !== 'private', selected: editVisibility === 'private' }} disabled={outing.visibility !== 'private'} onPress={() => setEditVisibility('private')} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: t.surfaceHigh }}>
+                    <Sans size={13} weight="700" color={outing.visibility === 'private' ? t.text : t.textMute}>Private</Sans>
+                    {outing.visibility !== 'private' && <Sans size={11} color={t.textMute}>Premium · Coming soon</Sans>}
+                  </Pressable>
                 </View>
               </View>
 
-              <View style={{ marginTop: 6 }}>
-                <Sans size={11} color={t.textDim} style={{ marginBottom: 8 }}>Join Policy</Sans>
+              {editVisibility === 'public' && <View style={{ marginTop: 6 }}>
+                <Sans size={11} color={t.textDim} style={{ marginBottom: 8 }}>Join policy</Sans>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <NeoBtn small invert={editJoinMode !== 'instant'} onPress={() => setEditJoinMode('instant')} style={{ flex: 1 }}>Instant</NeoBtn>
-                  <NeoBtn small invert={editJoinMode !== 'host_review'} onPress={() => setEditJoinMode('host_review')} style={{ flex: 1 }}>Host Review</NeoBtn>
+                  <NeoBtn small invert={editJoinMode !== 'host_review'} onPress={() => setEditJoinMode('host_review')} style={{ flex: 1 }}>Host approval</NeoBtn>
                 </View>
-              </View>
+              </View>}
 
               {notice ? <Sans size={13} color={t.danger}>{notice}</Sans> : null}
               <NeoBtn full onPress={() => void onSaveEdit()} disabled={editBusy} style={{ marginTop: 10 }}>

@@ -17,9 +17,11 @@ export function createPasswordRecovery() {
   return {
     async request(email: string) {
       const { error } = await auth.resetPasswordForEmail(email);
-      if (error && !['user_not_found', 'user_banned', 'email_not_confirmed', 'email_address_not_authorized', 'over_email_send_rate_limit'].includes(error.code || '')) {
-        throw new Error('Couldn’t request a code. Try again shortly.');
-      }
+      if (!error) return;
+      // Recipient-specific responses must not reveal which email addresses have accounts.
+      if (['user_not_found', 'user_banned', 'email_not_confirmed', 'over_email_send_rate_limit'].includes(error.code || '')) return;
+      if (error.code === 'over_request_rate_limit') throw new Error('Too many requests. Wait a while before trying again.');
+      throw new Error('Couldn’t request a code. Try again shortly.');
     },
     async verify(email: string, token: string) {
       const { data, error } = await auth.verifyOtp({ email, token, type: 'recovery' });

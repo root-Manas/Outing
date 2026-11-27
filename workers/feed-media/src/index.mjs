@@ -24,6 +24,13 @@ function parseRange(value, size) {
 
 export async function serveMedia(req, env, ctx, cache) {
   const url = new URL(req.url);
+  if (url.pathname === '/area') {
+    if (req.method !== 'GET') return empty(405, {Allow:'GET'});
+    // Derived at the edge. Never put a visitor's location in the media cache.
+    const city = req.cf?.city;
+    return Response.json({city: typeof city === 'string' ? city.slice(0, 100) : null},
+      {headers: {'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'}});
+  }
   if (url.pathname !== '/') return empty(404);
   if (req.method === 'OPTIONS') return empty(204);
   if (req.method !== 'GET' && req.method !== 'HEAD') return empty(405, {Allow:'GET, HEAD, OPTIONS'});

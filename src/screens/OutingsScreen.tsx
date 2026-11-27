@@ -1,20 +1,26 @@
 import { useActivityCatalog } from '../services/activityService';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { AppState, View, FlatList, Pressable, Text, Modal, RefreshControl } from 'react-native';
+import { AppState, View, FlatList, Pressable, RefreshControl } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { sp } from '../theme/tokens';
 import { DAY_NAMES, MONTH_NAMES, MONTH_SHORT, addDays, fmt } from '../data/catalog';
 import { NeoCard } from '../components/NeoCard';
-import { NeoBtn } from '../components/NeoBtn';
+import { outingAccess } from '../services/outingAccess';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { useAppStore } from '../store/appStore';
 
 import { joinOuting, useOutingInvitations } from '../services/outingAttendance';
 import { outingScheduleWindow } from '../services/outingSchedule';
-import { canBrowseOuting, outingLocationScore, outingDistanceMeters } from '../services/outingDiscovery';
+import { shareContent } from '../services/shareContent';
+import { useRecommendationPreferences } from '../services/recommendationPreferences';
+import { useApproximateCity } from '../services/useApproximateCity';
+import { useInterestOutings } from '../services/useInterestOutings';
+import { preferredOutingTimes, rankOutings } from '../services/rankOutings';
+import { canBrowseOuting, outingDistanceMeters } from '../services/outingDiscovery';
 import { useOutingClock } from '../services/useOutingClock';
+import { useDayOutings } from '../services/useDayOutings';
 import { PlaceLink } from '../components/PlaceLink';
 
 export function OutingsScreen({ navigation }: any) {
@@ -33,14 +39,16 @@ export function OutingsScreen({ navigation }: any) {
     return result;
   }, [todayKey]);
   const [viewMode, setViewMode] = useState<'all' | 'for_you' | 'by_date'>('all');
-  const [selDate, setSelDate] = useState(fmt(today));
+  const [chosenDate, setSelDate] = useState(todayKey);
+  const selDate = chosenDate < todayKey ? todayKey : chosenDate;
 
+  const byDate = viewMode === 'by_date' && signedIn;
+  const dayPage = useDayOutings(owner, selDate, byDate);
+  const loadDay = dayPage.load;
   const currentUserId = useAppStore((s) => s.currentUserId);
   const outings = useAppStore((s) => s.outings);
-  const activityCatalog = useActivityCatalog(outings.map(item => item.activity));
+  const activityCatalog = useActivityCatalog((byDate ? dayPage.cards ?? [] : outings).map(item => item.activity));
   const outingParticipants = useAppStore((s) => s.outingParticipants);
-  const getOutingStatus = useAppStore((s) => s.getOutingStatus);
-  const isUserInvited = useAppStore((s) => s.isUserInvited);
   const rsvpOuting = useAppStore((s) => s.rsvpOuting);
   const acceptInvitation = useAppStore((s) => s.acceptInvitation);
   const follows = useAppStore((s) => s.follows);
@@ -53,6 +61,10 @@ export function OutingsScreen({ navigation }: any) {
   const loadingPage = useAppStore(s => s.discoveryLoading);
   const pageError = useAppStore(s => s.discoveryError);
   const loadPage = useAppStore(s => s.loadDiscoveryPage);
+  const listCursor = byDate ? dayPage.cursor : cursor;
+  const listError = byDate ? dayPage.error : pageError;
+  const listLoading = byDate ? dayPage.loading : loadingPage;
+  const loadList = byDate ? dayPage.load : loadPage;
   useFocusEffect(useCallback(() => {
     const refreshStaleArea = () => {
       const state = useAppStore.getState();
@@ -60,13 +72,30 @@ export function OutingsScreen({ navigation }: any) {
         void state.loadDiscoveryPage();
       }
     };
-    refreshStaleArea();
-    const sub = AppState.addEventListener('change', next => { if (next === 'active') refreshStaleArea(); });
+    if (!byDate) refreshStaleArea();
+    const sub = AppState.addEventListener('change', next => {
+      if (next !== 'active') return;
+      if (byDate) void loadDay();
+      else refreshStaleArea();
+    });
     return () => sub.remove();
-  }, [owner]));
-  const upcoming = useMemo(() => outings.filter(o => new Date(o.date + 'T' + o.time).getTime() >= now
-    && (invitations.has(o.id) || canBrowseOuting(o, currentUserId, outingParticipants[o.id]?.[currentUserId]))),
-    [outings, now, invitations, currentUserId, outingParticipants]);
+  }, [owner, byDate, loadDay]));
+  const personal = viewMode === 'for_you';
+  const preferences = useRecommendationPreferences(owner);
+  const cityFallback = useApproximateCity(owner, preferences.enabled && !profile.city?.trim()
+    && !(Number.isFinite(profile.latitude) && Number.isFinite(profile.longitude)));
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const extra = useInterestOutings(owner, profile.activities, preferences.weights, personal, refreshVersion);
+  const extraById = useMemo(() => new Map(extra.map(card => [card.id, card])), [extra]);
+  const candidates = useMemo(() => {
+    if (!personal || !extra.length) return outings;
+    const byId = new Map(outings.map(o => [o.id, o]));
+    for (const card of extra) if (card.visibility === 'public' && !byId.has(card.id)) byId.set(card.id, card);
+    return Array.from(byId.values());
+  }, [outings, extra, personal]);
+  const upcoming = useMemo(() => candidates.filter(o => new Date(o.date + 'T' + o.time).getTime() >= now
+    && canBrowseOuting(o, currentUserId, outingParticipants[o.id]?.[currentUserId] ?? extraById.get(o.id)?.viewerStatus, owner, invitations.has(o.id))),
+    [candidates, now, invitations, currentUserId, outingParticipants, owner, extraById]);
   const distances = useMemo(() => {
     const result = new Map<number, number>();
     for (const outing of upcoming) {
@@ -76,8 +105,6 @@ export function OutingsScreen({ navigation }: any) {
     return result;
   }, [upcoming, profile.latitude, profile.longitude]);
 
-  const [consentVisible, setConsentVisible] = useState(false);
-  const [pendingOutingId, setPendingOutingId] = useState<number | null>(null);
   const [joiningId, setJoiningId] = useState<number | null>(null);
   const joiningLock = React.useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -85,12 +112,14 @@ export function OutingsScreen({ navigation }: any) {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
+    setRefreshVersion(n => n + 1);
     try {
-      await syncBackendData({ force: true });
+      if (byDate) await loadDay();
+      else await syncBackendData({ force: true });
     } finally {
       setRefreshing(false);
     }
-  }, [syncBackendData]);
+  }, [byDate, loadDay, syncBackendData]);
 
   useEffect(() => {
     if (!notice) return;
@@ -98,98 +127,71 @@ export function OutingsScreen({ navigation }: any) {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  // Algo: score each outing for "For You" relevance
-  const scoreOuting = useMemo(() => {
-    // Activities the user engages with (from their groups)
-    const joinedGroups = groups.filter(g => (groupMembers[g.id] || []).includes(currentUserId));
-    const userGroupIds = new Set(joinedGroups.map(g => g.id));
-    const preferredActivities = new Set([...profile.activities, ...joinedGroups.map(g => g.activity)]);
-    // People in the user's social graph
-    const followSet = new Set(follows);
-
-    return (o: typeof outings[0]) => {
-      let score = outingLocationScore(profile.city, o.location, distances.get(o.id), profile.radius);
-      // +30 if the activity matches user's group interests
-      if (preferredActivities.has(o.activity)) score += 30;
-      // +25 if hosted by someone the user follows
-      if (followSet.has(o.createdBy)) score += 25;
-      // +15 if any invited user is someone the user follows
-      if (o.invitedUserIds?.some((id) => followSet.has(id))) score += 15;
-      // +20 if the outing's group overlaps with user's groups
-      if (userGroupIds.has(o.groupId)) score += 20;
-      // +10 for high availability (more spots left = more relevant)
-      if (o.max - o.attendees > 5) score += 10;
-      // Time proximity bonus: closer outings score higher (max +20)
-      const daysAway = Math.max(0, (new Date(`${o.date}T${o.time}`).getTime() - now) / 86400000);
-      if (daysAway <= 7) score += 20;
-      else if (daysAway <= 14) score += 10;
-      return score;
-    };
-  }, [currentUserId, follows, groupMembers, groups, profile, distances, now]);
-
   const visibleOutings = useMemo(() => {
-    const scoped = upcoming.slice();
-    if (viewMode === 'all') {
-      return scoped.sort((a, b) => `${a.date}-${a.time}`.localeCompare(`${b.date}-${b.time}`));
-    }
-    if (viewMode === 'for_you') {
-      return scoped
-        .map((o) => ({ ...o, _score: scoreOuting(o) }))
-        .sort((a, b) => b._score - a._score || a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.id - b.id);
-    }
-    return scoped
-      .filter((outing) => outing.date === selDate)
-      .sort((a, b) => a.time.localeCompare(b.time));
-  }, [upcoming, scoreOuting, selDate, viewMode]);
+    if (byDate) return (dayPage.cards ?? []).filter(card => Date.parse(card.startsAt) >= now);
+    if (viewMode === 'by_date') return upcoming.filter(o => o.date === selDate).sort((a,b) => a.time.localeCompare(b.time));
+    const joined = groups.filter(g => (groupMembers[g.id] || []).includes(currentUserId));
+    return rankOutings(upcoming, personal, {
+      now, city: profile.city || cityFallback || '', radius: profile.radius || 10, distances,
+      interests: new Set([...profile.activities, ...joined.map(g => g.activity)]),
+      preferredTimes: preferredOutingTimes(personal && preferences.enabled ? outings.filter(o => {
+        const status = outingParticipants[o.id]?.[currentUserId];
+        return status === 'confirmed' || status === 'attended';
+      }) : []),
+      groupIds: new Set(joined.map(g => g.id)), follows: new Set(follows), invitations, weights: preferences.weights,
+    });
+  }, [byDate, dayPage.cards, now, viewMode, upcoming, selDate, groups, groupMembers, currentUserId,
+    personal, profile, cityFallback, distances, follows, invitations, preferences.weights, preferences.enabled, outings, outingParticipants]);
 
-  const upcomingDates = useMemo(() => new Set(upcoming.map(o => o.date)), [upcoming]);
+  const dayAttendance = useMemo(() => new Map(dayPage.cards?.map(card => [card.id, card.viewerStatus])), [dayPage.cards]);
 
   const fmtFullDate = (d: string) => {
     const dt = new Date(`${d}T00:00`);
     return `${DAY_NAMES[dt.getDay()]}, ${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]} ${dt.getFullYear()}`;
   };
 
-  const openConsent = (outingId: number) => {
-    setPendingOutingId(outingId);
-    setConsentVisible(true);
-  };
-
-  const confirmAction = async () => {
-    if (!pendingOutingId || joiningLock.current) return;
+  async function join(outingId: number, invited: boolean) {
+    if (joiningLock.current) return;
     joiningLock.current = true;
-    setJoiningId(pendingOutingId);
-    const invited = isUserInvited(pendingOutingId, currentUserId);
-    setConsentVisible(false);
-    let result;
+    setJoiningId(outingId);
     try {
-      result = signedIn ? await joinOuting(pendingOutingId) : invited ? acceptInvitation(pendingOutingId, currentUserId) : rsvpOuting(pendingOutingId, currentUserId);
+      const result = signedIn ? await joinOuting(outingId)
+        : invited ? acceptInvitation(outingId, currentUserId) : rsvpOuting(outingId, currentUserId);
+      setNotice({
+        confirmed: 'You’re going.', pending: 'Request sent to the host.',
+        full: 'This outing is full.', blocked: 'This outing is no longer available.',
+        already: 'You’re already registered.',
+      }[result]);
     } catch {
-      setNotice('Could not save your RSVP. Please try again.');
-      return;
-    } finally { joiningLock.current = false; setJoiningId(null); }
-    setPendingOutingId(null);
-
-    if (result === 'confirmed') setNotice('Your place is confirmed. You are in!');
-    if (result === 'pending') setNotice('Request sent. Waiting for host approval.');
-    if (result === 'full') setNotice('This outing is currently full.');
-    if (result === 'blocked') setNotice('This outing is no longer available to join.');
-    if (result === 'already') setNotice('You are already registered.');
-  };
-
-  const getCtaLabel = (outingId: number) => {
-    const status = getOutingStatus(outingId, currentUserId);
-    if (status === 'confirmed') return '✓ Joined';
-    if (status === 'pending') return '⌚ Requested';
-    const outing = outings.find((item) => item.id === outingId);
-    if (outing && outing.attendees >= outing.max) return 'Full';
-    if (!outing || invitations.has(outing.id)) return 'Join';
-    return outing.joinMode === 'host_review' ? 'Request to Join' : 'Join';
-  };
+      setNotice('Couldn’t save your RSVP. Try again.');
+    } finally {
+      joiningLock.current = false;
+      setJoiningId(null);
+    }
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <Header wordmark />
+      <Header wordmark right={
+        <Pressable accessibilityRole="button" onPress={() => navigation.navigate('MyOutings')} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: sp.sm }}>
+          <Sans size={13} weight="700" color={t.text}>My outings</Sans>
+        </Pressable>
+      } />
       <View style={{ flex: 1 }}>
+        <View style={{ paddingHorizontal: sp.lg, paddingTop: sp.md }}>
+          <View accessibilityRole="tablist" style={{ flexDirection: 'row', backgroundColor: t.surfaceHigh, borderRadius: 14, padding: 3 }}>
+            {(['all', 'for_you', 'by_date'] as const).map(mode => {
+              const active = viewMode === mode;
+              return <Pressable key={mode} accessibilityRole="tab" accessibilityState={{ selected: active }}
+                onPress={() => setViewMode(mode)}
+                style={{ flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 42, borderRadius: 11, backgroundColor: active ? t.text : 'transparent' }}>
+                <Sans size={13} weight="700" color={active ? t.bg : t.textSub}>
+                  {mode === 'all' ? 'All' : mode === 'for_you' ? 'For you' : 'By date'}
+                </Sans>
+              </Pressable>;
+            })}
+          </View>
+        </View>
         {viewMode === 'by_date' && (
           <>
             {/* Date strip */}
@@ -201,24 +203,23 @@ export function OutingsScreen({ navigation }: any) {
 
             <View style={{ flexDirection: 'row', borderBottomWidth: 2, borderBottomColor: t.border }}>
               <FlatList horizontal data={days} keyExtractor={fmt}
+                initialScrollIndex={Math.max(0, days.findIndex(d => fmt(d) === selDate))}
                 initialNumToRender={8} windowSize={5}
                 getItemLayout={(_data, index) => ({ length: 62, offset: index * 62, index })}
                 showsHorizontalScrollIndicator={false} style={{ flex: 1, maxHeight: 80 }}
                 renderItem={({ item: d }) => {
                   const key = fmt(d);
                   const active = key === selDate;
-                  const hasOutings = upcomingDates.has(key);
                   return (
                     <Pressable
-                      key={key}
+                      key={key} accessibilityRole="button" accessibilityLabel={fmtFullDate(key)} accessibilityState={{ selected: active }}
                       onPress={() => { setSelDate(key); setViewMode('by_date'); }}
                       style={{
                         width: 62,
                         paddingTop: 13,
                         paddingBottom: 11,
                         backgroundColor: active ? t.text : t.bg,
-                        borderRightWidth: 1,
-                        borderRightColor: t.border,
+                        borderRadius: 12,
                         alignItems: 'center',
                         gap: 4,
                       }}
@@ -227,34 +228,12 @@ export function OutingsScreen({ navigation }: any) {
                         {DAY_NAMES[d.getDay()]}
                       </Sans>
                       <Syne size={22} style={{ color: active ? t.bg : t.textSub }}>{d.getDate()}</Syne>
-                      <View style={{ width: 5, height: 5, backgroundColor: hasOutings ? (active ? t.bg : t.text) : 'transparent' }} />
                     </Pressable>
                   );
                 }} />
             </View>
           </>
         )}
-
-        <View style={{ paddingHorizontal: sp.lg, paddingTop: 14, paddingBottom: sp.xs }}>
-          <View style={{ flexDirection: 'row', borderWidth: 1, borderColor: t.border, marginBottom: 10 }}>
-            {(['all', 'for_you', 'by_date'] as const).map((mode, i) => {
-              const label = mode === 'all' ? 'All' : mode === 'for_you' ? 'For You' : 'By Date';
-              const active = viewMode === mode;
-              return (
-                <Pressable
-                  key={mode}
-                  onPress={() => setViewMode(mode)}
-                  style={{ flex: 1, alignItems: 'center', paddingVertical: 8, backgroundColor: active ? t.text : t.surface, borderRightWidth: i < 2 ? 1 : 0, borderRightColor: t.border }}
-                >
-                  <Sans size={11} weight="700" color={active ? t.bg : t.textSub}>{label}</Sans>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Syne size={12} style={{ color: t.textMute, letterSpacing: 0.6, textTransform: 'uppercase' }}>
-            {viewMode === 'all' ? 'All Upcoming Outings' : viewMode === 'for_you' ? 'Your Outings' : fmtFullDate(selDate)}
-          </Syne>
-        </View>
 
         <FlatList
           data={visibleOutings}
@@ -264,161 +243,80 @@ export function OutingsScreen({ navigation }: any) {
           windowSize={5}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
           contentContainerStyle={{ padding: sp.lg, paddingBottom: 120 }}
-          ListFooterComponent={signedIn && (cursor || pageError || loadingPage) ? (
-            <Pressable accessibilityRole="button" disabled={loadingPage} onPress={() => void loadPage(!!cursor)}
+          ListFooterComponent={signedIn && (listCursor || listError || listLoading) ? (
+            <Pressable accessibilityRole="button" disabled={listLoading} onPress={() => void loadList(!!listCursor)}
               style={{ alignItems: 'center', padding: 14 }}>
-              <Sans size={13} weight="600" color={t.textSub}>{loadingPage ? 'Loading outings…' : pageError ? 'Retry loading outings' : 'Show more outings'}</Sans>
+              <Sans size={13} weight="600" color={t.textSub}>{listLoading ? 'Loading outings…' : listError ? 'Retry loading outings' : 'Show more outings'}</Sans>
             </Pressable>
           ) : null}
-          ListEmptyComponent={(
-            <NeoCard style={{ padding: 36, alignItems: 'center' }}>
-              <Syne size={15} style={{ color: t.textDim, marginBottom: 6 }}>
-                {viewMode === 'all' ? 'No outings available right now.' : viewMode === 'for_you' ? 'No outings for you yet.' : 'No outings listed for this date.'}
+          ListEmptyComponent={!listLoading && !listError ? (
+            <View style={{ paddingVertical: 40, alignItems: 'center', gap: 12 }}>
+              <Syne size={18} style={{ color: t.text }}>
+                {viewMode === 'by_date' ? 'No outings on this date' : 'No upcoming outings here yet'}
               </Syne>
-              <Sans size={13} color={t.textDim}>
-                {viewMode === 'by_date' ? 'Try another date or create a new outing.' : 'Check back shortly or create a new outing.'}
-              </Sans>
-            </NeoCard>
-          )}
+              <Pressable accessibilityRole="button" onPress={() => navigation.navigate('CreateOuting')} style={{ padding: 12 }}>
+                <Sans size={14} weight="700" color={t.accent}>Create an outing</Sans>
+              </Pressable>
+            </View>
+          ) : null}
           renderItem={({ item: outing }) => {
-              const act = activityCatalog.find((activity) => activity.id === outing.activity);
-              const hr = parseInt(outing.time.split(':')[0], 10);
-              const mn = outing.time.split(':')[1];
-              const ampm = hr >= 12 ? 'PM' : 'AM';
-              const hr12 = hr > 12 ? hr - 12 : hr === 0 ? 12 : hr;
-              
-              const d = new Date(`${outing.date}T${outing.time}`);
-              const mth = MONTH_SHORT[d.getMonth()];
-              const dt = d.getDate();
-
-              const ctaLabel = getCtaLabel(outing.id);
-              const disabled = joiningId !== null || ctaLabel === 'Full' || ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested';
-
-              
-              const hostName = outing.host || 'Host';
-              
-              // Avatar cluster processing — use confirmed participants
-              const participantMap = outingParticipants[outing.id] || {};
-              const confirmedIds = Object.entries(participantMap)
-                .filter(([, status]) => status === 'confirmed')
-                .map(([id]) => Number(id));
-              const avatarCount = Math.min(confirmedIds.length, 3);
-
-              return (
-                  <NeoCard style={{ marginBottom: sp.md, padding: 0, borderRadius: 16, overflow: 'hidden', borderWidth: 1, elevation: 0, shadowOpacity: 0 }}>
-                    <View style={{ flexDirection: 'row' }}>
-                      {/* Left Sidebar: Calendar Tear-off Badge */}
-                      <View style={{ width: 65, borderRightWidth: 1, borderRightColor: t.border, backgroundColor: t.surface, alignItems: 'center', paddingTop: sp.md, paddingBottom: sp.md }}>
-                        <Sans size={11} weight="700" color={t.accent} style={{ textTransform: 'uppercase', marginBottom: 2 }}>{mth}</Sans>
-                        <Syne size={24} style={{ color: t.text }}>{dt}</Syne>
-                        <View style={{ height: 1, width: 24, backgroundColor: t.border, marginVertical: 8 }} />
-                        <Sans size={13} weight="600" color={t.textMute}>{String(hr12).padStart(2, '0')}</Sans>
-                        <Sans size={10} color={t.textDim}>{mn} {ampm}</Sans>
-                      </View>
-
-                      {/* Main Card Content */}
-                      <View style={{ flex: 1 }}>
-                        <View style={{ padding: sp.md, borderBottomWidth: 1, borderBottomColor: t.border }}>
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
-                            <View style={{ flex: 1, paddingRight: 8 }}>
-                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                                <Pressable style={{ flexShrink: 1 }} accessibilityRole="button" accessibilityLabel={outing.title} onPress={() => navigation.navigate('OutingDetails', { outingId: outing.id })}>
-                                  <Syne size={17} style={{ color: t.text }} numberOfLines={2}>{outing.title}</Syne>
-                                </Pressable>
-                                {outing.visibility === 'private' && (
-                                  <View style={{ backgroundColor: t.text, paddingHorizontal: 6, paddingVertical: 1, borderWidth: 1, borderColor: t.text }}>
-                                    <Sans size={8} weight="700" color={t.bg}>PVT</Sans>
-                                  </View>
-                                )}
-                              </View>
-                              <Sans size={12} color={t.textMute} numberOfLines={1}>
-                                Hosted by {hostName}
-                              </Sans>
-                            </View>
-                            <Text style={{ fontSize: 22 }}>{act?.emoji}</Text>
-                          </View>
-                        </View>
-
-                        <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', alignItems: 'center' }}>
-                          <View style={{ flex: 1 }}>
-                            <Sans size={10} color={t.textDim} style={{ textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 }}>Location</Sans>
-                            <PlaceLink value={outing.location} size={13} color={t.text} />
-                            {viewMode === 'for_you' && distances.has(outing.id) && <Sans size={12} color={t.textMute}>{(distances.get(outing.id)! / 1000).toFixed(1)} km away</Sans>}
-                          </View>
-                        </View>
-
-                        <View style={{ paddingHorizontal: sp.md, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                          {/* Attendee Avatar Cluster */}
-                          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                            {avatarCount > 0 ? (
-                              <>
-                                <View style={{ flexDirection: 'row', marginRight: 8 }}>
-                                  {confirmedIds.slice(0, 3).map((id, i) => (
-                                    <View key={id} style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.bg, marginLeft: i > 0 ? -8 : 0, alignItems: 'center', justifyContent: 'center', zIndex: 10 - i }}>
-                                      <Sans size={9} weight="700" color={t.text}>{'👤'}</Sans>
-                                    </View>
-                                  ))}
-                                </View>
-                                <Sans size={12} color={t.textMute}>
-                                  {outing.attendees > 3 ? `+${outing.attendees - 3} going` : `${outing.attendees} going`}
-                                </Sans>
-                              </>
-                            ) : (
-                              <Sans size={12} color={t.textMute}>{outing.attendees > 0 ? `${outing.attendees} going` : 'Be the first to join'}</Sans>
-                            )}
-                          </View>
-                          <Sans size={12} weight="600" color={outing.attendees >= outing.max ? t.danger : t.textSub}>
-                            {Math.max(0, outing.max - outing.attendees)} spots left
-                          </Sans>
-                        </View>
-
-                        <View style={{ flexDirection: 'row', gap: sp.sm, padding: sp.md, backgroundColor: t.surfaceHigh }}>
-                          <NeoBtn
-                            full
-                            small
-                            onPress={() => navigation.navigate('OutingDetails', { outingId: outing.id })}
-                            style={{ flex: 1, borderRadius: 12, elevation: 0, shadowOpacity: 0 }}
-                          >
-                            Details
-                          </NeoBtn>
-                          <NeoBtn
-                            full
-                            small
-                            invert={disabled}
-                            disabled={disabled}
-                            onPress={() => openConsent(outing.id)}
-                            style={{ flex: 1.5, borderRadius: 12, elevation: 0, shadowOpacity: 0 }}
-                          >
-                            {joiningId === outing.id ? 'Saving…' : ctaLabel}
-                          </NeoBtn>
-                        </View>
-                      </View>
-                    </View>
-                  </NeoCard>
-              );
-            }}
+            const activity = activityCatalog.find(item => item.id === outing.activity);
+            const date = new Date(outing.date + 'T' + outing.time);
+            const access = outingAccess(outing, {
+              userId: currentUserId, uid: owner, status: byDate ? dayAttendance.get(outing.id) : outingParticipants[outing.id]?.[currentUserId] ?? extraById.get(outing.id)?.viewerStatus,
+              invited: (!byDate && invitations.has(outing.id)) || outing.invitedUserIds.includes(currentUserId), now,
+            });
+            const openDetails = () => byDate || (personal && extraById.has(outing.id)) ? navigation.navigate('SharedItem', { kind: 'outing', id: outing.id }) : navigation.navigate('OutingDetails', { outingId: outing.id });
+            const spots = Math.max(0, outing.max - outing.attendees);
+            const distance = distances.get(outing.id);
+            const busy = joiningId === outing.id;
+            const disabled = access.canJoin && joiningId !== null;
+            return (
+              <NeoCard style={{ marginBottom: sp.md, padding: sp.md, gap: 12, borderRadius: 18, borderWidth: 1, elevation: 0, shadowOpacity: 0 }}>
+                <Pressable accessibilityRole="button" accessibilityLabel={`View ${outing.title}`} onPress={openDetails}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <View style={{ width: 52, paddingVertical: 7, alignItems: 'center', backgroundColor: t.surfaceHigh, borderRadius: 12 }}>
+                    <Sans size={11} weight="700" color={t.textSub}>{MONTH_SHORT[date.getMonth()]}</Sans>
+                    <Syne size={22} style={{ color: t.text }}>{date.getDate()}</Syne>
+                  </View>
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Sans size={12} color={t.textMute}>{activity?.label || 'Outing'} · {date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</Sans>
+                    <Syne size={19} numberOfLines={2} style={{ color: t.text }}>{outing.title}</Syne>
+                    {!!outing.host && <Sans size={12} color={t.textSub}>Hosted by {outing.host}</Sans>}
+                  </View>
+                </Pressable>
+                <View style={{ gap: 3 }}>
+                  <PlaceLink value={outing.location} size={14} color={t.text} />
+                  {viewMode === 'for_you' && distance !== undefined && <Sans size={12} color={t.textMute}>{(distance / 1000).toFixed(1)} km away</Sans>}
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 10, borderTopWidth: 1, borderTopColor: t.border }}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Sans size={13} weight="600" color={t.text}>{spots === 0 ? 'Full' : spots === 1 ? '1 spot left' : `${spots} spots left`}</Sans>
+                    <Sans size={12} color={t.textSub}>{outing.attendees} going</Sans>
+                  </View>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Share outing: ${outing.title}`}
+                    onPress={() => { void shareContent('outing', outing.id, outing.title); }}
+                    style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}>
+                    <Sans size={13} weight="600" color={t.textSub}>Share</Sans>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" accessibilityState={{ disabled, busy }}
+                    disabled={disabled} onPress={access.canJoin ? () => void join(outing.id, access.kind === 'invited') : openDetails}
+                    style={{ minHeight: 44, justifyContent: 'center', borderRadius: 12, paddingHorizontal: 14, backgroundColor: access.canJoin ? t.invBg : t.surfaceHigh, opacity: disabled ? 0.6 : 1 }}>
+                    <Sans size={13} weight="700" color={access.canJoin ? t.inv : t.text}>{busy ? 'Saving…' : access.label}</Sans>
+                  </Pressable>
+                </View>
+              </NeoCard>
+            );
+          }}
         />
       </View>
 
       {notice ? (
-        <View style={{ position: 'absolute', left: sp.lg, right: sp.lg, bottom: 90, backgroundColor: t.text, borderWidth: 2, borderColor: t.text, padding: 12 }}>
+        <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ borderRadius: 12, position: 'absolute', left: sp.lg, right: sp.lg, bottom: 90, backgroundColor: t.text, borderWidth: 2, borderColor: t.text, padding: 12 }}>
           <Sans size={12} color={t.bg}>{notice}</Sans>
         </View>
       ) : null}
 
-      <Modal visible={consentVisible} transparent animationType="fade" onRequestClose={() => setConsentVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: sp.lg }}>
-          <View style={{ backgroundColor: t.bg, borderRadius: 18, padding: sp.lg, gap: 12 }}>
-            <Syne size={20} style={{ color: t.text }}>{pendingOutingId && getCtaLabel(pendingOutingId) === 'Join' ? 'Join this outing?' : 'Send a join request?'}</Syne>
-            <Sans size={14} color={t.textSub}>{outings.find(o => o.id === pendingOutingId)?.title}</Sans>
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: sp.md }}>
-              <Pressable accessibilityRole="button" onPress={() => setConsentVisible(false)} style={{ padding: 12 }}><Sans color={t.text}>Cancel</Sans></Pressable>
-              <NeoBtn small invert onPress={confirmAction} style={{ borderRadius: 12 }}>{pendingOutingId && getCtaLabel(pendingOutingId) === 'Join' ? 'Join outing' : 'Send request'}</NeoBtn>
-            </View>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
-

@@ -16,7 +16,11 @@ SELECT is((SELECT (o->>'attendance_count')::int FROM jsonb_array_elements(get_bo
 SELECT is((SELECT attendance_count FROM get_public_outings_v2(500) WHERE id=(SELECT id FROM capacity_fixture)),2::bigint,'directory sees both registrations');
 DO $$ BEGIN PERFORM set_config('request.jwt.claim.sub',(SELECT outsider::text FROM occupants),true); END $$;
 SELECT is((SELECT attendance_count FROM get_outing_occupancy_v1(ARRAY[(SELECT id FROM capacity_fixture)])),2::bigint,'public counts are independent of viewer membership');
+-- Seed legacy private rows that predate the premium creation gate.
+ALTER TABLE public.outings DISABLE TRIGGER guard_private_outing;
 UPDATE public.outings SET is_private=true WHERE id=(SELECT id FROM capacity_fixture);
+ALTER TABLE public.outings ENABLE TRIGGER guard_private_outing;
+
 SELECT is((SELECT count(*) FROM get_outing_occupancy_v1(ARRAY[(SELECT id FROM capacity_fixture)])),0::bigint,'private counts are hidden from outsiders');
 SELECT * FROM finish();
 ROLLBACK;

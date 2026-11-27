@@ -5,7 +5,7 @@ import { NeoBtn } from '../../components/NeoBtn';
 import { Sans } from '../../components/Wordmark';
 import { supabase } from '../../services/supabaseClient';
 import { useTheme } from '../../theme/ThemeContext';
-import { localOutingSchedule, normalizeMediaUrl, parseOutingDescription, stableUserIdFromUuid, useAppStore,
+import { mapAttendanceStatus, localOutingSchedule, normalizeMediaUrl, parseOutingDescription, stableUserIdFromUuid, useAppStore,
   type Group, type Outing, type Post } from '../../store/appStore';
 
 function replaceItem<T extends { id: number }>(items: T[], item: T) {
@@ -36,14 +36,26 @@ export function SharedItemScreen({ route, navigation }: any) {
         useAppStore.setState(state => ({ posts: replaceItem(state.posts, post), likedPosts: { ...state.likedPosts, [id]: data.liked_by_me } }));
         navigation.replace('PostDetails', { postId: id, sharedPost: post, sharedFor: uid });
       } else if (kind === 'outing') {
+        // Shared links can open before the account snapshot has loaded.
+        const membership = data.host_id === uid ? { data: { status: 'going' }, error: null }
+          : await supabase.from('outing_attendees').select('status').eq('outing_id', id).eq('user_id', uid).maybeSingle();
+        if (!active || useAppStore.getState().session?.user.id !== uid) return;
+        if (membership.error) { setStatus('error'); return; }
+        const member = useAppStore.getState().currentUserId;
+        const attendance = membership.data ? mapAttendanceStatus(membership.data.status) : null;
         const description = parseOutingDescription(data.description);
         const event: Outing = { id, title: data.title, activity: data.activity_id, group: data.group_name || 'Group',
           groupId: data.group_id, host: data.host_name, hostUserId: data.host_id, createdBy: stableUserIdFromUuid(data.host_id),
           ...localOutingSchedule(data.start_time), location: data.location_name || description.location || 'TBD',
           attendees: data.attendance_count, max: data.max_attendees, visibility: data.is_private ? 'private' : 'public',
-          joinMode: data.join_mode, invitedUserIds: useAppStore.getState().outings.find(o => o.id === id)?.invitedUserIds || [],
+          joinMode: data.join_mode, invitedUserIds: attendance === 'invited' ? [member] : [],
           outingDetails: description.details };
-        useAppStore.setState(state => ({ outings: replaceItem(state.outings, event) }));
+        useAppStore.setState(state => {
+          const participants = { ...state.outingParticipants[id] };
+          if (attendance) participants[member] = attendance;
+          else delete participants[member];
+          return { outings: replaceItem(state.outings, event), outingParticipants: { ...state.outingParticipants, [id]: participants } };
+        });
         navigation.replace('OutingDetails', { outingId: id, sharedOuting: event, sharedFor: uid });
       } else {
         const group: Group = { id, name: data.name, activity: data.activity_id || 'other', open: !data.is_private,

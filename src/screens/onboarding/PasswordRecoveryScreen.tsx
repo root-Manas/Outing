@@ -87,7 +87,7 @@ export function PasswordRecoveryScreen({ initialEmail, onClose }: {
   const title = { email: 'Reset your password.', code: 'Check your email.', password: 'New password.', done: 'Password updated.' }[step];
   const body = {
     email: 'Enter the email you use for Outing.',
-    code: 'Enter the six-digit code for ' + normalized + '. If no code arrives, check spam or request another.',
+    code: 'If ' + normalized + ' is linked to an Outing account, check your inbox and spam for a six-digit code. If you just requested one, use the latest code.',
     password: 'Use a new password with upper and lowercase letters, a number and a symbol.',
     done: 'Log in with your new password.',
   }[step];

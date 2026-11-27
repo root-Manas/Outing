@@ -94,7 +94,7 @@ function BottomTabBar({ state, navigation }: any) {
 
       {showFloatingCreate ? (
         <Pressable
-          accessibilityRole="button" accessibilityLabel="Create"
+          accessibilityRole="button" accessibilityLabel={activeTabName === 'OutingsTab' ? 'Create outing' : 'Create'}
           onPress={onFabPress}
           style={{
             position: 'absolute',

@@ -14,9 +14,10 @@ export function useOutingOccupancy(ids: string) {
     const refresh = async () => {
       if (!active || fetching || AppState.currentState !== 'active') return;
       fetching = true;
+      const revision = useAppStore.getState().attendanceWriteRevision;
       try {
         const { data, error } = await supabase.rpc('get_outing_occupancy_v1', { p_ids: outingIds });
-        if (error || !data || !active || useAppStore.getState().session?.user?.id !== uid) return;
+        if (error || !data || !active || revision !== useAppStore.getState().attendanceWriteRevision || useAppStore.getState().session?.user?.id !== uid) return;
         const counts = new Map<number, number>(data.map((row: {id: number; attendance_count: number}) => [Number(row.id), Number(row.attendance_count)]));
         const outings = useAppStore.getState().outings;
         if (outings.some(o => counts.has(o.id) && counts.get(o.id) !== o.attendees)) {

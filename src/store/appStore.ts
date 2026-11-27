@@ -15,6 +15,12 @@ import { SUPABASE_URL } from '@env';
 export type OutingVisibility = 'public' | 'private';
 export type JoinMode = 'instant' | 'host_review';
 export type ParticipantStatus = 'invited' | 'pending' | 'confirmed' | 'attended' | 'missed' | 'cancelled';
+export function mapAttendanceStatus(status: string): ParticipantStatus {
+  if (status === 'going') return 'confirmed';
+  if (status === 'invited' || status === 'pending' || status === 'attended' || status === 'missed') return status;
+  return 'cancelled';
+}
+
 export type ProfileVisibility = 'public' | 'private';
 export type UserRef = number | string;
 export type NotificationType =
@@ -293,6 +299,7 @@ interface AppState {
   profileVisibility: Record<number, ProfileVisibility>;
   groupMembers: Record<number, number[]>;
   outingParticipants: Record<number, Record<number, ParticipantStatus>>;
+  attendanceWriteRevision: number;
   follows: number[];
   followRequests: number[];
   incomingFollows: number[];
@@ -395,7 +402,7 @@ interface AppState {
     text: string,
     options?: { replyToId?: number; attachments?: MessageAttachment[] },
   ) => GroupMessageSendStatus | DirectMessageSendStatus;
-  joinGroup: (groupId: number, userId?: number) => 'joined' | 'already' | 'blocked';
+  joinGroup: (groupId: number) => Promise<'joined' | 'already' | 'blocked' | { outingId: number }>;
   leaveOuting: (outingId: number) => 'left' | 'not_joined';
   cancelChatRequest: (targetId: number) => 'cancelled' | 'not_found';
   getGroupById: (groupId: number) => Group | null;
@@ -1034,6 +1041,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   profileVisibility: {},
   groupMembers: {},
   outingParticipants: {},
+  attendanceWriteRevision: 0,
   follows: [],
   followRequests: [],
   incomingFollows: [],
@@ -1514,7 +1522,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     const uid = resolveUserRef(state, userId);
     const outing = state.outings.find((o) => o.id === outingId);
     if (!outing) return false;
-    return canBrowseOuting(outing, uid, state.outingParticipants[outingId]?.[uid]);
+    return canBrowseOuting(outing, uid, state.outingParticipants[outingId]?.[uid], uid === state.currentUserId ? state.session?.user?.id : undefined);
   },
 
   getPendingOutingRequests: (outingId) => {
@@ -2494,32 +2502,38 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     }
   },
 
-  joinGroup: (groupId, userId) => {
+  joinGroup: async groupId => {
     const state = get();
-    const uid = userId || state.currentUserId;
-    const sessionUserId = state.session?.user?.id as string | undefined;
-    const group = state.groups.find((item) => item.id === groupId);
+    const uid = state.currentUserId;
+    const owner = state.session?.user?.id;
+    const group = state.groups.find(item => item.id === groupId);
     if (!group) return 'blocked';
-    const existing = state.groupMembers[groupId] || [];
-    if (existing.includes(uid)) return 'already';
-    if (sessionUserId && uid === state.currentUserId) {
-      void (async () => {
-        try {
-          await supabase
-            .from('group_members')
-            .upsert(
-              { group_id: groupId, user_id: sessionUserId, role: 'member' },
-              { onConflict: 'group_id,user_id' },
-            );
-          await get().syncBackendData();
-        } catch (error: any) {
-          console.warn('joinGroup backend sync failed:', error);
-        }
-      })();
+    if (state.groupMembers[groupId]?.includes(uid)) return 'already';
+
+    let alreadyJoined = false;
+    if (owner) {
+      try {
+        // Only groups created alongside an outing delegate their admission to it.
+        const { data: outingId, error: lookupError } = await supabase.rpc('get_group_outing_v1', { p_group: groupId });
+        if (lookupError || get().session?.user?.id !== owner) return 'blocked';
+        if (outingId !== null) return Number.isSafeInteger(outingId) && outingId > 0 ? { outingId } : 'blocked';
+        if (!group.open) return 'blocked';
+        const { error } = await supabase.from('group_members')
+          .insert({ group_id: groupId, user_id: owner, role: 'member' });
+        if (error && error.code !== '23505') return 'blocked';
+        alreadyJoined = error?.code === '23505';
+      } catch {
+        return 'blocked';
+      }
+      if (get().session?.user?.id !== owner) return 'blocked';
+    } else if (!__DEV__ || !group.open) {
+      return 'blocked';
     }
-    const next = addUserToGroup(state.groups, state.groupMembers, groupId, uid);
-    set({ groups: next.groups, groupMembers: next.groupMembers });
-    return 'joined';
+    set(current => {
+      const next = addUserToGroup(current.groups, current.groupMembers, groupId, uid);
+      return { groups: alreadyJoined ? current.groups : next.groups, groupMembers: next.groupMembers };
+    });
+    return alreadyJoined ? 'already' : 'joined';
   },
 
   getGroupById: (groupId) => {
@@ -3693,11 +3707,12 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     if (!sessionUserId || (more && (state.discoveryLoading || !cursor))) return;
     const request = ++discoveryRequest;
     const revision = accountRevision;
+    const attendanceAtStart = get().attendanceWriteRevision;
     const current = () => revision === accountRevision && request === discoveryRequest && get().session?.user?.id === sessionUserId;
     set({ discoveryLoading: true, discoveryError: false, ...(more ? {} : {discoveryCursor: null}) });
     try {
       const {data, error} = await supabase.rpc('get_area_outings_v1', {p_after: cursor?.at ?? null, p_after_id: cursor?.id ?? null});
-      if (!current()) return;
+      if (!current() || attendanceAtStart !== get().attendanceWriteRevision) return;
       if (error) throw error;
       const page: any[] = Array.isArray(data) ? data : [];
       const rows = page.slice(0, 24);
@@ -3767,6 +3782,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     backendSyncPending = false;
 
     const revision = accountRevision;
+    const attendanceAtStart = get().attendanceWriteRevision;
     const request = (async () => {
       const state = get();
       const sessionUserId = state.session?.user?.id as string | undefined;
@@ -3775,6 +3791,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       const discovery = get().loadDiscoveryPage();
       try {
         const applySnapshotPayload = (snapshot: any) => {
+          if (attendanceAtStart !== get().attendanceWriteRevision) return;
           const profileRow = snapshot?.profile || null;
           const userActivitiesRows = Array.isArray(snapshot?.activities) ? snapshot.activities : [];
           const groupsData = Array.isArray(snapshot?.groups) ? snapshot.groups : [];
@@ -3814,12 +3831,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           });
 
           const attendanceMap: Record<number, ParticipantStatus> = {};
-          const attendanceStatuses: Record<string, ParticipantStatus> = {
-            going: 'confirmed', invited: 'invited', pending: 'pending', attended: 'attended', missed: 'missed',
-          };
           attendanceData.forEach((att: any) => {
-            const mappedStatus = attendanceStatuses[att.status] || 'cancelled';
-            attendanceMap[att.outing_id] = mappedStatus;
+            attendanceMap[att.outing_id] = mapAttendanceStatus(att.status);
           });
 
           const mappedOutings: Outing[] = outingsData.map((o: any) => {
@@ -3864,10 +3877,13 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             outingParticipants[Number(outingId)] = { [state.currentUserId]: status };
           });
 
+          // The area request can finish before this private snapshot.
+          const personalIds = new Set(mappedOutings.map(o => o.id));
+          const areaCards = get().outings.filter(o => o.discoveryOnly && o.visibility === 'public' && !personalIds.has(o.id));
           set({
             groups: mappedGroups,
             groupMembers: groupMembersMap,
-            outings: mappedOutings,
+            outings: [...mappedOutings, ...areaCards],
             outingParticipants: outingParticipants,
           });
         };
@@ -3915,6 +3931,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       await request;
     } finally {
       if (syncBackendInFlight === request) syncBackendInFlight = null;
+      if (attendanceAtStart !== get().attendanceWriteRevision && revision === accountRevision) void get().syncBackendData({ force: true });
     }
   },
 

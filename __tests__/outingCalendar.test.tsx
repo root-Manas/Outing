@@ -13,10 +13,11 @@ jest.mock('../src/components/NeoBtn', () => ({ NeoBtn: 'NeoBtn' }));
 jest.mock('../src/components/OutingVenueInput', () => ({ OutingVenueInput: 'Venue' }));
 jest.mock('../src/components/CustomPrompt', () => ({ CustomPrompt: 'CustomPrompt' }));
 jest.mock('../src/components/ActivityBubblePicker', () => ({ ActivityBubblePicker: 'Picker' }));
-jest.mock('../src/services/usePeopleSearch', () => ({ usePeopleSearch: () => ({ peopleResults: [] }) }));
-jest.mock('../src/services/activityService', () => ({ useActivityCatalog: () => [] }));
-jest.mock('../src/services/supabaseClient', () => ({}));
-jest.mock('../src/store/appStore', () => ({ useAppStore: (select: (s: object) => unknown) => select({ groups: [], groupMembers: {} }) }));
+jest.mock('../src/services/usePeopleSearch', () => ({ usePeopleSearch: () => ({ peopleResults: [{ id: 'guest-id', name: 'Guest' }] }) }));
+jest.mock('../src/services/activityService', () => ({ useActivityCatalog: () => [], resolveActivityIds: async () => ['coffee'] }));
+const mockRpc = jest.fn().mockResolvedValue({ data: { outing_id: 34 }, error: null });
+jest.mock('../src/services/supabaseClient', () => ({ supabase: { rpc: (...args: unknown[]) => mockRpc(...args) } }));
+jest.mock('../src/store/appStore', () => ({ useAppStore: (select: (s: object) => unknown) => select({ groups: [], groupMembers: {}, session: { user: { id: 'host-id' } }, syncBackendData: async () => {} }) }));
 
 it('can browse across years without changing the outing date until a valid day is tapped', async () => {
   jest.useFakeTimers({ now: new Date(2026, 11, 30, 10) });
@@ -44,10 +45,42 @@ it('validates the details inline and keeps draft fields when returning to an ear
   const title = () => screen.root.findByProps({ placeholder: 'e.g. Sunday Morning Run' });
   await act(async () => title().props.onChangeText('Evening walk'));
   await act(async () => screen.root.findByType('Venue' as any).props.onChange('River Park'));
-  await act(async () => pressNext());
+  const schedule = screen.root.find(node => node.type === ('Pressable' as any) && node.props.accessibilityLabel?.startsWith('Date and time,'));
+  await act(async () => schedule.props.onPress());
   expect(screen.root.findByType(OutingCalendar)).toBeTruthy();
-  await act(async () => screen.root.findByProps({ accessibilityLabel: 'Details' }).props.onPress());
+  await act(async () => pressNext());
+  expect(screen.root.findByType('NeoBtn' as any).props.children).toBe('Publish outing');
+  await act(async () => screen.root.findByProps({ accessibilityLabel: 'Create' }).props.onPress());
   expect(title().props.value).toBe('Evening walk');
   expect(screen.root.findByType('Venue' as any).props.value).toBe('River Park');
+  await act(async () => screen.unmount());
+});
+
+it.each(['Open', 'Host Approval'])('publishes %s directly from Access and keeps Private unavailable', async mode => {
+  mockRpc.mockClear();
+  const replace = jest.fn();
+  let screen!: ReactTestRenderer;
+  await act(async () => { screen = create(<CreateOutingScreen navigation={{ replace }} />); });
+  const next = () => screen.root.findByType('NeoBtn' as any).props.onPress();
+  const accessRow = (name: string) => screen.root.find(node => node.props.accessibilityRole === 'radio' && node.props.accessibilityLabel.startsWith(name + '.'));
+  await act(async () => screen.root.findByProps({ placeholder: 'e.g. Sunday Morning Run' }).props.onChangeText('Evening walk'));
+  await act(async () => screen.root.findByType('Venue' as any).props.onChange('River Park'));
+  await act(async () => next());
+  expect(accessRow('Private').props.accessibilityState.disabled).toBe(true);
+  expect(accessRow('Private').props.onPress).toBeUndefined();
+  await act(async () => accessRow('Host Approval').props.onPress());
+  await act(async () => screen.root.findByProps({ accessibilityLabel: 'Invite people or groups' }).props.onPress());
+  await act(async () => screen.root.findByProps({ accessibilityRole: 'checkbox' }).props.onPress());
+  if (mode === 'Open') await act(async () => accessRow('Open').props.onPress());
+  await act(async () => screen.root.findByProps({ accessibilityLabel: 'Custom capacity' }).props.onChangeText('1'));
+  await act(async () => next());
+  expect(mockRpc).not.toHaveBeenCalled();
+  await act(async () => screen.root.findByProps({ accessibilityLabel: 'Custom capacity' }).props.onChangeText('75'));
+  await act(async () => next());
+  expect(mockRpc).toHaveBeenCalledWith('create_outing_v2', expect.objectContaining({
+    p_private: false, p_join_mode: mode === 'Open' ? 'instant' : 'host_review', p_capacity: 75,
+    p_people: mode === 'Open' ? [] : ['guest-id'], p_groups: [],
+  }));
+  expect(replace).toHaveBeenCalledWith('SharedItem', { kind: 'outing', id: 34 });
   await act(async () => screen.unmount());
 });

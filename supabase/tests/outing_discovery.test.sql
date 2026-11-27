@@ -5,8 +5,11 @@ CREATE TEMP TABLE venue_fixture AS SELECT gen_random_uuid() host, gen_random_uui
 INSERT INTO auth.users(id,raw_user_meta_data) SELECT id,'{}'::jsonb FROM venue_fixture f
   CROSS JOIN LATERAL unnest(ARRAY[f.host,f.guest,f.invited]) AS id;
 DO $$ BEGIN PERFORM set_config('request.jwt.claim.sub',host::text,true) FROM venue_fixture; END $$;
+-- Seed an outing from before the premium creation gate.
+ALTER TABLE public.outings DISABLE TRIGGER guard_private_outing;
 CREATE TEMP TABLE venue_id AS SELECT (public.create_outing_v1('Pinned venue test','coffee','Pin Test','Cafe @ 18.52, 73.85',
   'Bring water', now()+interval '2 days',2,true,'host_review',ARRAY[(SELECT invited FROM venue_fixture)],ARRAY[]::bigint[],'pin-test')->>'outing_id')::bigint id;
+ALTER TABLE public.outings ENABLE TRIGGER guard_private_outing;
 GRANT SELECT ON venue_id,venue_fixture TO authenticated;
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN PERFORM public.set_my_location_v1(18.52,73.86,'Pune'); END $$;

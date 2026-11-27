@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { PasswordRecoveryScreen } from '../src/screens/onboarding/PasswordRecoveryScreen';
 import { NeoBtn } from '../src/components/NeoBtn';
 import { NeoInput } from '../src/components/NeoInput';
+import { Sans } from '../src/components/Wordmark';
 
 const mockSession = { request: jest.fn(), verify: jest.fn(), update: jest.fn(), close: jest.fn() };
 jest.mock('../src/services/passwordRecovery', () => ({ createPasswordRecovery: () => mockSession }));
@@ -16,9 +17,14 @@ it('requires a verified code and matching new passwords before returning to logi
   const enter = async (placeholder: string, value: string) => { await act(async () => {
     tree.root.findAllByType(NeoInput).find(n => n.props.placeholder === placeholder)!.props.onChangeText(value);
   }); };
+  mockSession.request.mockRejectedValueOnce(new Error('Couldn’t request a code. Try again shortly.'));
+  await submit();
+  expect(tree.root.findAllByType(NeoInput).map(n => n.props.placeholder)).toEqual(['Email address']);
+  expect(tree.root.findAllByType(Sans).map(n => n.props.children)).toContain('Couldn’t request a code. Try again shortly.');
   await submit();
   expect(mockSession.request).toHaveBeenCalledWith('sam@example.com');
   expect(tree.root.findAllByType(NeoInput).map(n => n.props.placeholder)).toEqual(['Reset code']);
+  expect(tree.root.findAllByType(Sans).map(n => n.props.children)).toContainEqual(expect.stringContaining('If sam@example.com is linked to an Outing account'));
   await enter('Reset code', '123456');
   mockSession.verify.mockRejectedValueOnce(new Error('Invalid code'));
   await submit();
