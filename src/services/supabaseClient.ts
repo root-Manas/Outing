@@ -17,10 +17,29 @@ export const supabaseConfigError =
     ? `Missing required environment variables: ${missingEnvVars.join(', ')}`
     : null;
 
+const fetchWithLoginTimeout: typeof fetch = async (input, options) => {
+  if (typeof input !== 'string' || !input.endsWith('/auth/v1/token?grant_type=password') || options?.signal) {
+    return fetch(input, options);
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  try {
+    return await fetch(input, { ...options, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('Sign-in timed out. Check your connection and try again.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
 export const supabase = createClient(
   supabaseUrl || FALLBACK_SUPABASE_URL,
   supabaseAnonKey || FALLBACK_SUPABASE_ANON_KEY,
   {
+    global: { fetch: fetchWithLoginTimeout },
     auth: {
       storage: AsyncStorage,
       autoRefreshToken: true,

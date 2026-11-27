@@ -24,6 +24,7 @@ jest.mock('../src/services/supabaseClient', () => {
   return {
     supabase: {
       auth: {
+        onAuthStateChange: jest.fn(),
         getSession: jest.fn(async () => ({ data: { session: null }, error: null })),
         getUser: jest.fn(),
         refreshSession: jest.fn(async () => ({ data: { session: null }, error: null })),
@@ -41,7 +42,7 @@ jest.mock('../src/services/supabaseClient', () => {
 });
 
 import { useAppStore, Group, Outing, Post } from '../src/store/appStore';
-import { restoreAppSession } from '../src/services/appSession';
+import { restoreAppSession, watchAppSession } from '../src/services/appSession';
 import { supabase } from '../src/services/supabaseClient';
 import { createCustomActivity, resolveActivityIds } from '../src/services/activityService';
 import { saveProfileEdits } from '../src/services/profileService';
@@ -172,6 +173,50 @@ describe('restoring authenticated app data', () => {
     finish({data:{profile:{id:'account-b',name:'Old owner'},activities:[]},error:null});
     await slow;
     expect(useAppStore.getState()).toMatchObject({currentUserUid:'account-c',profile:{name:'New owner'}});
+  });
+});
+
+describe('session restore deadline', () => {
+  let notify: (event: string, session: unknown) => void;
+  let stop: () => void;
+  const status = jest.fn();
+  const session = { user: { id: 'owner' } };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    useAppStore.getState().resetStore();
+    (supabase.auth.onAuthStateChange as jest.Mock).mockImplementation(callback => {
+      notify = callback;
+      return { data: { subscription: { unsubscribe: jest.fn() } } };
+    });
+    stop = watchAppSession(status);
+  });
+  afterEach(() => { stop(); jest.useRealTimers(); });
+
+  it('offers a retry when auth never emits the initial session', () => {
+    jest.advanceTimersByTime(20000);
+    expect(status).toHaveBeenLastCalledWith('unavailable');
+  });
+
+  it('ignores a late profile response after a timeout and successful retry', async () => {
+    let finish!: (value: unknown) => void;
+    (supabase.rpc as jest.Mock).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    notify('SIGNED_IN', session);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(20000);
+    expect(status).toHaveBeenLastCalledWith('unavailable');
+    stop();
+    stop = watchAppSession(status);
+    const profile = (name: string) => ({ data: { profile: { id: 'owner', name }, activities: [] }, error: null });
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce(profile('Current'));
+    notify('SIGNED_IN', session);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(status).toHaveBeenLastCalledWith('signedIn');
+    finish(profile('Stale'));
+    await jest.advanceTimersByTimeAsync(20000);
+    expect(status).toHaveBeenLastCalledWith('signedIn');
+    expect(useAppStore.getState().profile.name).toBe('Current');
   });
 });
 

@@ -30,19 +30,19 @@ function fmtDate(d: Date) { return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${
 function fmtTime(d: Date) { return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
 /* ─── Section Label ─────────────────────────────────────────────────── */
 function Label({ children, t }: { children: string; t: any }) {
-  return <Sans size={13} weight="600" color={t.textSub} style={{ marginBottom: 6 }}>{children}</Sans>;
+  return <Sans size={11} weight="700" color={t.textSub} style={{ marginBottom: 8, letterSpacing: 1.2, textTransform: 'uppercase' }}>{children}</Sans>;
 }
 
 /* ─── Step Indicator ────────────────────────────────────────────────── */
 function StepIndicator({ steps, current, t, onBackTo }: { onBackTo: (key: Step) => void; steps: { key: Step; label: string }[]; current: Step; t: any }) {
   const currentIdx = steps.findIndex(s => s.key === current);
   return (
-    <View style={{ flexDirection: 'row', paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.border, gap: 4 }}>
+    <View style={{ flexDirection: 'row', backgroundColor: t.invBg, paddingHorizontal: 20, paddingVertical: 6, gap: 12 }}>
       {steps.map((s, i) => (
-        <Pressable key={s.key} accessibilityRole="button" accessibilityLabel={s.label} accessibilityState={{ selected: i === currentIdx, disabled: i >= currentIdx }} disabled={i >= currentIdx} onPress={() => onBackTo(s.key)} style={{ flex: 1, gap: 5, paddingVertical: 5 }}>
-          <View style={{ height: 3, borderRadius: 2, backgroundColor: i <= currentIdx ? t.text : t.border }} />
-          <Sans size={11} weight={i === currentIdx ? '700' : '500'} color={i <= currentIdx ? t.text : t.textDim} style={{ letterSpacing: 0.5 }}>
-            {s.label}
+        <Pressable key={s.key} accessibilityRole="button" accessibilityLabel={s.label} accessibilityState={{ selected: i === currentIdx, disabled: i >= currentIdx }} disabled={i >= currentIdx} onPress={() => onBackTo(s.key)} style={{ flex: 1, gap: 6, minHeight: 48, justifyContent: 'center' }}>
+          <View style={{ height: 3, borderRadius: 2, backgroundColor: i === currentIdx ? t.accent : t.inv, opacity: i > currentIdx ? 0.35 : 1 }} />
+          <Sans size={11} weight={i === currentIdx ? '700' : '500'} color={t.inv} style={{ letterSpacing: 0.5 }}>
+            {s.label.toUpperCase()}
           </Sans>
         </Pressable>
       ))}
@@ -65,7 +65,6 @@ export function CreateOutingScreen({ navigation }: any) {
   const myGroups = groups.filter(g => groupMembers[g.id]?.includes(currentUserId));
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [invitesOpen, setInvitesOpen] = useState(false);
-  const [optionalOpen, setOptionalOpen] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
 
   const [step, setStep] = useState<Step>('create');
@@ -205,13 +204,13 @@ export function CreateOutingScreen({ navigation }: any) {
         {/* ═══════════ STEP: DETAILS ═══════════ */}
         {step === 'create' && (
           <View>
-            <Syne size={24} style={{ color: t.text, marginBottom: 18 }}>Plan an outing</Syne>
+            <Syne size={26} style={{ color: t.text, marginBottom: 20 }}>Craft your outing</Syne>
 
             <Label t={t}>Title</Label>
             <TextInput
-              placeholder="e.g. Sunday Morning Run" placeholderTextColor={t.textDim} value={form.title}
+              accessibilityLabel="Outing title" placeholder="e.g. Sunday Morning Run" placeholderTextColor={t.textDim} value={form.title}
               onChangeText={title => setForm(p => ({ ...p, title: title.slice(0, 80) }))} maxLength={80}
-              style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, fontFamily: 'Syne_0', fontSize: 16, marginBottom: 8 }}
+              style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, fontFamily: 'Syne_0', fontSize: 16, marginBottom: 16 }}
             />
             {form.title.length > 0 && !Validation.outingTitle(form.title).isValid && (
               <Sans size={11} color={t.danger} style={{ marginBottom: 12 }}>{Validation.outingTitle(form.title).error}</Sans>
@@ -237,45 +236,41 @@ export function CreateOutingScreen({ navigation }: any) {
               <Sans size={11} color={t.danger} style={{ marginBottom: 12 }}>{venueError(form.location)}</Sans>
             )}
 
-            <Label t={t}>Date and time</Label>
+            <View style={{ marginTop: 16 }}><Label t={t}>Date and time</Label></View>
             <Pressable accessibilityRole="button" accessibilityLabel={'Date and time, ' + scheduleLabel}
               accessibilityState={{ expanded: scheduleOpen }} onPress={() => setScheduleOpen(value => !value)}
               style={{ minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface,
                 flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingHorizontal: 14 }}>
-              <Sans size={14} weight="600" color={t.text} style={{ flexShrink: 1 }}>{scheduleLabel}</Sans>
+              <Syne size={16} style={{ flexShrink: 1, color: t.text }}>{scheduleLabel}</Syne>
               <Sans size={13} weight="600" color={t.textSub}>{scheduleOpen ? 'Done' : 'Change'}</Sans>
             </Pressable>
             {scheduleOpen && <View style={{ marginTop: 10 }}>
               <OutingCalendar date={dateTime} onChange={setDateTime} />
             </View>}
 
-            <Pressable accessibilityRole="button" accessibilityState={{ expanded: optionalOpen }} onPress={() => setOptionalOpen(value => !value)}
-              style={{ minHeight: 44, marginVertical: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Sans size={14} weight="600" color={t.text}>Description and group name</Sans>
-              <Sans size={18} color={t.textMute}>{optionalOpen ? '−' : '+'}</Sans>
-            </Pressable>
-            {optionalOpen && <View>
-              <Label t={t}>Description</Label>
+            <View style={{ marginTop: 16 }}>
+              <Label t={t}>Description (optional)</Label>
               <TextInput
-                placeholder="What should people know?" placeholderTextColor={t.textDim} value={form.outingDetails}
+                accessibilityLabel="Outing description" placeholder="What should people know?" placeholderTextColor={t.textDim} value={form.outingDetails}
                 onChangeText={v => setForm(p => ({ ...p, outingDetails: v.slice(0, 500) }))} maxLength={500} multiline
                 style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, fontFamily: 'DMSans_1', minHeight: 80, textAlignVertical: 'top', marginBottom: 16 }}
               />
 
               <Label t={t}>Group chat name</Label>
               <TextInput
-                placeholder={form.title ? `${form.title} Crew` : 'e.g. Sunday Chess Crew'} placeholderTextColor={t.textDim} value={form.groupName}
+                accessibilityLabel="Group chat name" placeholder={form.title.trim() ? `${form.title.trim()} Crew` : 'e.g. Sunday Chess Crew'} placeholderTextColor={t.textDim} value={form.groupName}
                 onChangeText={v => setForm(p => ({ ...p, groupName: v.slice(0, 60) }))} maxLength={60}
                 style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, fontFamily: 'DMSans_1', marginBottom: 8 }}
               />
-            </View>}
+            </View>
           </View>
         )}
 
         {/* ═══════════ STEP: ACCESS ═══════════ */}
         {step === 'access' && (
           <View>
-            <Syne size={24} style={{ color: t.text, marginBottom: 16 }}>Who can join?</Syne>
+            <Syne size={26} style={{ color: t.text, marginBottom: 20 }}>Set the rules</Syne>
+            <Label t={t}>Who can join?</Label>
 
             <View style={{ borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: t.border, marginBottom: 20 }}>
               {([
@@ -392,7 +387,7 @@ export function CreateOutingScreen({ navigation }: any) {
       {/* ── Bottom CTA ───────────────────────────────── */}
       <View style={{ borderTopWidth: 1, borderTopColor: t.border, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: t.bg }}>
         {!!formError && <View accessibilityLiveRegion="polite"><Sans size={13} color={t.danger} style={{ marginBottom: 8 }}>{formError}</Sans></View>}
-        <NeoBtn invert small full style={{ borderRadius: 14, minHeight: 44, elevation: 0, shadowOpacity: 0 }} onPress={next} disabled={publishing}>
+        <NeoBtn full onPress={next} disabled={publishing}>
           {publishing ? 'Publishing…' : step === 'access' ? 'Publish outing' : 'Choose access'}
         </NeoBtn>
       </View>

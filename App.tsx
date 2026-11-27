@@ -9,9 +9,9 @@ import { AppNavigator } from './src/navigation/AppNavigator';
 import { navigationRef, devControls } from './src/navigation/navigationRef';
 import { DevLogger } from './src/components/dev/DevLogger';
 import { useAppStore } from './src/store/appStore';
-import { supabase, supabaseConfigError } from './src/services/supabaseClient';
+import { supabaseConfigError } from './src/services/supabaseClient';
 import { startForegroundSync } from './src/services/foregroundSync';
-import { restoreAppSession } from './src/services/appSession';
+import { watchAppSession } from './src/services/appSession';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { ErrorToast } from './src/components/ui/ErrorToast';
 import { APP_ENV } from '@env';
@@ -73,34 +73,7 @@ function AppContent() {
 
   useEffect(() => {
     if (!hydrated) return;
-    let active = true;
-    let revision = 0;
-    let restoredUid: string | null = null;
-    let timer: ReturnType<typeof setTimeout>;
-    // Supabase emits INITIAL_SESSION on subscription. Defer auth calls until its lock is released.
-    const { data } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'PASSWORD_RECOVERY' || event === 'USER_UPDATED') return;
-      if (session && restoredUid === session.user.id && useAppStore.getState().session?.user?.id === restoredUid) {
-        useAppStore.setState({ session });
-        return;
-      }
-      restoredUid = null;
-      clearTimeout(timer);
-      const revisionAtStart = ++revision;
-      if (!session || session.user.id !== useAppStore.getState().session?.user?.id) setRestoreStatus('checking');
-      timer = setTimeout(async () => {
-        const status = await restoreAppSession(event === 'SIGNED_IN' && session ? session : undefined);
-        if (active && revisionAtStart === revision) {
-          restoredUid = status === 'signedIn' ? useAppStore.getState().session?.user?.id ?? null : null;
-          setRestoreStatus(status);
-        }
-      }, 0);
-    });
-    return () => {
-      active = false;
-      clearTimeout(timer);
-      data.subscription.unsubscribe();
-    };
+    return watchAppSession(setRestoreStatus);
   }, [hydrated, retry]);
 
   useEffect(() => {

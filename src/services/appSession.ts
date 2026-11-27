@@ -7,6 +7,57 @@ type RestoreStatus = 'signedIn' | 'signedOut' | 'unavailable';
 
 let revision = 0;
 
+export function watchAppSession(onStatus: (status: RestoreStatus | 'checking') => void) {
+  let active = true;
+  let eventId = 0;
+  let restoredUid: string | undefined;
+  let deferred: ReturnType<typeof setTimeout> | undefined;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+
+  function cancelRestore() {
+    eventId++;
+    revision++;
+    if (deferred !== undefined) clearTimeout(deferred);
+  }
+  function armDeadline() {
+    if (deadline !== undefined) return;
+    deadline = setTimeout(() => {
+      deadline = undefined;
+      cancelRestore();
+      onStatus('unavailable');
+    }, 20000);
+  }
+  armDeadline();
+  const { data } = supabase.auth.onAuthStateChange((event, session) => {
+    if (!active || event === 'PASSWORD_RECOVERY' || event === 'USER_UPDATED') return;
+    const currentUid = useAppStore.getState().session?.user?.id;
+    if (session && restoredUid === session.user.id && currentUid === restoredUid) {
+      useAppStore.setState({ session });
+      return;
+    }
+    cancelRestore();
+    restoredUid = undefined;
+    const currentEvent = eventId;
+    if (!session || session.user.id !== currentUid) onStatus('checking');
+    armDeadline();
+    // Auth callbacks run under the SDK's session lock. Start network work after release.
+    deferred = setTimeout(async () => {
+      const status = await restoreAppSession(event === 'SIGNED_IN' && session ? session : undefined);
+      if (!active || eventId !== currentEvent) return;
+      if (deadline !== undefined) clearTimeout(deadline);
+      deadline = undefined;
+      if (status === 'signedIn') restoredUid = useAppStore.getState().session?.user?.id;
+      onStatus(status);
+    }, 0);
+  });
+  return () => {
+    active = false;
+    cancelRestore();
+    if (deadline !== undefined) clearTimeout(deadline);
+    data.subscription.unsubscribe();
+  };
+}
+
 export async function restoreAppSession(freshSession?: Session): Promise<RestoreStatus> {
   const attempt = ++revision;
   try {

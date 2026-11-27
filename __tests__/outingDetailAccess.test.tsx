@@ -16,6 +16,7 @@ jest.mock('../src/components/PlaceLink', () => ({ PlaceLink: 'PlaceLink' }));
 jest.mock('../src/components/OutingVenueInput', () => ({ OutingVenueInput: 'OutingVenueInput' }));
 jest.mock('../src/components/NeoBtn', () => ({ NeoBtn: 'NeoBtn' }));
 jest.mock('../src/components/Header', () => ({ Header: 'Header' }));
+jest.mock('react-native-svg', () => ({ __esModule: true, default: 'Svg', Path: 'Path' }));
 jest.mock('../src/components/Wordmark', () => ({ Sans: 'Sans', Syne: 'Syne' }));
 jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => ({ t: {} }) }));
 jest.mock('../src/services/useOutingOccupancy', () => ({ useOutingOccupancy: () => {} }));

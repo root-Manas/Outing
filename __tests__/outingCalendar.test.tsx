@@ -43,6 +43,10 @@ it('validates the details inline and keeps draft fields when returning to an ear
   await act(async () => pressNext());
   expect(screen.root.findByProps({ accessibilityLiveRegion: 'polite' })).toBeTruthy();
   const title = () => screen.root.findByProps({ placeholder: 'e.g. Sunday Morning Run' });
+  const description = () => screen.root.findByProps({ accessibilityLabel: 'Outing description' });
+  const groupName = () => screen.root.findByProps({ accessibilityLabel: 'Group chat name' });
+  await act(async () => description().props.onChangeText('Meet at the east gate.'));
+  await act(async () => groupName().props.onChangeText('Park walkers'));
   await act(async () => title().props.onChangeText('Evening walk'));
   await act(async () => screen.root.findByType('Venue' as any).props.onChange('River Park'));
   const schedule = screen.root.find(node => node.type === ('Pressable' as any) && node.props.accessibilityLabel?.startsWith('Date and time,'));
@@ -52,6 +56,8 @@ it('validates the details inline and keeps draft fields when returning to an ear
   expect(screen.root.findByType('NeoBtn' as any).props.children).toBe('Publish outing');
   await act(async () => screen.root.findByProps({ accessibilityLabel: 'Create' }).props.onPress());
   expect(title().props.value).toBe('Evening walk');
+  expect(description().props.value).toBe('Meet at the east gate.');
+  expect(groupName().props.value).toBe('Park walkers');
   expect(screen.root.findByType('Venue' as any).props.value).toBe('River Park');
   await act(async () => screen.unmount());
 });

@@ -7,11 +7,14 @@ import { joinOuting } from '../src/services/outingAttendance';
 jest.mock('../src/services/shareContent', () => ({ shareContent: jest.fn() }));
 jest.mock('../src/services/recommendationPreferences', () => ({ useRecommendationPreferences: () => ({enabled:false, weights:{}}) }));
 jest.mock('../src/services/useInterestOutings', () => ({ useInterestOutings: () => [] }));
-jest.mock('../src/services/useDayOutings', () => ({ useDayOutings: () => ({}) }));
+const mockDayPage = jest.fn((_owner: string, _day: string, _enabled: boolean) => ({}));
+jest.mock('../src/services/useDayOutings', () => ({ useDayOutings: (...args: [string, string, boolean]) => mockDayPage(...args) }));
 jest.mock('@react-navigation/native', () => ({ useFocusEffect: jest.fn() }));
 jest.mock('react-native', () => ({
   View: 'View', Pressable: 'Pressable', RefreshControl: 'RefreshControl',
-  FlatList: ({ data, renderItem }: any) => data.map((item: any) => renderItem({ item })),
+  FlatList: ({ data, renderItem, keyExtractor, ListEmptyComponent }: any) => data.length
+    ? data.map((item: any) => jest.requireActual('react').cloneElement(renderItem({ item }), { key: keyExtractor(item) }))
+    : ListEmptyComponent,
 }));
 jest.mock('../src/components/NeoCard', () => ({ NeoCard: 'Card' }));
 jest.mock('../src/components/Header', () => ({ Header: 'Header' }));
@@ -48,5 +51,25 @@ it('opens details from the card title and sends a request directly from the join
     expect(navigate).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => tree?.unmount());
+  }
+});
+
+it('jumps between local months and keeps date discovery scoped to the selected day', async () => {
+  jest.useFakeTimers({ now: new Date(2026, 11, 30, 12) });
+  let tree!: ReactTestRenderer;
+  try {
+    await act(async () => { tree = create(<OutingsScreen navigation={{ navigate: jest.fn() }} />); });
+    const today = tree.root.findByProps({ accessibilityLabel: 'WED, 30 Dec 2026' });
+    expect(today.props.accessibilityState.selected).toBe(false);
+    await act(async () => today.props.onPress());
+    expect(mockDayPage).toHaveBeenLastCalledWith('guest', '2026-12-30', true);
+    expect(tree.root.findByProps({ accessibilityLabel: 'Previous month' }).props.disabled).toBe(true);
+    await act(async () => tree.root.findByProps({ accessibilityLabel: 'Next month' }).props.onPress());
+    expect(mockDayPage).toHaveBeenLastCalledWith('guest', '2027-01-01', true);
+    await act(async () => tree.root.findByProps({ accessibilityLabel: 'Previous month' }).props.onPress());
+    expect(mockDayPage).toHaveBeenLastCalledWith('guest', '2026-12-30', true);
+  } finally {
+    await act(async () => tree?.unmount());
+    jest.useRealTimers();
   }
 });

@@ -9,6 +9,7 @@ import React, { useEffect, useState } from 'react';
 import { View, ScrollView, Pressable, Text, Modal, TextInput, Linking } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
+import { BackArrow } from '../../components/BackArrow';
 import { navigateToChatThread } from '../../navigation/routeHelpers';
 import { Syne, Sans } from '../../components/Wordmark';
 import { NeoBtn } from '../../components/NeoBtn';
@@ -334,7 +335,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', zIndex: 10, marginBottom: sp.xl }}>
             <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()} style={{ width: 44, height: 44, backgroundColor: t.bg, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
-              <Syne size={20} style={{ color: t.text }}>←</Syne>
+              <BackArrow color={t.text} />
             </Pressable>
             <View style={{ flexDirection: 'row', gap: 8 }}>
             <Pressable accessibilityRole="button" accessibilityLabel="Share outing" onPress={onShare} style={{ minHeight: 44, borderRadius: 22, backgroundColor: t.bg, justifyContent: 'center', paddingHorizontal: 14 }}>
