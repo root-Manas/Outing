@@ -1,15 +1,36 @@
-import React, { useEffect, useRef } from 'react';
-import { View, Pressable, Text, Animated, Modal } from 'react-native';
+import { useAppStore } from '../store/appStore';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Pressable, Text, Animated, Modal, Image } from 'react-native';
+import { chatPhotoSource } from '../services/chatPhotoService';
 import { Syne, Sans } from './Wordmark';
 
+/* ─── Chat Avatar ─────────────────────────────────────────────────────────── */
+function GroupPhoto({ conversationId, photoId, size }: { conversationId: number; photoId: number; size: number }) {
+  const viewer = useAppStore(state => state.session?.user?.id);
+  const [photo, setPhoto] = useState<{viewer: string; source: Awaited<ReturnType<typeof chatPhotoSource>>}>();
+  useEffect(() => {
+    if (!viewer) return;
+    let current = true;
+    chatPhotoSource(conversationId, photoId, viewer).then(source => {
+      if (current) setPhoto({viewer,source});
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [conversationId, photoId, viewer]);
+  return photo && photo.viewer === viewer ? (
+    <Image source={photo.source} resizeMethod="resize" onError={() => setPhoto(undefined)}
+      style={{position: 'absolute', width: size, height: size, borderRadius: size / 2}} />
+  ) : null;
+}
 interface ChatAvatarProps {
+  photoId?: number;
+  conversationId?: number;
   initials: string;
   size?: number;
   online?: boolean;
   t: any;
 }
 
-export function ChatAvatar({ initials, size = 44, online, t }: ChatAvatarProps) {
+export function ChatAvatar({ initials, size = 44, online, photoId, conversationId, t }: ChatAvatarProps) {
   return (
     <View style={{ width: size, height: size, position: 'relative' }}>
       <View
@@ -26,6 +47,7 @@ export function ChatAvatar({ initials, size = 44, online, t }: ChatAvatarProps) 
       >
         <Syne size={size * 0.28} style={{ color: t.text }}>{initials}</Syne>
       </View>
+      {photoId && conversationId ? <GroupPhoto key={`${conversationId}-${photoId}`} conversationId={conversationId} photoId={photoId} size={size} /> : null}
       {online && (
         <View
           style={{
@@ -270,6 +292,8 @@ export const MessageBubble = React.memo(function MessageBubble({
 });
 
 interface ThreadRowProps {
+  photoId?: number;
+  conversationId?: number;
   name: string;
   avatar: string;
   preview: string;
@@ -278,13 +302,12 @@ interface ThreadRowProps {
   pinned?: boolean;
   muted?: boolean;
   online?: boolean;
-  isGroup?: boolean;
   onPress: () => void;
   onLongPress?: () => void;
   t: any;
 }
 
-export const ThreadRow = React.memo(function ThreadRow({ name, avatar, preview, time, unreadCount, pinned, muted, online, isGroup, onPress, onLongPress, t }: ThreadRowProps) {
+export const ThreadRow = React.memo(function ThreadRow({ name, avatar, preview, time, unreadCount, pinned, muted, online, photoId, conversationId, onPress, onLongPress, t }: ThreadRowProps) {
   return (
     <Pressable
       onPress={onPress}
@@ -297,7 +320,7 @@ export const ThreadRow = React.memo(function ThreadRow({ name, avatar, preview, 
         paddingVertical: 14,
       }}
     >
-      <ChatAvatar initials={isGroup ? 'GRP' : avatar} size={52} online={online} t={t} />
+      <ChatAvatar initials={avatar} photoId={photoId} conversationId={conversationId} size={52} online={online} t={t} />
 
       <View style={{ flex: 1 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 3 }}>
@@ -363,14 +386,11 @@ export function MessageActionMenu({ visible, mine, deleted, onClose, onReply, on
             {REACTION_SET.map((emoji) => (
               <Pressable
                 key={emoji}
+                accessibilityRole="button" accessibilityLabel={`React ${emoji}`}
                 onPress={() => { onReact(emoji); onClose(); }}
                 style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: 21,
-                  backgroundColor: t.surface,
-                  borderWidth: 1,
-                  borderColor: t.border,
+                  flex: 1,
+                  minHeight: 44,
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
@@ -384,7 +404,7 @@ export function MessageActionMenu({ visible, mine, deleted, onClose, onReply, on
             {!deleted && (
               <Pressable
                 onPress={() => { onReply(); onClose(); }}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 12 }}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44, paddingHorizontal: 6 }}
               >
                 <Text style={{ fontSize: 16 }}>↩️</Text>
                 <Sans size={15} weight="600" color={t.text}>Reply</Sans>
@@ -393,7 +413,7 @@ export function MessageActionMenu({ visible, mine, deleted, onClose, onReply, on
             {mine && !deleted && onEdit && (
               <Pressable
                 onPress={() => { onEdit(); onClose(); }}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 12 }}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44, paddingHorizontal: 6 }}
               >
                 <Text style={{ fontSize: 16 }}>✏️</Text>
                 <Sans size={15} weight="600" color={t.text}>Edit</Sans>
@@ -402,7 +422,7 @@ export function MessageActionMenu({ visible, mine, deleted, onClose, onReply, on
             {mine && !deleted && onDelete && (
               <Pressable
                 onPress={() => { onDelete(); onClose(); }}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 12 }}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44, paddingHorizontal: 6 }}
               >
                 <Text style={{ fontSize: 16 }}>🗑️</Text>
                 <Sans size={15} weight="600" color={t.danger}>Delete</Sans>

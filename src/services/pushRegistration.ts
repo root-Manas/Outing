@@ -1,0 +1,59 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { NativeModules, Platform } from 'react-native';
+import { requestNotificationsPermissionOS } from './permissionService';
+import { supabase } from './supabaseClient';
+import { useAppStore } from '../store/appStore';
+
+type Registration = { token: string; environment: 'fcm' | 'apns' | 'apns-sandbox' };
+type PushModule = {
+  getRegistration(prompt: boolean): Promise<Registration | null>;
+  getInstallId(): Promise<string>;
+};
+const preferenceKey = (owner: string) => `@outing.push.enabled.${owner}`;
+let pending = Promise.resolve();
+let synced = '';
+
+function serialize<T>(operation: () => Promise<T>) {
+  const result = pending.then(operation);
+  pending = result.then(() => {}, () => {});
+  return result;
+}
+
+export const pushEnabled = async (owner: string) => (await AsyncStorage.getItem(preferenceKey(owner))) === 'true';
+
+async function sync(owner: string, prompt: boolean, enabled: boolean) {
+  const native = NativeModules.OutingPush as PushModule | undefined;
+  if (!native || !['ios', 'android'].includes(Platform.OS)) throw new Error('Push notifications require an updated mobile build.');
+  const session = useAppStore.getState().session;
+  if (!session || session.user.id !== owner) throw new Error('Sign in again to change push settings.');
+  if (enabled && prompt && Platform.OS === 'android' && await requestNotificationsPermissionOS() !== 'granted') {
+    throw new Error('Allow notifications in your device settings and try again.');
+  }
+  const installation = await native.getInstallId();
+  const registration = enabled ? await native.getRegistration(prompt) : null;
+  if (prompt && enabled && !registration) throw new Error('Allow notifications in your device settings and try again.');
+  if (useAppStore.getState().session?.user?.id !== owner) throw new Error('The signed-in account changed.');
+  // Re-register after a new sign-in, token rotation, or OS notification setting change.
+  const fingerprint = JSON.stringify([owner, session.user.last_sign_in_at, installation, registration]);
+  if (fingerprint !== synced || !enabled || prompt) {
+    const { error } = await supabase.rpc('register_my_push_installation_v1', {
+      p_owner: owner, p_installation: installation, p_platform: Platform.OS,
+      p_environment: registration?.environment ?? null, p_token: registration?.token ?? null,
+    });
+    if (error) throw new Error('Could not save this device registration. Please try again.');
+    synced = fingerprint;
+  }
+}
+
+export function setPushEnabled(owner: string, enabled: boolean) {
+  return serialize(async () => {
+    await sync(owner, enabled, enabled);
+    await AsyncStorage.setItem(preferenceKey(owner), String(enabled));
+  });
+}
+
+export function refreshPushRegistration(owner: string) {
+  return serialize(async () => {
+    if (await pushEnabled(owner)) await sync(owner, false, true);
+  });
+}

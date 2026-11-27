@@ -1,5 +1,4 @@
 BEGIN;
-CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions, pg_temp;
 
 CREATE TEMP TABLE profile_fixture AS SELECT gen_random_uuid() AS owner_id, gen_random_uuid() AS peer_id;

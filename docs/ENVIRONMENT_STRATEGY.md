@@ -1,5 +1,8 @@
 # Environment Strategy (Dev / Staging / Production)
 
+Historical configuration. Current Android distribution uses the [Android release guide](ANDROID_RELEASE.md).
+
+
 ## Goal
 Prevent accidental production data loss and make promotion predictable with isolated environments for:
 - app runtime config

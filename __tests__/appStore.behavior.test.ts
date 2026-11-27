@@ -24,6 +24,7 @@ jest.mock('../src/services/supabaseClient', () => {
   return {
     supabase: {
       auth: {
+        onAuthStateChange: jest.fn(),
         getSession: jest.fn(async () => ({ data: { session: null }, error: null })),
         getUser: jest.fn(),
         refreshSession: jest.fn(async () => ({ data: { session: null }, error: null })),
@@ -32,6 +33,8 @@ jest.mock('../src/services/supabaseClient', () => {
         signOut: jest.fn(async () => ({ error: null })),
         signInWithOAuth: jest.fn(),
       },
+      channel: jest.fn(),
+      removeChannel: jest.fn(async () => "ok"),
       from: jest.fn(() => chain),
       rpc: jest.fn(async () => ({ data: null, error: { code: 'PGRST202', message: 'not found' } })),
     },
@@ -39,7 +42,7 @@ jest.mock('../src/services/supabaseClient', () => {
 });
 
 import { useAppStore, Group, Outing, Post } from '../src/store/appStore';
-import { restoreAppSession } from '../src/services/appSession';
+import { restoreAppSession, watchAppSession } from '../src/services/appSession';
 import { supabase } from '../src/services/supabaseClient';
 import { createCustomActivity, resolveActivityIds } from '../src/services/activityService';
 import { saveProfileEdits } from '../src/services/profileService';
@@ -121,15 +124,99 @@ describe('restoring authenticated app data', () => {
   it('clears the prior account before syncing a new identity', async () => {
     (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce({ data: { session }, error: null });
     (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ error: null });
-    const sync = jest.spyOn(useAppStore.getState(), 'syncBackendData').mockResolvedValue();
-    try {
-      await expect(restoreAppSession()).resolves.toBe('signedIn');
-      expect(sync).toHaveBeenCalled();
-      expect(useAppStore.getState()).toMatchObject({ currentUserUid: 'account-b', savedPosts: [], session });
-    } finally {
-      useAppStore.setState({ syncBackendData: useAppStore.getInitialState().syncBackendData });
-      sync.mockRestore();
-    }
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({data: {
+      profile: {id:'account-b', onboarding_completed_at:'2026-01-01'}, activities:[{activity_id:'cycling'}]
+    }, error:null});
+    await expect(restoreAppSession()).resolves.toBe('signedIn');
+    expect(useAppStore.getState()).toMatchObject({currentUserUid:'account-b', savedPosts:[], session,
+      onboardingComplete:true, profile:{activities:['cycling']}});
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    expect(supabase.rpc).toHaveBeenCalledWith('get_my_onboarding_state_v1');
+  });
+
+  it('never resumes onboarding from an unavailable profile', async () => {
+    (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce({ data: { session }, error: null });
+    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ error: null });
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({data:null,error:{code:'57014',message:'timeout'}});
+    await expect(restoreAppSession()).resolves.toBe('unavailable');
+    expect(useAppStore.getState().savedPosts).toEqual([]);
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('never infers a completed user needs to select interests again when they later clear them', async () => {
+    (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce({ data: { session }, error: null });
+    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ error: null });
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({data:{
+      profile:{id:'account-b',onboarding_completed_at:'2026-01-01'},activities:[]
+    },error:null});
+    await expect(restoreAppSession()).resolves.toBe('signedIn');
+    expect(useAppStore.getState()).toMatchObject({onboardingComplete:true,profile:{activities:[]}});
+  });
+
+  it('restores local preferences only for the owner and clears old account messages', async () => {
+    useAppStore.setState({mutedUsers:[31],commentVotes:{7:-1},directConversations:[{id:123} as any]});
+    const reply = (id:string) => ({data:{profile:{id,onboarding_completed_at:'2026-01-01'},activities:[]},error:null});
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce(reply('account-b'));
+    await expect(restoreAppSession(session as any)).resolves.toBe('signedIn');
+    expect(useAppStore.getState()).toMatchObject({mutedUsers:[],commentVotes:{},savedPosts:[],directConversations:[]});
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce(reply('account-a'));
+    await expect(restoreAppSession({user:{id:'account-a'}} as any)).resolves.toBe('signedIn');
+    expect(useAppStore.getState()).toMatchObject({mutedUsers:[31],commentVotes:{7:-1},savedPosts:[123],directConversations:[]});
+  });
+
+  it('does not let a slower restore replace the profile after switching accounts', async () => {
+    let finish!: (value:unknown) => void;
+    (supabase.rpc as jest.Mock).mockReturnValueOnce(new Promise(resolve => { finish=resolve; }));
+    const slow=restoreAppSession(session as any);
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({data:{profile:{id:'account-c',name:'New owner'},activities:[]},error:null});
+    await restoreAppSession({user:{id:'account-c'}} as any);
+    finish({data:{profile:{id:'account-b',name:'Old owner'},activities:[]},error:null});
+    await slow;
+    expect(useAppStore.getState()).toMatchObject({currentUserUid:'account-c',profile:{name:'New owner'}});
+  });
+});
+
+describe('session restore deadline', () => {
+  let notify: (event: string, session: unknown) => void;
+  let stop: () => void;
+  const status = jest.fn();
+  const session = { user: { id: 'owner' } };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    useAppStore.getState().resetStore();
+    (supabase.auth.onAuthStateChange as jest.Mock).mockImplementation(callback => {
+      notify = callback;
+      return { data: { subscription: { unsubscribe: jest.fn() } } };
+    });
+    stop = watchAppSession(status);
+  });
+  afterEach(() => { stop(); jest.useRealTimers(); });
+
+  it('offers a retry when auth never emits the initial session', () => {
+    jest.advanceTimersByTime(20000);
+    expect(status).toHaveBeenLastCalledWith('unavailable');
+  });
+
+  it('ignores a late profile response after a timeout and successful retry', async () => {
+    let finish!: (value: unknown) => void;
+    (supabase.rpc as jest.Mock).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    notify('SIGNED_IN', session);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(20000);
+    expect(status).toHaveBeenLastCalledWith('unavailable');
+    stop();
+    stop = watchAppSession(status);
+    const profile = (name: string) => ({ data: { profile: { id: 'owner', name }, activities: [] }, error: null });
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce(profile('Current'));
+    notify('SIGNED_IN', session);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(status).toHaveBeenLastCalledWith('signedIn');
+    finish(profile('Stale'));
+    await jest.advanceTimersByTimeAsync(20000);
+    expect(status).toHaveBeenLastCalledWith('signedIn');
+    expect(useAppStore.getState().profile.name).toBe('Current');
   });
 });
 
@@ -210,6 +297,37 @@ describe('appStore behavior', () => {
     });
   };
 
+  it('keeps an outing later today upcoming and excludes it from past outings', () => {
+    jest.useFakeTimers().setSystemTime(new Date(2026, 3, 1, 10, 0));
+    try {
+      seedOuting({ date: '2026-04-01', time: '17:30' });
+      useAppStore.setState({ outingParticipants: { 101: { 1: 'confirmed' } } });
+      expect(useAppStore.getState().getMyUpcomingOutings().map(outing => outing.id)).toEqual([101]);
+      expect(useAppStore.getState().getMyPastOutings()).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps the confirmed attendee count when a pending request is withdrawn', () => {
+    seedOuting({ attendees: 4 });
+    useAppStore.setState({ outingParticipants: { 101: { 1: 'pending' } } });
+    useAppStore.getState().leaveOuting(101);
+    expect(useAppStore.getState().outings[0].attendees).toBe(4);
+    expect(useAppStore.getState().outingParticipants[101][1]).toBeUndefined();
+  });
+
+  it('drops a feed response that arrives after sign-out', async () => {
+    useAppStore.setState({ session: { user: { id: 'first-account' } } });
+    let release!: (value: unknown) => void;
+    (supabase.rpc as jest.Mock).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const request = useAppStore.getState().fetchFeed();
+    useAppStore.getState().resetStore();
+    release({ data: [{ id: 55, text: 'Previous account post' }], error: null });
+    await request;
+    expect(useAppStore.getState().posts).toEqual([]);
+  });
+
   it('allows anyone to see a public outing', () => {
     seedOuting({ visibility: 'public' });
 
@@ -271,16 +389,25 @@ describe('appStore behavior', () => {
     expect(state.posts[0].likes).toBe(10);
   });
 
-  it('adds comment locally when unauthenticated and increments the comment count', async () => {
+  it('adds comment and increments the comment count', () => {
     seedPost({ comments: 3 });
 
-    const result = await useAppStore.getState().addComment(501, 'Great post', null);
+    useAppStore.getState().addComment(501, 'Great post', null);
     const state = useAppStore.getState();
 
-    expect(result).toBe(true);
     expect(state.posts[0].comments).toBe(4);
     expect(state.commentsByPost[501]).toHaveLength(1);
     expect(state.commentsByPost[501][0].text).toBe('Great post');
+  });
+
+  it('adds comments locally when there is no authenticated session', async () => {
+    seedPost();
+
+    const result = await useAppStore.getState().addComment(501, 'Great post', null);
+
+    expect(result).toBe(true);
+    expect(useAppStore.getState().commentsByPost[501]).toHaveLength(1);
+    expect(useAppStore.getState().commentsByPost[501][0].text).toBe('Great post');
   });
 
   it('reports local post creation as successful when there is no backend session', async () => {
@@ -291,6 +418,21 @@ describe('appStore behavior', () => {
 
     expect(result).toBe(true);
     expect(useAppStore.getState().posts[0].id).toBe(502);
+  });
+
+  it('keeps posts from other authors when deletion is requested', async () => {
+    seedPost({ user: 'Alice' });
+    expect(await useAppStore.getState().deletePost(501)).toBe(false);
+    expect(useAppStore.getState().posts).toHaveLength(1);
+  });
+
+  it('removes a deleted local post from saved posts and its cached thread', async () => {
+    seedPost({ user: 'You' });
+    useAppStore.setState({ savedPosts: [501], commentsByPost: { 501: [] }, likedPosts: { 501: true } });
+    expect(await useAppStore.getState().deletePost(501)).toBe(true);
+    expect(useAppStore.getState().posts).toHaveLength(0);
+    expect(useAppStore.getState().savedPosts).toEqual([]);
+    expect(useAppStore.getState().commentsByPost[501]).toBeUndefined();
   });
 
   it('tracks nested reply parent id for comments', () => {
@@ -337,5 +479,227 @@ describe('appStore behavior', () => {
 
     expect(result.error).toBeNull();
     expect(useAppStore.getState().posts[0].text).toBe('Updated text');
+  });
+});
+
+describe('message mutations', () => {
+  beforeEach(() => {
+    useAppStore.getState().resetStore();
+    useAppStore.setState({
+      currentUserId: 5, session: { user: { id: 'owner' } },
+      directConversations: [{ id: 6, userId: 8, updatedAt: 0, messages: [{ id: 10, fromUserId: 5, text: 'Original', time: '' }] }],
+    });
+    jest.clearAllMocks();
+  });
+
+  it('keeps the message when the server rejects edits and deletes', async () => {
+    const store = useAppStore.getState();
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({ error: { code: '42501' } });
+    expect(await store.editMessage(6, 'direct', 10, 'Changed')).toBe('backend_error');
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({ error: { code: '42501' } });
+    expect(await store.deleteMessage(6, 'direct', 10)).toBe('backend_error');
+    expect(useAppStore.getState().directConversations[0].messages[0]).toMatchObject({ text: 'Original' });
+  });
+
+  it('validates edits and updates only after acknowledgment', async () => {
+    const store = useAppStore.getState();
+    expect(await store.editMessage(6, 'direct', 10, 'x'.repeat(2001))).toBe('too_long');
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({ error: null });
+    expect(await store.editMessage(6, 'direct', 10, ' Changed ')).toBe('updated');
+    expect(useAppStore.getState().directConversations[0].messages[0]).toMatchObject({ text: 'Changed', edited: true });
+  });
+});
+
+it('marks only the selected local group when its ID overlaps a different conversation ID', () => {
+  const base = {memberIds:[1],name:'Chat',createdBy:1,updatedAt:1,messages:[],unreadCount:2};
+  useAppStore.setState({chatGroups:[
+    {...base,id:4,backendConversationId:77},
+    {...base,id:77,backendConversationId:90},
+  ]});
+  useAppStore.getState().markConversationRead(77,'group');
+  expect(useAppStore.getState().chatGroups.map(group => group.unreadCount)).toEqual([2,0]);
+  expect(supabase.rpc).toHaveBeenCalledWith('mark_my_conversation_read_v1',{p_conversation_id:90});
+});
+
+
+describe('live chat delivery', () => {
+  const owner = '11111111-1111-4111-8111-111111111111';
+  const peer = '22222222-2222-4222-8222-222222222222';
+  const rows = (id: number, conversation_id: number) => ({ id, conversation_id, sender_id: peer, text: 'Delivered',
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' });
+  let receive: (payload: any) => void;
+  let status: (value: string) => void;
+  let sync: jest.SpyInstance;
+  beforeEach(async () => {
+    useAppStore.getState().resetStore();
+    jest.useFakeTimers();
+    const channel = {
+      on: jest.fn((_event, _config, cb) => { receive = cb; return channel; }),
+      subscribe: jest.fn(cb => { status = cb; return channel; }),
+    };
+    (supabase.channel as jest.Mock).mockReturnValue(channel);
+    useAppStore.setState({ session: { user: { id: owner } } as any, currentUserId: 1,
+      directConversations: [{id: 10, backendConversationId: 10, messages: [], updatedAt: 0, unreadCount: 0, userId: 2}],
+      chatGroups: [{id: 20, backendConversationId: 42, messages: [], updatedAt: 0, unreadCount: 0, name: 'Group', memberIds: [1,2], createdBy: 2}],
+    });
+    sync = jest.spyOn(useAppStore.getState(),'syncChatData').mockResolvedValue(undefined);
+    useAppStore.getState().startChatRealtime();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  afterEach(() => {
+    useAppStore.getState().stopChatRealtime();
+    sync.mockRestore();
+    jest.useRealTimers();
+  });
+  it('hydrates a burst into the direct and group threads without a manual or full inbox refresh', async () => {
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({data: [rows(71,10), rows(72,42)], error: null});
+    const event = (id: number) => receive({ new: { id, text: 'enc:v1:k2:opaque' } });
+    event(71); event(71); event(72);
+    await jest.advanceTimersByTimeAsync(65);
+    expect(supabase.rpc).toHaveBeenCalledWith('read_live_chat_messages_v1', { p_message_ids: [71,72] });
+    const state = useAppStore.getState();
+    expect(state.directConversations[0]).toMatchObject({ unreadCount: 1, messages: [{id:71,text:'Delivered'}] });
+    expect(state.chatGroups[0]).toMatchObject({ unreadCount: 1, messages: [{id:72,text:'Delivered'}] });
+    expect(sync).not.toHaveBeenCalled();
+  });
+  it('catches up on reconnect, falls back while disconnected, and stops work on blur', async () => {
+    status('CHANNEL_ERROR');
+    await jest.advanceTimersByTimeAsync(20000);
+    expect(sync).toHaveBeenCalledTimes(2);
+    status('SUBSCRIBED');
+    await jest.advanceTimersByTimeAsync(20000);
+    expect(sync).toHaveBeenCalledTimes(3);
+    useAppStore.getState().stopChatRealtime();
+    status('CLOSED');
+    receive({new:{id:72}});
+    await jest.advanceTimersByTimeAsync(20000);
+    expect(sync).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('area discovery pages', () => {
+  const row = (id: number) => ({ id, start_time: '2027-01-01T12:00:00Z', title: 'Outing', is_private: false, max_attendees: 8 });
+  it('keeps public discovery cards when the account snapshot finishes second', async () => {
+    useAppStore.setState({ session: {user: {id:'owner'}} as any, outings: [] });
+    const rpc = supabase.rpc as jest.Mock;
+    let finishSnapshot!: (response: unknown) => void;
+    const snapshot = new Promise(resolve => { finishSnapshot = resolve; });
+    rpc.mockResolvedValueOnce({data: [row(5)]}).mockReturnValueOnce(snapshot);
+    const chat = jest.spyOn(useAppStore.getState(), 'syncChatData').mockResolvedValue(undefined);
+    try {
+      const sync = useAppStore.getState().syncBackendData({ force: true });
+      await Promise.resolve();
+      expect(useAppStore.getState().outings.map(o => o.id)).toEqual([5]);
+      finishSnapshot({ data: { outings: [row(6)] } });
+      await sync;
+      expect(useAppStore.getState().outings.map(o => o.id).sort()).toEqual([5, 6]);
+    } finally {
+      chat.mockRestore();
+    }
+  });
+  it('drops a bootstrap reply captured before a committed RSVP and fetches a fresh snapshot', async () => {
+    useAppStore.setState({session:{user:{id:'owner'}}, outings:[], outingParticipants:{}});
+    let finish!: (reply: unknown) => void;
+    const delayed = new Promise(resolve => { finish=resolve; });
+    const rpc = supabase.rpc as jest.Mock;
+    rpc.mockResolvedValueOnce({data:[]}).mockReturnValueOnce(delayed);
+    const chat = jest.spyOn(useAppStore.getState(), 'syncChatData').mockResolvedValue(undefined);
+    let finishFresh!: (reply: unknown) => void;
+    const fresh = new Promise(resolve => { finishFresh=resolve; });
+    try {
+      const active = useAppStore.getState().syncBackendData({force:true});
+      const guest = useAppStore.getState().currentUserId;
+      useAppStore.setState(s => ({attendanceWriteRevision:s.attendanceWriteRevision+1, outingParticipants:{5:{[guest]:'confirmed'}}}));
+      rpc.mockResolvedValueOnce({data:[]}).mockReturnValueOnce(fresh);
+      finish({data:{outings:[],attendance:[]}});
+      await active;
+      expect(useAppStore.getState().outingParticipants[5][guest]).toBe('confirmed');
+      finishFresh({data:{outings:[row(5)],attendance:[{outing_id:5,status:'going'}]}});
+      await useAppStore.getState().syncBackendData();
+      expect(useAppStore.getState().outingParticipants[5][guest]).toBe('confirmed');
+    } finally { chat.mockRestore(); }
+  });
+  it('pages from the last displayed card and drops stale discovery-only cards on refresh', async () => {
+    const rpc = supabase.rpc as jest.Mock;
+    useAppStore.setState({ session: {user: {id:'owner'}} as any, outings: [] });
+    rpc.mockResolvedValueOnce({data: Array.from({length:25}, (_,i) => row(i+1))});
+    await useAppStore.getState().loadDiscoveryPage();
+    expect(useAppStore.getState().outings).toHaveLength(24);
+    rpc.mockResolvedValueOnce({data: [row(25)]});
+    await useAppStore.getState().loadDiscoveryPage(true);
+    expect(rpc).toHaveBeenLastCalledWith('get_area_outings_v1', {p_after:'2027-01-01T12:00:00Z', p_after_id:24});
+    expect(useAppStore.getState().outings).toHaveLength(25);
+    rpc.mockResolvedValueOnce({data: [row(2)]});
+    await useAppStore.getState().loadDiscoveryPage();
+    expect(useAppStore.getState().outings.map(o=>o.id)).toEqual([2]);
+    expect(useAppStore.getState().discoveryCursor).toBeNull();
+  });
+});
+
+
+describe('group admission', () => {
+  const lookup = supabase.rpc as jest.Mock;
+  const originalLookup = lookup.getMockImplementation();
+  const originalFrom = (supabase.from as jest.Mock).getMockImplementation();
+  afterEach(() => {
+    lookup.mockImplementation(originalLookup!);
+    (supabase.from as jest.Mock).mockImplementation(originalFrom!);
+  });
+  const insert = jest.fn();
+  const group = { id: 211, members: 2, open: true } as Group;
+  beforeEach(() => {
+    useAppStore.getState().resetStore();
+    useAppStore.setState({ groups: [group], outings: [], groupMembers: {}, currentUserId: 43, session: { user: { id: 'viewer' } } as any });
+    jest.clearAllMocks();
+    lookup.mockResolvedValue({ data: null, error: null });
+    insert.mockResolvedValue({ error: null });
+    (supabase.from as jest.Mock).mockReturnValue({ insert });
+  });
+
+  it('keeps the viewer outside after a server denial', async () => {
+    insert.mockResolvedValueOnce({ error: { code: '42501' } });
+    await expect(useAppStore.getState().joinGroup(group.id)).resolves.toBe('blocked');
+    expect(useAppStore.getState().groupMembers).toEqual({});
+    expect(useAppStore.getState().groups[0].members).toBe(2);
+  });
+
+  it('joins a standalone group after a confirmed insert', async () => {
+    await expect(useAppStore.getState().joinGroup(group.id)).resolves.toBe('joined');
+    expect(useAppStore.getState().groupMembers[group.id]).toEqual([43]);
+    await expect(useAppStore.getState().joinGroup(group.id)).resolves.toBe('already');
+    expect(useAppStore.getState().groups[0].members).toBe(3);
+  });
+
+  it('uses outing admission for a group linked to an outing', async () => {
+    useAppStore.setState({ outings: [{ id: 7, groupId: group.id } as Outing] });
+    lookup.mockResolvedValueOnce({ data: 7, error: null });
+    await expect(useAppStore.getState().joinGroup(group.id)).resolves.toEqual({ outingId: 7 });
+    expect(lookup).toHaveBeenCalledWith('get_group_outing_v1', { p_group: group.id });
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it('allows standalone membership when an unrelated outing references the same group', async () => {
+    useAppStore.setState({ outings: [{ id: 9, groupId: group.id } as Outing] });
+    await expect(useAppStore.getState().joinGroup(group.id)).resolves.toBe('joined');
+    expect(lookup).toHaveBeenCalledWith('get_group_outing_v1', { p_group: group.id });
+    expect(insert).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps access closed when the group outing lookup fails', async () => {
+    lookup.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202' } });
+    await expect(useAppStore.getState().joinGroup(group.id)).resolves.toBe('blocked');
+    expect(insert).not.toHaveBeenCalled();
+    expect(useAppStore.getState().groupMembers).toEqual({});
+  });
+
+  it('guards the signed-in account when a membership write completes late', async () => {
+    insert.mockImplementationOnce(async () => {
+      useAppStore.setState({ session: null });
+      return { error: null };
+    });
+    await expect(useAppStore.getState().joinGroup(group.id)).resolves.toBe('blocked');
+    expect(useAppStore.getState().groupMembers).toEqual({});
   });
 });

@@ -1,3 +1,4 @@
+import { Platform, PermissionsAndroid } from 'react-native';
 import {
   checkLocationPermissionSilent,
   requestLocationPermissionOS,
@@ -20,6 +21,7 @@ interface GeoPosition {
   };
 }
 
+// ── Location cache ──────────────────────────────────
 let cachedLocation: ResolvedLocation | null = null;
 let cachedAt = 0;
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -42,62 +44,54 @@ export function clearLocationCache(): void {
   cachedAt = 0;
 }
 
-function getCurrentPosition(): Promise<GeoPosition> {
-  return new Promise((resolve, reject) => {
-    try {
-      // Lazy-load to avoid app startup/runtime crashes when native module linkage is missing.
-      const module = require('@react-native-community/geolocation');
-      const Geolocation = module?.default ?? module;
-      if (Geolocation?.getCurrentPosition) {
-        Geolocation.getCurrentPosition(
-          resolve,
-          reject,
-          {
-            enableHighAccuracy: true,
-            timeout: 15000,
-            maximumAge: 10000,
-          },
-        );
-        return;
-      }
-    } catch {
-    }
-
-    const fallback = (globalThis as any)?.navigator?.geolocation;
-    if (fallback?.getCurrentPosition) {
-      fallback.getCurrentPosition(
-        resolve,
-        reject,
-        {
-          enableHighAccuracy: true,
-          timeout: 15000,
-          maximumAge: 10000,
-        },
-      );
-      return;
-    }
-
-    reject(new Error('Geolocation module unavailable. Rebuild app after native dependency install.'));
+// ── GPS ─────────────────────────────────────────────
+async function getCurrentPosition(): Promise<GeoPosition> {
+  const { default: geolocation } = require('@react-native-community/geolocation') as typeof import('@react-native-community/geolocation');
+  const precise = Platform.OS !== 'android'
+    || await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
+  if (Platform.OS === 'android') {
+    // The permission gate already handled fine/coarse permission.
+    geolocation.setRNConfiguration({ skipPermissionRequests: true, locationProvider: 'android' });
+  }
+  const read = (highAccuracy: boolean) => new Promise<GeoPosition>((resolve, reject) => {
+    const timeout = highAccuracy ? 6500 : 2500;
+    const timer = setTimeout(() => reject(new Error('Location timed out. Check that device location is switched on, then retry.')), timeout + 500);
+    geolocation.getCurrentPosition(
+      position => { clearTimeout(timer); resolve(position); },
+      error => { clearTimeout(timer); reject(error); },
+      { enableHighAccuracy: highAccuracy, timeout, maximumAge: highAccuracy ? 60_000 : 120_000 },
+    );
   });
+  try { return await read(false); }
+  catch (error) {
+    if (!precise || (error as { code?: number }).code === 1) throw error;
+    return read(true);
+  }
+}
+
+export async function getCurrentCoordinates(): Promise<Coordinates> {
+  const { coords } = await getCurrentPosition();
+  return { latitude: coords.latitude, longitude: coords.longitude };
 }
 
 async function reverseGeocode(latitude: number, longitude: number): Promise<string> {
   const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(latitude))}&lon=${encodeURIComponent(String(longitude))}&zoom=10&addressdetails=1`;
-  const response = await fetch(url, {
-    headers: {
-      Accept: 'application/json',
-      'User-Agent': 'Outing-App/1.0 (https://outing.app)',
-    },
-  });
-
-  if (!response.ok) {
-    throw new Error('Failed to resolve city from coordinates.');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1800);
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json', 'User-Agent': 'Outing-App/1.0 (https://outing.app)' },
+    });
+    if (!response.ok) throw new Error('Failed to resolve city from coordinates.');
+    const { address = {} } = await response.json();
+    return address.city || address.town || address.village || address.state_district || address.state || '';
+  } finally {
+    clearTimeout(timer);
   }
-
-  const payload = await response.json();
-  const address = payload?.address || {};
-  return address.city || address.town || address.village || address.state_district || address.state || '';
 }
+
+// ── Public API ──────────────────────────────────────
 
 /**
  * Gets the current location using GPS + reverse geocoding.
@@ -107,18 +101,24 @@ async function reverseGeocode(latitude: number, longitude: number): Promise<stri
  * IMPORTANT: This function assumes the OS permission is already granted.
  * The PermissionGate UI flow should be handled before calling this.
  */
-export async function getResolvedCurrentLocation(fallbackCity?: string): Promise<ResolvedLocation> {
+export async function getResolvedCurrentLocation(fallbackCity?: string, onCoordinates?: (fix: Coordinates) => void): Promise<ResolvedLocation> {
+  // Return cache if fresh
   const cached = getCachedLocation();
-  if (cached) return cached;
+  if (cached) {
+    onCoordinates?.(cached);
+    return cached;
+  }
 
   const position = await getCurrentPosition();
   const latitude = position.coords.latitude;
   const longitude = position.coords.longitude;
+  onCoordinates?.({ latitude, longitude });
 
   let city = '';
   try {
     city = await reverseGeocode(latitude, longitude);
   } catch {
+    // Use the profile's saved city as fallback
     city = fallbackCity || '';
   }
 

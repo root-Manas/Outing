@@ -1,6 +1,7 @@
 import { supabase } from './supabaseClient';
 import { SUPABASE_ANON_KEY } from '@env';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { NativeModules } from 'react-native';
 import { getFreshAccessToken, refreshSessionSingleFlight } from './supabaseRequest';
 
 export interface UploadResult {
@@ -27,6 +28,7 @@ interface PendingUploadItem {
   fileName?: string;
   mimeType?: string;
   createdAt: number;
+  uploadedUrl?: string;
 }
 
 const PENDING_UPLOADS_KEY = '@outing.pending_uploads.v1';
@@ -54,9 +56,21 @@ function mutateQueue(change: (items: PendingUploadItem[]) => PendingUploadItem[]
 export const discardQueuedAvatar = (owner: string) =>
   mutateQueue(items => items.filter(item => item.userId !== owner || item.target !== 'avatar'));
 
+const queueListeners = new Set<(owner: string) => void>();
+export function onUploadQueued(listener: (owner: string) => void) {
+  queueListeners.add(listener);
+  return () => { queueListeners.delete(listener); };
+}
+
+export async function hasPendingUploads(owner: string) {
+  await queueWrite;
+  return (await loadPendingUploads()).some(item => item.userId === owner);
+}
+
 export const enqueuePendingUpload = async (entry: Omit<PendingUploadItem, 'id' | 'createdAt'>) => {
   const item = { ...entry, id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, createdAt: Date.now() };
   await mutateQueue(items => [...items.filter(prior => prior.userId !== item.userId || prior.target !== item.target), item]);
+  queueListeners.forEach(listener => listener(entry.userId));
 };
 
 export const flushPendingUploads = async (handlers: {
@@ -69,12 +83,20 @@ export const flushPendingUploads = async (handlers: {
     const items = await loadPendingUploads();
     for (const item of items) {
       if (item.userId !== handlers.currentUserId) continue;
-      const result = await uploadMedia(item.uri, undefined, 'avatars', item);
-      // Retain failed items and preserve order so older photos cannot overwrite later ones.
-      if (!result.success || !result.url) break;
+      let url = item.uploadedUrl;
+      if (!url) {
+        const result = await uploadMedia(item.uri, undefined, 'avatars', item);
+        if (!result.success || !result.url) break;
+        url = result.url;
+        // Persist the successful transfer before the separate profile write. A retry
+        // can now finish the write even when the original picker file has expired.
+        await mutateQueue(current => current.map(candidate =>
+          candidate.id === item.id ? { ...candidate, uploadedUrl: result.url } : candidate));
+      }
+      const uploadedUrl = url;
       await mutateQueue(async current => {
         if (!current.some(candidate => candidate.id === item.id)) return current;
-        if (!await handlers.onAvatarUploaded(result.url)) return current;
+        if (!await handlers.onAvatarUploaded(uploadedUrl)) return current;
         return current.filter(candidate => candidate.id !== item.id);
       });
     }
@@ -89,7 +111,7 @@ export const flushPendingUploads = async (handlers: {
   }
 };
 
-async function createSignedUploadUrl(payload: { fileName: string; fileType: string; folder: string }) {
+async function createSignedUploadUrl(payload: { fileName: string; fileType: string; folder: string; preview?: boolean }) {
   let token = await getFreshAccessToken();
   if (!token) return { data: null as any, error: 'missing_auth_session', status: 401 };
 
@@ -146,6 +168,46 @@ async function createSignedUploadUrl(payload: { fileName: string; fileType: stri
   return { data: result.body, error: null, status: 200 };
 }
 
+interface FileUploadRequest {
+  url: string;
+  uri: string;
+  contentType: string;
+  method?: 'PUT' | 'POST';
+  headers?: Record<string, string>;
+  onProgress?: (progress: UploadProgress) => void;
+}
+
+// React Native's networking layer accepts {uri} as a binary request body on both
+// platforms. Android streams directly from the file/content provider.
+export async function uploadFileRequest({ url, uri, contentType, method = 'PUT', headers, onProgress }: FileUploadRequest): Promise<void> {
+  const localUri = uri.startsWith('/') ? `file://${uri}` : uri;
+  let blob: (Blob & { close?: () => void }) | undefined;
+  try {
+    if (!/^(file|content):\/\//i.test(localUri)) {
+      // Keep compatibility with data/blob and other picker URI representations.
+      blob = await (await fetch(localUri)).blob();
+    }
+    await new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open(method, url);
+      xhr.setRequestHeader('Content-Type', contentType);
+      for (const [name, value] of Object.entries(headers ?? {})) xhr.setRequestHeader(name, value);
+      if (onProgress) xhr.upload.onprogress = event => {
+        if (event.lengthComputable && event.total > 0) {
+          onProgress({ loaded: event.loaded, total: event.total, percent: Math.round(event.loaded / event.total * 100) });
+        }
+      };
+      xhr.onload = () => xhr.status >= 200 && xhr.status < 300
+        ? resolve() : reject(new Error(`upload_status_${xhr.status}`));
+      xhr.onerror = xhr.ontimeout = xhr.onabort = () => reject(new Error('upload_network_error'));
+      // DOM typings omit React Native's native file URI body.
+      xhr.send(blob ?? { uri: localUri } as unknown as Parameters<XMLHttpRequest['send']>[0]);
+    });
+  } finally {
+    blob?.close?.();
+  }
+}
+
 /**
  * Uploads media using the Supabase generate-upload-url Edge Function.
  * Returns the public CDN URL after a successful PUT to Cloudflare R2.
@@ -154,17 +216,26 @@ export async function uploadMedia(
   uri: string,
   onProgress?: (progress: UploadProgress) => void,
   folder: string = 'posts',
-  fileMeta?: { fileName?: string; mimeType?: string }
+  fileMeta?: { fileName?: string; mimeType?: string; userId?: string; feedPreview?: boolean }
 ): Promise<UploadResult> {
+  let preparedAvatar: string | undefined;
+  let previewUri: string | undefined;
   try {
-    const fileName = fileMeta?.fileName || uri.split('/').pop() || `media-${Date.now()}.jpg`;
+    const isAvatar = folder === 'avatars';
+    const fileName = isAvatar ? 'avatar.jpg' : fileMeta?.fileName || uri.split('/').pop() || `media-${Date.now()}.jpg`;
     const inferredFileType = fileName.toLowerCase().endsWith('.mp4') || fileName.toLowerCase().endsWith('.mov')
       ? 'video/mp4'
       : 'image/jpeg';
-    const fileType = fileMeta?.mimeType || inferredFileType;
+    const fileType = isAvatar ? 'image/jpeg' : fileMeta?.mimeType || inferredFileType;
 
-    // 1. Get pre-signed URL from Edge Function
-    const { data, error, status } = await createSignedUploadUrl({ fileName, fileType, folder });
+    if (folder === 'posts' && fileMeta?.feedPreview && fileMeta.userId) {
+      try {
+        previewUri = await NativeModules.OutingPostMedia.preview(uri, fileType === 'video/mp4' ? 'video' : 'image');
+      } catch {
+        // Some platform codecs cannot extract a poster. Keep the original playable.
+      }
+    }
+    const { data, error, status } = await createSignedUploadUrl({ fileName, fileType, folder, ...(previewUri ? { preview: true } : {}) });
 
     if (error || !data) {
       const raw = error || 'Failed to generate upload URL';
@@ -184,65 +255,34 @@ export async function uploadMedia(
       return { success: false, url: '', error: 'We could not prepare your upload right now. Please try again.', debugError: raw, code: 'UPLOAD_PREPARE_FAILED' };
     }
 
-    const { signedUrl, publicUrl } = data;
-
-    const uploadViaXhr = (payload: any, attempt: string) =>
-      new Promise<UploadResult>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('PUT', signedUrl);
-        xhr.setRequestHeader('Content-Type', fileType);
-
-        xhr.upload.onprogress = (event) => {
-          if (event.lengthComputable) {
-            const loaded = event.loaded;
-            const total = event.total;
-            onProgress?.({ loaded, total, percent: Math.round((loaded / total) * 100) });
-          }
-        };
-
-        xhr.onload = () => {
-          if (xhr.status === 200 || xhr.status === 201 || xhr.status === 204) {
-            resolve({ success: true, url: publicUrl });
-          } else {
-            reject(new Error(`r2_upload_status_${xhr.status}_${attempt}`));
-          }
-        };
-        xhr.onerror = () => reject(new Error(`r2_upload_network_error_${attempt}`));
-        xhr.send(payload);
-      });
-
-    let blob: Blob | null = null;
-    try {
-      const response = await fetch(uri);
-      blob = await response.blob();
-    } catch {
-      blob = null;
+    const { signedUrl, publicUrl, key } = data;
+    if (typeof signedUrl !== 'string' || !signedUrl || typeof publicUrl !== 'string' || !publicUrl) {
+      return { success: false, url: '', error: 'Could not prepare the upload.', code: 'UPLOAD_PREPARE_FAILED' };
     }
-
-    if (blob) {
-      try {
-        return await uploadViaXhr(blob, 'blob');
-      } catch {
-        // Fallback to file URI payload below for Android/content URI compatibility.
-      }
+    if (fileMeta?.userId && (typeof key !== 'string' || !key.startsWith(`${folder}/${fileMeta.userId}/`))) {
+      return { success: false, url: '', error: 'Your account changed. Please try again.', code: 'SESSION_EXPIRED' };
     }
-
-    return await uploadViaXhr(
-      {
-        uri,
-        type: fileType,
-        name: fileName,
-      } as any,
-      'file',
-    );
+    if (isAvatar) {
+      const prepared: string = await NativeModules.OutingPostMedia.prepare(uri, 'image', 'Original');
+      preparedAvatar = prepared;
+      uri = prepared;
+    }
+    if (previewUri && data.previewSignedUrl) {
+      await uploadFileRequest({ url: data.previewSignedUrl, uri: previewUri, contentType: 'image/jpeg' });
+    }
+    await uploadFileRequest({ url: signedUrl, uri, contentType: fileType, onProgress });
+    return { success: true, url: publicUrl };
   } catch (error: any) {
     const raw = String(error?.message || 'unknown_upload_error');
-    if (raw.includes('Network request failed') || raw.includes('r2_upload_network_error')) {
+    if (raw.includes('Network request failed') || raw.includes('upload_network_error')) {
       return { success: false, url: '', error: 'Upload failed due to a network issue. Please try again.', debugError: raw, code: 'UPLOAD_NETWORK_FAILED' };
     }
-    if (raw.includes('r2_upload_status_')) {
+    if (raw.includes('upload_status_')) {
       return { success: false, url: '', error: 'Upload could not be completed. Please retry in a moment.', debugError: raw, code: 'UPLOAD_STATUS_FAILED' };
     }
     return { success: false, url: '', error: 'We could not upload your media right now. Please try again.', debugError: raw, code: 'UPLOAD_UNKNOWN' };
+  } finally {
+    if (preparedAvatar) NativeModules.OutingPostMedia.discard(preparedAvatar);
+    if (previewUri) NativeModules.OutingPostMedia.discard(previewUri);
   }
 }

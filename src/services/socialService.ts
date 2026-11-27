@@ -4,7 +4,19 @@ import { supabase } from './supabaseClient';
 export type SocialAction = 'follow' | 'unfollow' | 'block' | 'unblock';
 let revision = 0;
 
-export async function refreshRelationships(owner: string) {
+let inFlight: { owner: string; request: Promise<string[] | undefined> } | undefined;
+
+export function refreshRelationships(owner: string) {
+  if (inFlight?.owner === owner) return inFlight.request;
+  const request = readRelationships(owner).finally(() => {
+    if (inFlight?.request === request) inFlight = undefined;
+  });
+  inFlight = { owner, request };
+  return request;
+}
+
+async function readRelationships(owner: string) {
+  if (useAppStore.getState().session?.user?.id !== owner) return;
   const request = ++revision;
   const [follows, blocks] = await Promise.all([
     supabase.from('follows').select('follower_id,following_id,status').or(`follower_id.eq.${owner},following_id.eq.${owner}`),

@@ -1,0 +1,6 @@
+{
+  "env": { "es2022": true, "worker": true },
+  "parserOptions": { "ecmaVersion": 2022, "sourceType": "module" },
+  "globals": { "WebSocketPair": "readonly" },
+  "overrides": [{ "files": ["test/*.cjs"], "env": { "node": true }, "parserOptions": { "sourceType": "script" } }]
+}

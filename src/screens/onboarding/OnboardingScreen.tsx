@@ -1,14 +1,14 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { View, Text, ScrollView, Pressable, Animated } from 'react-native';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { View, ScrollView, Pressable, Linking, BackHandler } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { NeoBtn } from '../../components/NeoBtn';
 import { ActivityBubblePicker } from '../../components/ActivityBubblePicker';
 import { NeoInput } from '../../components/NeoInput';
 import { Syne, Sans } from '../../components/Wordmark';
 import { SLabel } from '../../components/SLabel';
-import { PermissionGate } from '../../components/PermissionGate';
 import { useAppStore } from '../../store/appStore';
-import { saveProfileEdits } from '../../services/profileService';
+import { writeProfileEdits } from '../../services/profileService';
+import { PasswordRecoveryScreen } from './PasswordRecoveryScreen';
 import { Validation } from '../../services/validation';
 import { getResolvedCurrentLocation, checkLocationPermissionSilent } from '../../services/locationService';
 import { requestLocationPermissionOS } from '../../services/permissionService';
@@ -33,55 +33,10 @@ const COUNTRY_OPTIONS: CountryOption[] = getCountries()
   }))
   .sort((a: CountryOption, b: CountryOption) => a.label.localeCompare(b.label));
 
-function AllSetScreen({ onDone }: { onDone: () => void }) {
-  const { t } = useTheme();
-  const [phase, setPhase] = useState(0);
-  const fadeAnim = useRef(new Animated.Value(0)).current;
-  const scaleAnim = useRef(new Animated.Value(0.82)).current;
-
-  useEffect(() => {
-    const timers = [
-      setTimeout(() => setPhase(1), 200),
-      setTimeout(() => setPhase(2), 900),
-      setTimeout(() => setPhase(3), 1700),
-      setTimeout(onDone, 3900),
-    ];
-    return () => timers.forEach(clearTimeout);
-  }, [onDone]);
-
-  useEffect(() => {
-    if (phase >= 1) {
-      Animated.parallel([
-        Animated.spring(scaleAnim, { toValue: 1, friction: 5, useNativeDriver: true }),
-        Animated.timing(fadeAnim, { toValue: 1, duration: 500, useNativeDriver: true }),
-      ]).start();
-    }
-  }, [fadeAnim, phase, scaleAnim]);
-
-  return (
-    <View style={{ flex: 1, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center' }}>
-      {phase >= 1 && (
-        <Animated.View style={{ transform: [{ scale: scaleAnim }], opacity: fadeAnim, marginBottom: 20 }}>
-          <Syne size={70} style={{ color: t.text, fontFamily: 'Syne_0' }}>Outing.</Syne>
-        </Animated.View>
-      )}
-      {phase >= 2 && (
-        <Sans size={22} weight="400" color={t.textMute}>Let's get you going 😉</Sans>
-      )}
-      {phase >= 3 && (
-        <View style={{ marginTop: 14, alignItems: 'center' }}>
-          <View style={{ width: 40, height: 2, backgroundColor: t.border, marginBottom: 10 }} />
-          <Sans size={13} color={t.textDim}>Your tribe is out there.</Sans>
-        </View>
-      )}
-    </View>
-  );
-}
-
 export function OnboardingScreen() {
   const { t } = useTheme();
   const [step, setStep] = useState(0);
-  const [, setMode] = useState<'signup' | 'login'>('signup');
+  const [recoveringPassword, setRecoveringPassword] = useState(false);
   const [form, setForm] = useState({
     firstName: '', lastName: '', username: '', email: '', password: '', mobile: '',
     countryCode: 'IN',
@@ -92,29 +47,42 @@ export function OnboardingScreen() {
     activities: [] as string[], radius: 10,
   });
 
-  const [allSet, setAllSet] = useState(false);
+  const [usernameFeedback, setUsernameFeedback] = useState<{ value: string; available: boolean } | null>(null);
+  const [recoverContact, setRecoverContact] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [isCheckingUsername, setIsCheckingUsername] = useState(false);
   const [isResolvingLocation, setIsResolvingLocation] = useState(false);
   const [countryDropdownOpen, setCountryDropdownOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [locationError, setLocationError] = useState<string | null>(null);
-  const [locationGateVisible, setLocationGateVisible] = useState(false);
+  const locating = useRef(false);
+  const locationResult = useRef<ReturnType<typeof getResolvedCurrentLocation> | null>(null);
   const [locationGateSettings, setLocationGateSettings] = useState(false);
 
   const signUpWithEmailPassword = useAppStore((s) => s.signUpWithEmailPassword);
   const signInWithEmailPassword = useAppStore((s) => s.signInWithEmailPassword);
-  const setUsername = useAppStore((s) => s.setUsername);
+  const isUsernameAvailable = useAppStore((s) => s.isUsernameAvailable);
   const getProfile = useAppStore((s) => s.getProfile);
   const setOnboardingComplete = useAppStore((s) => s.setOnboardingComplete);
-  const shouldShowPermissionPrompt = useAppStore((s) => s.shouldShowPermissionPrompt);
   const setPermissionGranted = useAppStore((s) => s.setPermissionGranted);
   const setPermissionDenied = useAppStore((s) => s.setPermissionDenied);
-  const profileCity = useAppStore((s) => s.profile.city);
 
   const set = (k: string, v: any) => setForm((f) => ({ ...f, [k]: v }));
   const next = () => { setError(null); setStep((s) => s + 1); };
-  const back = () => setStep((s) => Math.max(0, s - 1));
+  const back = useCallback(() => {
+    setError(null);
+    setStep(s => s === 99 ? 0 : s === 3 && useAppStore.getState().session ? 99 : Math.max(0, s - 1));
+  }, []);
+
+  useEffect(() => {
+    if (!step || recoveringPassword) return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (countryDropdownOpen) setCountryDropdownOpen(false);
+      else if (!isSending && !isCheckingUsername) back();
+      return true;
+    });
+    return () => listener.remove();
+  }, [back, countryDropdownOpen, isCheckingUsername, isSending, recoveringPassword, step]);
 
   const toggleAct = (id: string) =>
     set('activities', form.activities.includes(id) ? form.activities.filter((x) => x !== id) : [...form.activities, id]);
@@ -125,78 +93,53 @@ export function OnboardingScreen() {
     : null;
   const isSignupPhoneValid = !!parsedSignupPhone?.isValid();
 
-  const getResumeStepFromProfile = () => {
+  const getResumeStepFromProfile = useCallback(() => {
     const profile = getProfile();
-    const hasIdentity = !!profile.username && typeof profile.age === 'number' && !!profile.gender;
-    const hasLocation = !!profile.city && profile.city.trim().length >= 2;
+    const hasIdentity = !!profile.mobile && !!profile.username && typeof profile.age === 'number' && !!profile.gender;
+    const hasLocation = (Number.isFinite(profile.latitude) && Number.isFinite(profile.longitude)) || !!profile.city?.trim();
     const hasInterests = (profile.activities || []).length > 0;
     if (!hasIdentity) return 3;
     if (!hasLocation) return 4;
     if (!hasInterests) return 5;
     return null;
-  };
+  }, [getProfile]);
 
-  const fetchGpsLocation = useCallback(async () => {
+  const locate = useCallback(async (requestPermission: boolean) => {
+    if (locating.current) return;
+    locating.current = true;
     setIsResolvingLocation(true);
     setLocationError(null);
     try {
-      const resolved = await getResolvedCurrentLocation(profileCity);
-      setForm((prev) => ({
-        ...prev,
-        city: resolved.city || prev.city,
-        latitude: resolved.latitude,
-        longitude: resolved.longitude,
-      }));
-    } catch (e: any) {
-      setLocationError(e?.message || 'Unable to fetch GPS location.');
+      let status = await checkLocationPermissionSilent();
+      if (status !== 'granted' && requestPermission) status = await requestLocationPermissionOS();
+      if (status !== 'granted') {
+        setLocationGateSettings(status === 'blocked');
+        if (requestPermission) {
+          setPermissionDenied('location');
+          setLocationError('Allow location access to continue.');
+        }
+        return;
+      }
+      setPermissionGranted('location');
+      setLocationGateSettings(false);
+      locationResult.current = getResolvedCurrentLocation(undefined, coords => {
+        setForm(prev => ({ ...prev, city: '', ...coords }));
+      });
+      const fix = await locationResult.current;
+      setForm(prev => ({ ...prev, ...fix }));
+    } catch {
+      setLocationError('No location fix yet. Check that device location is on and retry.');
     } finally {
+      locating.current = false;
       setIsResolvingLocation(false);
     }
-  }, [profileCity]);
-
-  const handleLocationPermissionFlow = useCallback(async () => {
-    // 1. Check if OS permission is already granted (silent)
-    const currentStatus = await checkLocationPermissionSilent();
-    if (currentStatus === 'granted') {
-      setPermissionGranted('location');
-      await fetchGpsLocation();
-      return;
-    }
-    // 2. Check if we should show our pre-prompt gate
-    if (shouldShowPermissionPrompt('location')) {
-      setLocationGateSettings(false);
-      setLocationGateVisible(true);
-      return;
-    }
-    // 3. Cooldown not expired — just let the user type manually
-  }, [fetchGpsLocation, setPermissionGranted, shouldShowPermissionPrompt]);
-
-  const handleLocationGateAllow = async () => {
-    setLocationGateVisible(false);
-    const result = await requestLocationPermissionOS();
-    if (result === 'granted') {
-      setPermissionGranted('location');
-      await fetchGpsLocation();
-    } else if (result === 'blocked') {
-      setPermissionDenied('location');
-      setLocationGateSettings(true);
-      setLocationGateVisible(true);
-    } else {
-      setPermissionDenied('location');
-    }
-  };
-
-  const handleLocationGateDeny = () => {
-    setLocationGateVisible(false);
-    setPermissionDenied('location');
-  };
+  }, [setPermissionGranted, setPermissionDenied]);
 
   useEffect(() => {
-    if (step === 4 && (form.latitude == null || form.longitude == null)) {
-      void handleLocationPermissionFlow();
-    }
-  }, [step, form.latitude, form.longitude, handleLocationPermissionFlow]);
+    if (step === 4 && form.latitude == null) void locate(false);
+  }, [step, form.latitude, locate]);
 
+  /* ── Auth handlers ─────────────────────────────── */
   const handleSignUp = async () => {
     const vEmail = Validation.email(form.email);
     const vPass = Validation.password(form.password);
@@ -216,9 +159,9 @@ export function OnboardingScreen() {
 
     setIsSending(true);
     setError(null);
-    const { error: signUpErr, errorCode: signUpCode } = await signUpWithEmailPassword({
+    const { error: signUpErr, errorCode: signUpCode, signedIn } = await signUpWithEmailPassword({
       firstName: form.firstName, lastName: form.lastName,
-      email: form.email, password: form.password,
+      email: form.email, password: form.password, mobile: parsedSignupPhone!.number,
     });
     if (signUpErr) {
       setIsSending(false);
@@ -231,27 +174,14 @@ export function OnboardingScreen() {
       return;
     }
 
-    const { error: signInErr, errorCode } = await signInWithEmailPassword(form.email, form.password);
     setIsSending(false);
-    if (signInErr) {
-      if (errorCode === 'EMAIL_NOT_CONFIRMED') setStep(99);
-      setError(signInErr);
-      return;
+    if (!signedIn) {
+      setStep(99);
+      setError('Check your email for a confirmation link, then log in.');
     }
-    next();
   };
 
-  const handleLogin = async () => {
-    const vEmail = Validation.email(form.email);
-    if (!vEmail.isValid) { setError(vEmail.error); return; }
-    if (!form.password) { setError('Enter your password.'); return; }
-
-    setIsSending(true);
-    setError(null);
-    const { error: signInErr } = await signInWithEmailPassword(form.email, form.password);
-    setIsSending(false);
-    if (signInErr) { setError(signInErr); return; }
-
+  const resumeProfile = useCallback(() => {
     const resumeStep = getResumeStepFromProfile();
     if (resumeStep === null) {
       setOnboardingComplete(true);
@@ -260,6 +190,7 @@ export function OnboardingScreen() {
 
     setOnboardingComplete(false);
     const profile = getProfile();
+    setRecoverContact(!profile.mobile);
     const parsedProfilePhone = profile.mobile ? parsePhoneNumberFromString(profile.mobile) : null;
     setForm((prev) => ({
       ...prev,
@@ -271,55 +202,104 @@ export function OnboardingScreen() {
       age: typeof profile.age === 'number' ? String(profile.age) : prev.age,
       gender: profile.gender || prev.gender,
       city: profile.city || prev.city,
-      activities: profile.activities?.length ? profile.activities : prev.activities,
+      activities: profile.activities,
     }));
     setStep(resumeStep);
+  }, [getProfile, getResumeStepFromProfile, setOnboardingComplete]);
+
+  const restoringOwner = useRef(useAppStore.getState().session?.user.id);
+  useEffect(() => {
+    if (restoringOwner.current && restoringOwner.current === useAppStore.getState().session?.user.id) {
+      restoringOwner.current = undefined;
+      resumeProfile();
+    }
+  }, [resumeProfile]);
+
+  const handleLogin = async () => {
+    const vEmail = Validation.email(form.email);
+    if (!vEmail.isValid) { setError(vEmail.error); return; }
+    if (!form.password) { setError('Enter your password.'); return; }
+
+    setIsSending(true);
+    setError(null);
+    const { error: signInErr } = await signInWithEmailPassword(form.email, form.password);
+    setIsSending(false);
+    if (signInErr) setError(signInErr);
   };
+
+  useEffect(() => {
+    const username = form.username;
+    if (step !== 3 || !/^[a-z0-9_]{3,20}$/.test(username)) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      void isUsernameAvailable(username).then(({ available, error: lookupError }) => {
+        if (active && !lookupError) setUsernameFeedback({ value: username, available });
+      }).catch(() => {});
+    }, 400);
+    return () => { active = false; clearTimeout(timer); };
+  }, [form.username, step, isUsernameAvailable]);
 
   const handleIdentityContinue = async () => {
     const vAge = Validation.age(form.age);
     if (!vAge.isValid) { setError(vAge.error); return; }
+    if (recoverContact && !isSignupPhoneValid) { setError("Enter a valid phone number including your country code."); return; }
 
     setIsCheckingUsername(true);
-    const { error: uError } = await setUsername(form.username);
+    const uError = await writeProfileEdits(useAppStore.getState().session?.user?.id || '', {
+      username: form.username, age: Number(form.age), gender: form.gender,
+      ...(parsedSignupPhone?.number ? { mobile: parsedSignupPhone.number } : {}),
+    });
     setIsCheckingUsername(false);
 
     if (uError) { setError(uError); return; }
     next();
   };
 
-  const finish = useCallback(() => setOnboardingComplete(true), [setOnboardingComplete]);
+  const saveLocation = async () => {
+    if (isSending || !Number.isFinite(form.latitude) || !Number.isFinite(form.longitude)) return;
+    const owner = useAppStore.getState().session?.user?.id || '';
+    const lookup = locationResult.current;
+    setIsSending(true);
+    const saveError = await writeProfileEdits(owner, {
+      ...(form.city ? { city: form.city.trim() } : {}), latitude: form.latitude, longitude: form.longitude,
+    });
+    setIsSending(false);
+    if (saveError) setError(saveError);
+    else {
+      next();
+      // A city name can arrive after Continue, especially on a slow connection.
+      if (!form.city && lookup) void lookup.then(fix => {
+        const { profile, session } = useAppStore.getState();
+        if (fix.city && session?.user.id === owner && profile.latitude === fix.latitude && profile.longitude === fix.longitude) {
+          return writeProfileEdits(owner, { city: fix.city });
+        }
+      }).catch(() => {});
+    }
+  };
   const saveInterests = async () => {
     const owner = useAppStore.getState().session?.user?.id;
     if (!owner || isSending) return;
     setError(null);
     setIsSending(true);
-    const saved = await saveProfileEdits(owner, {
-      name: [form.firstName, form.lastName].join(' ').trim(),
-      firstName: form.firstName, lastName: form.lastName, username: form.username.toLowerCase(),
-      initials: (form.firstName.charAt(0) + form.lastName.charAt(0)).toUpperCase(),
-      mobile: parsedSignupPhone?.number || form.mobile, age: Number(form.age), gender: form.gender,
-      email: form.email, city: form.city.trim(), latitude: form.latitude, longitude: form.longitude,
-      activities: form.activities, discover: form.discover, radius: form.radius,
-    });
+    const saveError = await writeProfileEdits(owner, { activities: form.activities });
     setIsSending(false);
-    if (saved) setAllSet(true);
-    else setError('Your profile could not be saved. Check your connection and try again.');
+    if (saveError) setError(saveError);
+    else setOnboardingComplete(true);
   };
 
-  if (allSet) return <AllSetScreen onDone={finish} />;
-
+  /* ── Error banner ──────────────────────────────── */
   const errorBanner = error ? (
     <View style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.danger, padding: 12, marginBottom: 16 }}>
       <Sans size={12} weight="600" color={t.danger}>{error}</Sans>
     </View>
   ) : null;
 
+  /* ── Progress bar (signup only, steps 1+) ─────── */
   const TOTAL = 5;
   const progressBar = (
     <View style={{ paddingHorizontal: 18, paddingVertical: 12, backgroundColor: t.bg, borderBottomWidth: 2, borderBottomColor: t.border, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <Pressable onPress={back} style={{ backgroundColor: 'transparent', borderWidth: 2, borderColor: t.border, width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ color: t.text, fontSize: 15 }}>←</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={5} disabled={isSending || isCheckingUsername} onPress={back} style={{ backgroundColor: 'transparent', borderWidth: 2, borderColor: t.border, width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ width: 10, height: 10, marginLeft: 4, borderLeftWidth: 2, borderBottomWidth: 2, borderColor: t.text, transform: [{ rotate: '45deg' }] }} />
       </Pressable>
       <View style={{ flex: 1, height: 2, backgroundColor: t.border }}>
         <View style={{ width: `${(step / TOTAL) * 100}%`, height: '100%', backgroundColor: t.text }} />
@@ -328,16 +308,19 @@ export function OnboardingScreen() {
     </View>
   );
 
+  /* ═══════════════════════════════════════════════════════════════ */
+  /*  STEP 0: Splash                                                */
+  /* ═══════════════════════════════════════════════════════════════ */
   const renderSplash = () => (
     <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 48 }}>
       <Syne size={64} style={{ color: t.text, marginBottom: 16 }}>Outing.</Syne>
       <View style={{ width: 56, height: 3, backgroundColor: t.text, marginBottom: 24 }} />
       <Sans size={17} weight="400" color={t.textMute} style={{ lineHeight: 30, marginBottom: 48 }}>
-        Discover people nearby who share your passion for sport, movement & the outdoors.
+        One more for badminton? A walk before work? Find your people and make a plan nearby.
       </Sans>
-      <NeoBtn full onPress={() => { setMode('signup'); next(); }}>Get Started</NeoBtn>
+      <NeoBtn full onPress={() => { next(); }}>Get Started</NeoBtn>
       <View style={{ height: 14 }} />
-      <Pressable onPress={() => { setMode('login'); setStep(99); }} style={{ alignItems: 'center', paddingVertical: 8 }}>
+      <Pressable onPress={() => { setStep(99); }} style={{ alignItems: 'center', paddingVertical: 8 }}>
         <Sans size={14} weight="700" color={t.text}>Already have an account? Log in</Sans>
       </Pressable>
       <View style={{ marginTop: 18 }}>
@@ -346,6 +329,9 @@ export function OnboardingScreen() {
     </View>
   );
 
+  /* ═══════════════════════════════════════════════════════════════ */
+  /*  LOGIN SCREEN (step 99)                                        */
+  /* ═══════════════════════════════════════════════════════════════ */
   const renderLogin = () => {
     const vEmail = Validation.email(form.email);
     return (
@@ -362,13 +348,19 @@ export function OnboardingScreen() {
         <NeoInput value={form.email} onChangeText={(v) => set('email', v.toLowerCase().trim())} placeholder="Email address" keyboardType="email-address" autoCapitalize="none" />
         <View style={{ height: 14 }} />
         <NeoInput value={form.password} onChangeText={(v) => set('password', v)} placeholder="Password" secureTextEntry />
-        <View style={{ height: 24 }} />
+        <Pressable accessibilityRole="button" disabled={isSending} onPress={() => {
+          setError(null);
+          set('password', '');
+          setRecoveringPassword(true);
+        }} style={{ alignSelf: 'flex-end', paddingVertical: 12 }}>
+          <Sans size={14} weight="700" color={t.text}>Forgot password?</Sans>
+        </Pressable>
         <NeoBtn full onPress={handleLogin} disabled={!vEmail.isValid || !form.password || isSending}>
           {isSending ? 'Signing in...' : 'Log In'}
         </NeoBtn>
 
         <View style={{ marginTop: 20, alignItems: 'center' }}>
-          <Pressable onPress={() => { setMode('signup'); setStep(1); setError(null); }}>
+          <Pressable onPress={() => { setStep(1); setError(null); }}>
             <Sans size={13} color={t.textMute}>Don't have an account? <Sans size={13} weight="700" color={t.text}>Sign up</Sans></Sans>
           </Pressable>
         </View>
@@ -376,6 +368,9 @@ export function OnboardingScreen() {
     );
   };
 
+  /* ═══════════════════════════════════════════════════════════════ */
+  /*  STEP 1: Name                                                  */
+  /* ═══════════════════════════════════════════════════════════════ */
   const renderName = () => {
     const vFirst = Validation.name(form.firstName);
     const vLast = Validation.name(form.lastName);
@@ -399,6 +394,9 @@ export function OnboardingScreen() {
     );
   };
 
+  /* ═══════════════════════════════════════════════════════════════ */
+  /*  STEP 2: Account (Signup)                                      */
+  /* ═══════════════════════════════════════════════════════════════ */
   const renderAccount = () => {
     const vEmail = Validation.email(form.email);
     const vPass = Validation.password(form.password);
@@ -460,7 +458,7 @@ export function OnboardingScreen() {
         </NeoBtn>
 
         <View style={{ marginTop: 20, alignItems: 'center' }}>
-          <Pressable onPress={() => { setMode('login'); setStep(99); setError(null); }}>
+          <Pressable onPress={() => { setStep(99); setError(null); }}>
             <Sans size={13} color={t.textMute}>Already have an account? <Sans size={13} weight="700" color={t.text}>Log in</Sans></Sans>
           </Pressable>
         </View>
@@ -468,9 +466,13 @@ export function OnboardingScreen() {
     );
   };
 
+  /* ═══════════════════════════════════════════════════════════════ */
+  /*  STEP 3: Identity (Username/Age/Gender)                        */
+  /* ═══════════════════════════════════════════════════════════════ */
   const renderIdentity = () => {
     const vAge = Validation.age(form.age);
-    const isUsernameValid = form.username.length >= 3;
+    const feedback = usernameFeedback?.value === form.username ? usernameFeedback : null;
+    const isUsernameValid = /^[a-z0-9_]{3,20}$/.test(form.username) && feedback?.available !== false;
     return (
       <ScrollView contentContainerStyle={{ padding: 24, paddingTop: 40 }}>
         <Syne size={32} style={{ color: t.text, marginBottom: 8 }}>Set up your{'\n'}identity.</Syne>
@@ -479,9 +481,15 @@ export function OnboardingScreen() {
         {errorBanner}
 
         <SLabel>Username</SLabel>
-        <NeoInput value={form.username} onChangeText={(v) => set('username', v.toLowerCase().replace(/[^a-z0-9_]/g, ''))} placeholder="unique_username" autoCapitalize="none" />
+        <NeoInput value={form.username} onChangeText={(v) => set('username', v.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20))} placeholder="unique_username" autoCapitalize="none" />
+        {feedback && <Sans size={12} color={feedback.available ? t.textMute : t.danger}>{feedback.available ? "Username available" : "That username is already taken."}</Sans>}
 
         <View style={{ height: 16 }} />
+        {recoverContact && <>
+          <SLabel>Phone number</SLabel>
+          <NeoInput value={form.mobile} onChangeText={value => set('mobile', value)} placeholder="+91…" keyboardType="phone-pad" />
+          <View style={{ height: 16 }} />
+        </>}
         <SLabel>Age</SLabel>
         <NeoInput value={form.age} onChangeText={(v) => set('age', v.replace(/\D/g, ''))} placeholder="Ex: 24" keyboardType="number-pad" />
         {form.age.length > 0 && !vAge.isValid && <Sans size={11} color={t.danger} style={{ marginTop: 6 }}>{vAge.error}</Sans>}
@@ -512,41 +520,30 @@ export function OnboardingScreen() {
     );
   };
 
+  /* ═══════════════════════════════════════════════════════════════ */
+  /*  STEP 4: Contact & Location                                    */
+  /* ═══════════════════════════════════════════════════════════════ */
   const renderContactLoc = () => {
     const hasCurrentLocation = typeof form.latitude === 'number' && typeof form.longitude === 'number';
-    const hasTypedLocation = form.city.trim().length >= 2;
     return (
-      <View style={{ padding: 24, paddingTop: 40 }}>
-        <Syne size={32} style={{ color: t.text, marginBottom: 8 }}>Where are{'\n'}you based?</Syne>
-        <Sans size={14} color={t.textMute} style={{ marginBottom: 28, lineHeight: 23 }}>You can use your live location or enter it manually.</Sans>
-
-        <SLabel>Location</SLabel>
-        <NeoInput value={form.city} onChangeText={(v) => set('city', v)} placeholder="City or neighborhood" />
-        {hasCurrentLocation ? (
-          <Sans size={11} color={t.textDim} style={{ marginTop: 6 }}>
-            Live coordinates captured for precision.
-          </Sans>
-        ) : null}
-        {locationError ? <Sans size={11} color={t.danger} style={{ marginTop: 6 }}>{locationError}</Sans> : null}
-
-        <View style={{ height: 12 }} />
-        <NeoBtn full onPress={() => { void handleLocationPermissionFlow(); }} disabled={isResolvingLocation}>
-          {isResolvingLocation ? 'Finding your location...' : 'Use Current Location'}
-        </NeoBtn>
-
-        <View style={{ height: 14 }} />
-        <View style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, paddingHorizontal: 16, paddingVertical: 15 }}>
-          <Sans size={12} color={t.textDim}>
-            We store both your written location and precise coordinates (when available) for better discovery.
-          </Sans>
-        </View>
-
-        <View style={{ height: 32 }} />
-        <NeoBtn full onPress={next} disabled={!hasTypedLocation && !hasCurrentLocation}>Continue →</NeoBtn>
+      <View style={{ padding: 24, paddingTop: 40, gap: 18 }}>
+        <Syne size={32} style={{ color: t.text }}>Your location</Syne>
+        {errorBanner}
+        {hasCurrentLocation && <Sans size={18} color={t.text}>{form.city || 'Device location found'}</Sans>}
+        {locationError && <Sans size={14} color={t.danger}>{locationError}</Sans>}
+        {locationGateSettings && <NeoBtn full onPress={() => { void Linking.openSettings(); }}>Open settings</NeoBtn>}
+        {hasCurrentLocation
+          ? <NeoBtn full onPress={saveLocation} disabled={isSending}>{isSending ? 'Saving…' : 'Continue →'}</NeoBtn>
+          : <NeoBtn full disabled={isResolvingLocation} onPress={() => { void locate(true); }}>
+              {isResolvingLocation ? 'Locating…' : locationGateSettings ? 'Check again' : 'Use device location'}
+            </NeoBtn>}
       </View>
     );
   };
 
+  /* ═══════════════════════════════════════════════════════════════ */
+  /*  STEP 5: Activities                                            */
+  /* ═══════════════════════════════════════════════════════════════ */
   const renderActivities = () => (
     <View style={{ flex: 1 }}>
       <ActivityBubblePicker selected={form.activities} onToggle={(id) => toggleAct(id)} title="What moves you?" />
@@ -559,6 +556,16 @@ export function OnboardingScreen() {
     </View>
   );
 
+  /* ═══════════════════════════════════════════════════════════════ */
+  /*  Router                                                        */
+  /* ═══════════════════════════════════════════════════════════════ */
+  // Login is a separate flow at step 99
+  if (step === 99 && recoveringPassword) {
+    return <PasswordRecoveryScreen initialEmail={form.email} onClose={email => {
+      set('email', email);
+      setRecoveringPassword(false);
+    }} />;
+  }
   if (step === 99) {
     return (
       <View style={{ flex: 1, backgroundColor: t.bg }}>
@@ -573,13 +580,8 @@ export function OnboardingScreen() {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       {step > 0 && progressBar}
       {steps[step]()}
-      <PermissionGate
-        visible={locationGateVisible}
-        type="location"
-        settingsMode={locationGateSettings}
-        onAllow={handleLocationGateAllow}
-        onDeny={handleLocationGateDeny}
-      />
+
     </View>
   );
 }
+

@@ -1,0 +1,65 @@
+name: Sign Android release
+on:
+  workflow_dispatch:
+    inputs:
+      sha256:
+        description: SHA-256 of private release candidate (leave blank to check the signer only)
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    steps:
+      - name: Check release certificate
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/outing.keystore"
+          keytool -exportcert -keystore "$RUNNER_TEMP/outing.keystore" -storepass:env STORE_PASS -alias "$ALIAS" > "$RUNNER_TEMP/cert.der"
+          openssl x509 -inform DER -in "$RUNNER_TEMP/cert.der" -noout -fingerprint -sha256
+          if [[ "$(sha256sum "$RUNNER_TEMP/cert.der" | cut -d' ' -f1)" == fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c ]]; then
+            echo "::error::GitHub signing identity matches the repository debug certificate"
+            exit 1
+          fi
+      - name: Verify candidate and sign APK
+        if: inputs.sha256 != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.sha256 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          version=$(gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$GITHUB_SHA" --jq .content | base64 --decode | jq -r .version)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="candidate-v$version"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p candidate.apk
+          echo "$EXPECTED  candidate.apk" | sha256sum -c
+          sdk=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          aapt="$(dirname "$sdk")/aapt"
+          "$aapt" dump badging candidate.apk > "$RUNNER_TEMP/package.txt"
+          grep '^package:' "$RUNNER_TEMP/package.txt" | grep -F "name='com.outing'" | grep -F "versionName='$version'"
+          "$sdk" sign --ks "$RUNNER_TEMP/outing.keystore" --ks-key-alias "$ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out "Outing-$version.apk" candidate.apk
+          "$sdk" verify --print-certs "Outing-$version.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.sha256 != ''
+        with:
+          name: signed-apk
+          path: Outing-*.apk
+          if-no-files-found: error
+          retention-days: 3
+      - name: Remove temporary signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/outing.keystore"

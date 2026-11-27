@@ -1,0 +1,114 @@
+import type { Asset } from 'react-native-image-picker';
+import { NativeModules } from 'react-native';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from '@env';
+import { getFreshAccessToken } from './supabaseRequest';
+import { supabase } from './supabaseClient';
+import { uploadFileRequest } from './uploadService';
+
+export type Story = {
+  id: string;
+  author_id: string;
+  author_name: string;
+  avatar_url: string | null;
+  kind: 'photo' | 'video';
+  published_at: string;
+  expires_at: string;
+  area: string | null;
+  duration_seconds: number | null;
+};
+
+export function validateStoryAsset(asset: Asset) {
+  if (
+    !asset.uri ||
+    !asset.type ||
+    !['image/jpeg', 'image/png', 'video/mp4', 'video/quicktime'].includes(
+      asset.type,
+    )
+  ) {
+    throw new Error('Choose a JPEG, PNG, MP4 or MOV.');
+  }
+  const video = asset.type.startsWith('video/');
+  const limit = video ? 45 : 8;
+  if ((asset.fileSize ?? 0) > limit * 1024 * 1024)
+    throw new Error(`Choose a file up to ${limit} MB.`);
+  if (
+    video &&
+    asset.duration != null &&
+    (!Number.isFinite(asset.duration) ||
+      asset.duration <= 0 ||
+      asset.duration > 120)
+  ) {
+    throw new Error('Choose a video up to 2 minutes.');
+  }
+}
+
+async function invoke<T>(
+  action: string,
+  id?: string,
+  area?: string,
+): Promise<T> {
+  const { data, error } = await supabase.functions.invoke('story-media', {
+    body: { action, id, area },
+  });
+  if (error) {
+    const response = error.context;
+    const message = await response?.json?.().catch(() => undefined);
+    throw new Error(message?.error || 'Story unavailable. Try again.');
+  }
+  return data as T;
+}
+
+export const listStories = () => invoke<{ stories: Story[] }>('list');
+export const viewStory = (id: string) => invoke<{ url: string }>('view', id);
+export const deleteStory = (id: string) => invoke('delete', id);
+
+export async function publishStory(
+  owner: string,
+  asset: Asset,
+  area?: string,
+  onProgress?: (percent: number) => void,
+) {
+  validateStoryAsset(asset);
+  const token = await getFreshAccessToken();
+  if (!token) throw new Error('Sign in to post a story.');
+  const { data: id, error } = await supabase.rpc('reserve_story_v1');
+  if (error || !id) throw new Error('Could not start the upload. Try again.');
+  let exported: string | undefined;
+  try {
+    const video = asset.type!.startsWith('video/');
+    const uri: string = await NativeModules.OutingPostMedia.prepare(
+      asset.uri,
+      video ? 'video' : 'image',
+      'Original',
+    );
+    exported = uri;
+    await uploadFileRequest({
+      url: `${SUPABASE_URL}/storage/v1/object/story-media/${owner}/${id}`,
+      uri,
+      method: 'POST',
+      contentType: video ? 'video/mp4' : 'image/jpeg',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        apikey: SUPABASE_ANON_KEY,
+        'Cache-Control': 'no-store',
+      },
+      onProgress: p => onProgress?.(p.percent),
+    });
+    await invoke('publish', id, area);
+  } catch (failure) {
+    // A lost response after publication must not turn into a duplicate story.
+    const { data: visible } = await supabase.rpc('get_stories_v1', {
+      p_id: id,
+    });
+    if (
+      visible?.some(
+        (story: Story) => story.id === id && story.author_id === owner,
+      )
+    )
+      return;
+    await invoke('discard', id).catch(() => {});
+    throw failure;
+  } finally {
+    if (exported) NativeModules.OutingPostMedia.discard(exported);
+  }
+}

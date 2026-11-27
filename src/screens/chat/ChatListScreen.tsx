@@ -1,10 +1,11 @@
+import { chatPreviewText } from './chatLocation';
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, ScrollView, TextInput, Pressable, Text, RefreshControl } from 'react-native';
+import { View, FlatList, TextInput, Pressable } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 
 import { Header } from '../../components/Header';
 import { Syne, Sans } from '../../components/Wordmark';
-import { ThreadRow, ChatAvatar } from '../../components/ChatComponents';
+import { ThreadRow } from '../../components/ChatComponents';
 import { useAppStore, UserRef, stableUserIdFromUuid } from '../../store/appStore';
 
 import { threadPreferenceKey, useThreadPreferences } from './threadPreferences';
@@ -19,15 +20,10 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
   const currentUserId = useAppStore((s) => s.currentUserId);
   const directConversations = useAppStore((s) => s.directConversations);
   const chatGroups = useAppStore((s) => s.chatGroups);
-  const incomingRequests = useAppStore((s) => s.incomingRequests);
-  const acceptChatRequest = useAppStore((s) => s.acceptChatRequest);
-  const declineChatRequest = useAppStore((s) => s.declineChatRequest);
-  const syncBackendData = useAppStore((s) => s.syncBackendData);
+  const syncChatData = useAppStore((s) => s.syncChatData);
 
-  const [tab, setTab] = useState<'direct' | 'groups' | 'requests'>('direct');
+  const [tab, setTab] = useState<'all' | 'groups'>('all');
   const [search, setSearch] = useState('');
-  const [unreadOnly, setUnreadOnly] = useState(false);
-  const [showArchived, setShowArchived] = useState(false);
   const account = useAppStore((state) => state.session?.user?.id ?? String(state.currentUserId));
   const preferences = useThreadPreferences((state) => state.threads);
   const [refreshing, setRefreshing] = useState(false);
@@ -35,11 +31,11 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await syncBackendData({ force: true });
+      await syncChatData({ force: true });
     } finally {
       setRefreshing(false);
     }
-  }, [syncBackendData]);
+  }, [syncChatData]);
 
   const getNumericUserId = useCallback((id: UserRef) => (
     typeof id === 'number' ? id : stableUserIdFromUuid(id)
@@ -51,9 +47,10 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
       const p = useAppStore.getState().profile;
       return { id, num, name: p.name || 'You', avatar: p.initials || 'ME' };
     }
-    return { id, num, name: `User ${num}`, avatar: '👥' };
+    return { id, num, name: 'Member', avatar: 'M' };
   }, [currentUserId, getNumericUserId]);
 
+  // Direct conversation rows
   const directRows = useMemo(() => directConversations.map((conv) => {
     const person = getPerson(conv.userId);
     const lastMsg = conv.messages[conv.messages.length - 1];
@@ -61,75 +58,74 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
     return {
       type: 'direct' as const,
       id: conv.id,
-      name: person.name,
-      avatar: person.avatar,
-      preview: lastMsg?.deleted ? 'Message deleted' : (lastMsg?.text || 'Start a conversation'),
+      name: conv.displayName || person.name,
+      avatar: conv.displayName?.trim().slice(0, 1).toUpperCase() || person.avatar,
+      preview: lastMsg?.deleted ? 'Message deleted' : (chatPreviewText(lastMsg?.text || '') || 'Start a conversation'),
       time: lastMsg?.time || '',
       updatedAt: conv.updatedAt,
       unreadCount: conv.unreadCount || 0,
       pinned: !!preferences[key]?.pinned,
       muted: !!preferences[key]?.muted,
-      archived: !!preferences[key]?.archived,
     };
   }), [directConversations, account, preferences, getPerson]);
 
+  // Group conversation rows
   const groupRows = useMemo(() => chatGroups
     .filter((g) => g.memberIds.some((id) => String(id) === String(currentUserId)))
     .map((group) => {
       const lastMsg = group.messages[group.messages.length - 1];
+      const sender = lastMsg && (lastMsg.fromUserId === currentUserId ? 'You' : group.memberNames?.[lastMsg.fromUserId] || 'Member');
+      const preview = lastMsg?.deleted ? 'Message deleted' : chatPreviewText(lastMsg?.text || '');
       const key = threadPreferenceKey(account, 'group', group.backendGroupId ?? group.id);
       return {
         type: 'group' as const,
+        photoId: group.photoId,
+        conversationId: group.backendConversationId,
         id: group.id,
         name: group.name,
-        avatar: 'GRP',
-        preview: lastMsg?.deleted ? 'Message deleted' : (lastMsg?.text || 'Group created'),
+        avatar: group.name.trim().split(/\s+/).slice(0, 2).map(word => word.charAt(0)).join('').toUpperCase() || 'G',
+        preview: preview ? `${sender}: ${preview}` : 'Group created',
         time: lastMsg?.time || '',
         updatedAt: group.updatedAt,
         unreadCount: group.unreadCount || 0,
         pinned: !!preferences[key]?.pinned,
         muted: !!preferences[key]?.muted,
-        archived: !!preferences[key]?.archived,
       };
     }), [chatGroups, currentUserId, account, preferences]);
 
-  const filterSort = <T extends { id: number; updatedAt: number; name: string; preview: string; pinned: boolean; archived: boolean; unreadCount: number }>(rows: T[]) =>
+  const filterSort = <T extends { id: number; updatedAt: number; name: string; preview: string; pinned: boolean }>(rows: T[]) =>
     rows
-      .filter((r) => r.archived === showArchived)
       .filter((r) => {
         if (!search.trim()) return true;
         const q = search.trim().toLowerCase();
         return r.name.toLowerCase().includes(q) || r.preview.toLowerCase().includes(q);
       })
-      .filter((r) => !unreadOnly || r.unreadCount > 0)
       .sort((a, b) => {
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
         return (b.updatedAt - a.updatedAt) || (b.id - a.id);
       });
 
-  const visibleDirect = filterSort(directRows);
-  const visibleGroups = filterSort(groupRows);
+  const visible = filterSort(tab === 'groups' ? groupRows : [...directRows, ...groupRows]);
 
-  const unreadDirectCount = directRows.reduce((s, r) => s + (r.muted || r.archived ? 0 : r.unreadCount), 0);
-  const unreadGroupCount = groupRows.reduce((s, r) => s + (r.muted || r.archived ? 0 : r.unreadCount), 0);
+  const unreadDirectCount = directRows.reduce((s, r) => s + (r.muted ? 0 : r.unreadCount), 0);
+  const unreadGroupCount = groupRows.reduce((s, r) => s + (r.muted ? 0 : r.unreadCount), 0);
 
   const tabs = [
-    { key: 'direct' as const, label: 'Direct', badge: unreadDirectCount },
+    { key: 'all' as const, label: 'All chats', badge: unreadDirectCount + unreadGroupCount },
     { key: 'groups' as const, label: 'Groups', badge: unreadGroupCount },
-    { key: 'requests' as const, label: 'Requests', badge: incomingRequests.length },
   ];
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <Header wordmark showNotification={false} />
-
+      <Header title="Messages" showNotification={false} />
+      {/* Tab bar with badges */}
       <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: t.border }}>
         {tabs.map((item) => {
           const active = tab === item.key;
           return (
             <Pressable
               key={item.key}
-              onPress={() => setTab(item.key)}
+              onPress={() => { setTab(item.key); setSearch(''); }}
               style={{ flex: 1, alignItems: 'center', paddingVertical: 14, borderBottomWidth: 2, borderBottomColor: active ? t.text : 'transparent' }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -145,12 +141,12 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
         })}
       </View>
 
-      {tab !== 'requests' && (
+      {/* Search bar */}
         <View style={{ paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
           <TextInput
             value={search}
             onChangeText={setSearch}
-            placeholder={tab === 'direct' ? 'Search conversations...' : 'Search groups...'}
+            placeholder={tab === 'all' ? 'Search all chats' : 'Search groups'}
             placeholderTextColor={t.textDim}
             style={{
               flex: 1,
@@ -165,154 +161,33 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
               fontSize: 14,
             }}
           />
-          <Pressable onPress={() => setShowArchived((value) => !value)} accessibilityRole="button" accessibilityState={{ selected: showArchived }} style={{ justifyContent: 'center', paddingHorizontal: 6 }}>
-            <Sans size={11} weight="700" color={showArchived ? t.accent : t.textDim}>Archived</Sans>
-          </Pressable>
-          <Pressable
-            onPress={() => setUnreadOnly((p) => !p)}
-            style={{
-              borderRadius: 999,
-              borderWidth: 1,
-              borderColor: unreadOnly ? t.text : t.border,
-              backgroundColor: unreadOnly ? t.text : t.surface,
-              paddingHorizontal: 12,
-              paddingVertical: 10,
-            }}
-          >
-            <Sans size={11} weight="700" color={unreadOnly ? t.bg : t.textSub}>Unread</Sans>
-          </Pressable>
         </View>
-      )}
 
-      <ScrollView
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
-        contentContainerStyle={{ paddingBottom: 100 }}
-      >
-        {tab === 'direct' && (
-          visibleDirect.length > 0 ? visibleDirect.map((conv) => (
-            <ThreadRow
-              key={`d-${conv.id}`}
-              name={conv.name}
-              avatar={conv.avatar}
-              preview={conv.preview}
-              time={conv.time}
-              unreadCount={conv.muted ? 0 : conv.unreadCount}
-              pinned={conv.pinned}
-              muted={conv.muted}
-              onPress={() => onOpenThread('direct', conv.id)}
-              t={t}
-            />
-          )) : (
-            <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 80, paddingHorizontal: 40 }}>
-              <Text style={{ fontSize: 48, marginBottom: 16 }}>💬</Text>
-              <Syne size={20} style={{ color: t.text, marginBottom: 8, textAlign: 'center' }}>No Messages Yet</Syne>
-              <Sans size={14} color={t.textDim} style={{ textAlign: 'center', lineHeight: 22 }}>
-                When you connect with friends or request a chat, your conversations will appear here.
-              </Sans>
-            </View>
-          )
-        )}
-
-        {tab === 'groups' && (
-          <>
-            <Pressable
-              onPress={() => navigation.getParent()?.navigate('CreateChatGroup')}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 12,
-                paddingHorizontal: 16,
-                paddingVertical: 14,
-                borderBottomWidth: 1,
-                borderBottomColor: t.border,
-              }}
-            >
+        <FlatList
+          ListHeaderComponent={tab === 'groups' && !search.trim() ? (
+            <Pressable accessibilityRole="button" onPress={() => navigation.navigate('CreateChatGroup')}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
               <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: t.text, alignItems: 'center', justifyContent: 'center' }}>
                 <Sans size={22} weight="700" color={t.bg}>+</Sans>
               </View>
               <Syne size={14} style={{ color: t.text }}>Create New Group</Syne>
             </Pressable>
-
-            {visibleGroups.length > 0 ? visibleGroups.map((conv) => (
-              <ThreadRow
-                key={`g-${conv.id}`}
-                name={conv.name}
-                avatar={conv.avatar}
-                preview={conv.preview}
-                time={conv.time}
-                unreadCount={conv.muted ? 0 : conv.unreadCount}
-                pinned={conv.pinned}
-                muted={conv.muted}
-                isGroup
-                onPress={() => onOpenThread('group', conv.id)}
-                t={t}
-              />
-            )) : (
-              <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 60, paddingHorizontal: 40 }}>
-                <Text style={{ fontSize: 48, marginBottom: 16 }}>👥</Text>
-                <Syne size={20} style={{ color: t.text, marginBottom: 8, textAlign: 'center' }}>No Group Chats</Syne>
-                <Sans size={14} color={t.textDim} style={{ textAlign: 'center', lineHeight: 22, marginBottom: 20 }}>
-                  Create an outing or start a crew to coordinate plans.
-                </Sans>
-              </View>
-            )}
-          </>
-        )}
-
-        {tab === 'requests' && (
-          incomingRequests.length > 0 ? incomingRequests.map((req) => {
-            const person = getPerson(req.userId);
-            if (!person) return null;
-            return (
-              <View key={`req-${req.id}`} style={{ marginHorizontal: 16, marginTop: 12 }}>
-                <View style={{ backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.border, overflow: 'hidden' }}>
-                  <Pressable
-                    onPress={() => navigation.navigate('UserDetails', { userId: person.num })}
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }}
-                  >
-                    <ChatAvatar initials={person.avatar} size={48} t={t} />
-                    <View style={{ flex: 1 }}>
-                      <Syne size={15} style={{ color: t.text }}>{person.name}</Syne>
-                      <Sans size={12} color={t.textDim}>
-                        {req.type === 'note' ? 'Sent you a note' : 'Wants to connect'} · {req.time}
-                      </Sans>
-                    </View>
-                  </Pressable>
-
-                  {req.text ? (
-                    <View style={{ marginHorizontal: 16, marginBottom: 12, padding: 12, backgroundColor: t.surfaceHigh, borderRadius: 12, borderWidth: 1, borderColor: t.border }}>
-                      <Sans size={13} color={t.textSub} style={{ fontStyle: 'italic', lineHeight: 20 }}>"{req.text}"</Sans>
-                    </View>
-                  ) : null}
-
-                  <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.border }}>
-                    <Pressable
-                      onPress={() => declineChatRequest(req.id)}
-                      style={{ flex: 1, paddingVertical: 14, alignItems: 'center', borderRightWidth: 1, borderRightColor: t.border }}
-                    >
-                      <Sans size={13} weight="700" color={t.textDim}>Decline</Sans>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => acceptChatRequest(req.id)}
-                      style={{ flex: 1, paddingVertical: 14, alignItems: 'center', backgroundColor: t.text }}
-                    >
-                      <Sans size={13} weight="700" color={t.bg}>Accept</Sans>
-                    </Pressable>
-                  </View>
-                </View>
-              </View>
-            );
-          }) : (
-            <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 80, paddingHorizontal: 40 }}>
-              <Text style={{ fontSize: 48, marginBottom: 16 }}>✨</Text>
-              <Syne size={20} style={{ color: t.text, marginBottom: 8, textAlign: 'center' }}>All Clear</Syne>
-              <Sans size={14} color={t.textDim} style={{ textAlign: 'center', lineHeight: 22 }}>
-                You have no pending message requests.
-              </Sans>
-            </View>
-          )
-        )}
-      </ScrollView>
+          ) : null}
+          data={visible}
+          keyExtractor={row => `${row.type}-${row.id}`}
+          keyboardShouldPersistTaps="handled"
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          renderItem={({ item }) => <ThreadRow
+            photoId={item.type === 'group' ? item.photoId : undefined} conversationId={item.type === 'group' ? item.conversationId : undefined}
+            name={item.name} avatar={item.avatar} preview={item.preview} time={item.time}
+            unreadCount={item.muted ? 0 : item.unreadCount} pinned={item.pinned} muted={item.muted}
+            onPress={() => onOpenThread(item.type, item.id)} t={t}
+          />}
+          ListEmptyComponent={<View style={{ paddingHorizontal: 24, paddingVertical: 56, alignItems: 'center', gap: 8 }}>
+            <Syne size={20} style={{ color: t.text }}>{search.trim() ? 'No matching chats' : tab === 'groups' ? 'No group chats yet' : 'Your inbox is empty'}</Syne>
+          </View>}
+        />
     </View>
   );
 }

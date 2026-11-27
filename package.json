@@ -1,10 +1,11 @@
 {
   "name": "Outing",
-  "version": "0.0.1",
+  "version": "1.1.2",
   "private": true,
   "packageManager": "pnpm@10.25.0",
   "scripts": {
     "android": "react-native run-android",
+    "android:device": "react-native run-android --active-arch-only --extra-params=--build-cache",
     "ios": "react-native run-ios",
     "lint": "eslint src App.tsx",
     "lint:all": "eslint .",

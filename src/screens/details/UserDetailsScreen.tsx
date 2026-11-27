@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, ScrollView, Text, Pressable, TextInput, Modal, Linking, Image } from 'react-native';
+import { View, ScrollView, Text, Pressable, Modal, Linking, Image } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { Syne, Sans } from '../../components/Wordmark';
@@ -112,8 +112,6 @@ function UserProfile({ navigation, route, viewerUid }: any) {
 
   const profileVisibility = useAppStore((s) => s.profileVisibility[user.id] || 'public');
   const canMessageUser = useAppStore((s) => s.canMessageUser);
-  const requestChat = useAppStore((s) => s.requestChat);
-  const sendNote = useAppStore((s) => s.sendNote);
   const followState = useAppStore(s => s.getFollowState(user.id));
   const blocked = useAppStore(s => s.blockedUsers.includes(user.id));
   const [changing, setChanging] = useState(false);
@@ -121,9 +119,7 @@ function UserProfile({ navigation, route, viewerUid }: any) {
   const muteUser = useAppStore((s) => s.muteUser);
 
   const canMessage = canMessageUser(user.id);
-  const [noteVisible, setNoteVisible] = useState(false);
   const [menuVisible, setMenuVisible] = useState(false);
-  const [noteText, setNoteText] = useState('');
   const [prompt, setPrompt] = useState<{ visible: boolean; title: string; message: string }>({
     visible: false,
     title: '',
@@ -136,117 +132,6 @@ function UserProfile({ navigation, route, viewerUid }: any) {
     if (followState === 'requested') return 'Follow Requested';
     return 'Not Connected';
   }, [followState, isFriend, user.id]);
-
-  const onPrimaryAction = () => {
-    if (!routeUid) {
-      setPrompt({
-        visible: true,
-        title: 'Cannot open chat',
-        message: 'This profile is missing a valid backend user id. Try searching the user again.',
-      });
-      return;
-    }
-    if (canMessage) {
-      navigateToChatThread(navigation, routeUid);
-      return;
-    }
-    const result = requestChat(user.id);
-    if (result === 'requested') {
-      setPrompt({
-        visible: true,
-        title: 'Chat request sent',
-        message: `${user.name} will review your request to start a conversation.`,
-      });
-      return;
-    }
-    if (result === 'already') {
-      setPrompt({
-        visible: true,
-        title: 'Request already pending',
-        message: 'Your previous chat request is still pending review.',
-      });
-      return;
-    }
-    if (result === 'blocked') {
-      setPrompt({
-        visible: true,
-        title: 'Cannot request chat',
-        message: 'This user is blocked in your account safety controls.',
-      });
-      return;
-    }
-    if (result === 'self') {
-      setPrompt({
-        visible: true,
-        title: 'No action',
-        message: 'You cannot request chat with yourself.',
-      });
-      return;
-    }
-    navigateToChatThread(navigation, routeUid);
-  };
-
-  const onSendNote = () => {
-    if (!routeUid) {
-      setPrompt({
-        visible: true,
-        title: 'Cannot send note',
-        message: 'This profile is missing a valid backend user id. Try searching the user again.',
-      });
-      return;
-    }
-    const status = sendNote(user.id, noteText);
-    if (status === 'sent') {
-      setNoteVisible(false);
-      setNoteText('');
-      setPrompt({
-        visible: true,
-        title: 'Note sent',
-        message: 'Your note was shared successfully.',
-      });
-      return;
-    }
-    if (status === 'already') {
-      setNoteVisible(false);
-      setPrompt({
-        visible: true,
-        title: 'Note already sent',
-        message: 'A note to this user is already pending.',
-      });
-      return;
-    }
-    if (status === 'empty') {
-      setPrompt({
-        visible: true,
-        title: 'Note is empty',
-        message: 'Write a short note before sending.',
-      });
-      return;
-    }
-    if (status === 'blocked') {
-      setPrompt({
-        visible: true,
-        title: 'Cannot send note',
-        message: 'This user is blocked in your account safety controls.',
-      });
-      return;
-    }
-    if (status === 'self') {
-      setPrompt({
-        visible: true,
-        title: 'No action',
-        message: 'You cannot send a note to yourself.',
-      });
-      return;
-    }
-    setNoteVisible(false);
-    setNoteText('');
-    setPrompt({
-      visible: true,
-      title: 'Direct message available',
-      message: 'This account is already open for direct messaging.',
-    });
-  };
 
   if (routeUid && !isSelf && !remoteProfile) {
     return (
@@ -325,18 +210,12 @@ function UserProfile({ navigation, route, viewerUid }: any) {
           >
             {followState === 'following' ? 'Following' : followState === 'requested' ? 'Requested' : 'Follow'}
           </NeoBtn>
-          <NeoBtn invert small disabled={isSelf || blocked || !routeUid} onPress={onPrimaryAction} style={{ flex: 1 }}>
-            {blocked ? 'Blocked' : canMessage ? 'Message' : 'Request to Chat'}
+          <NeoBtn invert small disabled={isSelf || blocked || !routeUid || !canMessage} onPress={() => routeUid && navigateToChatThread(navigation, routeUid)} style={{ flex: 1 }}>
+            {blocked ? 'Blocked' : canMessage ? 'Message' : 'Chat unavailable'}
           </NeoBtn>
         </View>
 
-        {!canMessage && !blocked && !isSelf ? (
-          <View style={{ paddingHorizontal: sp.lg, paddingBottom: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
-            <Pressable onPress={() => setNoteVisible(true)} style={{ borderWidth: 2, borderColor: t.border, backgroundColor: t.surface, paddingVertical: 11, alignItems: 'center' }}>
-              <Sans size={12} weight="700" color={t.text}>Send a Note</Sans>
-            </Pressable>
-          </View>
-        ) : null}
+
 
         <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
           <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>About {(user.name || 'Member').split(' ')[0]}</Syne>
@@ -350,31 +229,6 @@ function UserProfile({ navigation, route, viewerUid }: any) {
           </View>
         </View>
       </ScrollView>
-
-      <Modal visible={noteVisible} transparent animationType="fade" onRequestClose={() => setNoteVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: sp.lg }}>
-          <View style={{ backgroundColor: t.bg, borderWidth: 2, borderColor: t.border }}>
-            <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
-              <Syne size={18} style={{ color: t.text, marginBottom: 8 }}>Send a Note</Syne>
-              <Sans size={13} color={t.textSub}>Introduce yourself with a short note.</Sans>
-            </View>
-            <View style={{ padding: sp.lg }}>
-              <TextInput
-                value={noteText}
-                onChangeText={setNoteText}
-                multiline
-                placeholder="Write your note..."
-                placeholderTextColor={t.textDim}
-                style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, minHeight: 100, textAlignVertical: 'top', padding: sp.md, color: t.text, fontFamily: 'DMSans_400Regular', marginBottom: sp.md }}
-              />
-              <View style={{ flexDirection: 'row', gap: sp.sm }}>
-                <NeoBtn full small onPress={() => setNoteVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
-                <NeoBtn full small invert onPress={onSendNote} style={{ flex: 1 }}>Send</NeoBtn>
-              </View>
-            </View>
-          </View>
-        </View>
-      </Modal>
 
       <Modal visible={menuVisible} transparent animationType="fade" onRequestClose={() => setMenuVisible(false)}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>

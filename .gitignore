@@ -94,3 +94,5 @@ artifacts/
 .gradle-user-home/
 .gradle-user-home-iso/
 .gradle-user-home-iso2/
+
+/android/app/google-services.json

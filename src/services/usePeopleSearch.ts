@@ -14,14 +14,16 @@ interface SearchPerson {
 
 const peopleSearchInFlight = new Map<string, Promise<SearchPerson[]>>();
 
-export function usePeopleSearch(query: string, userUid?: string | null) {
+export function usePeopleSearch(query: string, userUid?: string | null, reload = 0) {
   const normalized = query.trim().toLowerCase();
-  const cacheKey = JSON.stringify([userUid, normalized]);
+  const cacheKey = JSON.stringify([userUid, normalized, reload]);
   const [peopleError, setPeopleError] = useState('');
   const [peopleResults, setPeopleResults] = useState<SearchPerson[]>([]);
   const [peopleLoading, setPeopleLoading] = useState(false);
+  const [resultKey, setResultKey] = useState('');
   useFocusEffect(useCallback(() => {
     let cancelled = false;
+    setResultKey(cacheKey);
     setPeopleError('');
     if (!userUid || normalized.length < 2) {
       setPeopleResults([]);
@@ -83,5 +85,6 @@ export function usePeopleSearch(query: string, userUid?: string | null) {
     };
   }, [normalized, cacheKey, userUid]));
 
-  return { peopleResults, peopleLoading, peopleError };
+  return resultKey === cacheKey ? { peopleResults, peopleLoading, peopleError }
+    : { peopleResults: [], peopleLoading: !!userUid && normalized.length >= 2, peopleError: '' };
 }

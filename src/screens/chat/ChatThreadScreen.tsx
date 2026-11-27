@@ -1,14 +1,21 @@
+import { ChatPhotoPreview } from './ChatPhotoPreview';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, FlatList, Image, TextInput, Pressable, Text, Modal, Alert, Linking, Animated, Easing, Keyboard, Platform } from 'react-native';
+import { View, FlatList, Image, TextInput, Pressable, Text, Modal, Alert, NativeModules, Keyboard, Platform } from 'react-native';
 import { getResolvedCurrentLocation, requestLocationPermissionOS } from '../../services/locationService';
+import { GroupChatDetails } from './GroupChatDetails';
+import { PlaceLink } from '../../components/PlaceLink';
+import { chatLocationParts, chatPreviewText } from './chatLocation';
+import Svg, { Path } from 'react-native-svg';
+import { readMediaArea } from '../../services/mediaArea';
+import { postAreaLabel, type PostArea } from '../../services/postMedia';
 import { launchImageLibrary, type Asset } from 'react-native-image-picker';
-import { discardChatPhoto, readChatPhoto, resolvePhotoConversation, uploadChatPhoto, validatePhoto } from '../../services/chatPhotoService';
+import { chatPhotoSource, discardChatPhoto, resolvePhotoConversation, uploadChatPhoto, validatePhoto } from '../../services/chatPhotoService';
 import { threadPreferenceKey, useThreadPreferences } from './threadPreferences';
 import { useIsFocused } from '@react-navigation/native';
 import { useTheme } from '../../theme/ThemeContext';
 
 import { Syne, Sans } from '../../components/Wordmark';
-import { NeoBtn } from '../../components/NeoBtn';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ChatAvatar,
   MessageActionMenu,
@@ -26,6 +33,12 @@ type ThreadType = 'direct' | 'group' | 'user';
 type RetryThreadType = Exclude<ThreadType, 'user'>;
 type MessageDeliveryState = 'sending' | 'failed' | 'sent' | 'read';
 
+function CloseGlyph({ color }: { color: string }) {
+  return <Svg width={18} height={18} viewBox="0 0 24 24" accessible={false}>
+    <Path d="M6 6l12 12M18 6L6 18" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" />
+  </Svg>;
+}
+
 const getOwnMessageDeliveryState = (msg: DirectMessage): MessageDeliveryState | null => {
   if (msg.deleted) return null;
   if (msg.syncStatus === 'sending') return 'sending';
@@ -40,6 +53,7 @@ interface ChatThreadScreenProps {
   onBack: () => void;
 }
 
+/* ─── Bubble (inline, memoized) ──────────────────────────────────────────── */
 const Bubble = React.memo(function Bubble({
   msg,
   mine,
@@ -49,7 +63,9 @@ const Bubble = React.memo(function Bubble({
   replyPreview,
   onLongPress,
   onRetry,
-  onOpenPhoto,
+  onOpenAttachment,
+  conversationId,
+  viewer,
   t,
 }: {
   msg: DirectMessage;
@@ -60,16 +76,20 @@ const Bubble = React.memo(function Bubble({
   replyPreview?: { text: string; deleted?: boolean; sender?: string } | null;
   onLongPress: () => void;
   onRetry?: () => void;
-  onOpenPhoto: (attachmentId: number) => void;
+  onOpenAttachment: (attachment: MessageAttachment) => void;
+  conversationId?: number;
+  viewer?: string;
   t: any;
 }) {
   const reactions = Object.entries(msg.reactions || {}).filter(([, u]) => u.length > 0);
   const deliveryState = mine ? getOwnMessageDeliveryState(msg) : null;
-  const locationUrl = !msg.deleted && msg.text.match(/https:\/\/www\.google\.com\/maps\?q=-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?(?=\s|$)/)?.[0];
+  const place = msg.deleted ? undefined : chatLocationParts(msg.text);
+  const photoOnly = !msg.deleted && msg.text === 'Photo' && msg.attachments?.some(item => item.type === 'image');
 
   return (
     <View style={{ marginBottom: showAvatar ? 8 : 2, paddingHorizontal: 10 }}>
       <View style={{ flexDirection: 'row', justifyContent: mine ? 'flex-end' : 'flex-start', alignItems: 'flex-end' }}>
+        {/* Avatar — only for other people, only on last message in a group */}
         {!mine ? (
           showAvatar ? (
             <View style={{ marginRight: 6, marginBottom: 2 }}>
@@ -81,6 +101,7 @@ const Bubble = React.memo(function Bubble({
         ) : null}
 
         <View style={{ maxWidth: '75%' }}>
+          {/* Sender name (groups only) */}
           {senderName && !mine && showAvatar ? (
             <Sans size={10} weight="700" color={t.textDim} style={{ marginLeft: 12, marginBottom: 2 }}>{senderName}</Sans>
           ) : null}
@@ -93,46 +114,47 @@ const Bubble = React.memo(function Bubble({
               borderRadius: 20,
               borderBottomRightRadius: mine ? 6 : 20,
               borderBottomLeftRadius: mine ? 20 : 6,
-              paddingHorizontal: 14,
-              paddingVertical: 9,
+              paddingHorizontal: photoOnly ? 3 : 14,
+              paddingVertical: photoOnly ? 3 : 9,
               ...(mine ? {} : { borderWidth: 1, borderColor: t.border }),
             }}
           >
+            {/* Reply quote */}
             {replyPreview ? (
               <View style={{ borderLeftWidth: 2, borderLeftColor: mine ? `${t.bg}40` : t.textDim, paddingLeft: 8, marginBottom: 4 }}>
                 {replyPreview.sender ? (
                   <Sans size={9} weight="700" color={mine ? `${t.bg}90` : t.textMute}>{replyPreview.sender}</Sans>
                 ) : null}
                 <Sans size={11} color={mine ? `${t.bg}70` : t.textDim} numberOfLines={1}>
-                  {replyPreview.deleted ? 'Message deleted' : replyPreview.text}
+                  {replyPreview.deleted ? 'Message deleted' : chatPreviewText(replyPreview.text)}
                 </Sans>
               </View>
             ) : null}
 
+            {/* Attachments */}
             {!msg.deleted && (msg.attachments || []).map((attachment) => (
-              <Pressable key={attachment.id} disabled={attachment.type !== 'image'} onPress={() => onOpenPhoto(attachment.id)} style={{ paddingVertical: 4 }}>
-                <Sans size={13} weight="700" color={mine ? t.bg : t.text}>
-                  {attachment.type === 'image' ? 'Open photo · ' : ''}{attachment.name}
-                </Sans>
-              </Pressable>
+              <View key={attachment.id}><Pressable disabled={attachment.type !== 'image'} accessibilityRole={attachment.type === 'image' ? 'button' : undefined} accessibilityLabel={attachment.type === 'image' ? 'View photo' : undefined} onLongPress={onLongPress} onPress={() => onOpenAttachment(attachment)}>
+                {attachment.type === 'image' && conversationId && viewer ? <ChatPhotoPreview key={`${viewer}/${conversationId}/${attachment.id}`} viewer={viewer}
+                  conversationId={conversationId} attachmentId={attachment.id} color={mine ? t.bg : t.text} /> : <Sans size={13} weight="700" color={mine ? t.bg : t.text}>
+                  {attachment.type === 'image' ? 'Open photo · ' : attachment.type === 'file' ? 'Document unavailable · ' : ''}{attachment.name}
+                </Sans>}
+                </Pressable></View>
             ))}
 
-            <Sans
+            {/* Message text */}
+            {!photoOnly && (!place || place.caption) && <Sans
               size={15}
               weight="400"
               color={mine ? t.bg : t.text}
               style={msg.deleted ? { fontStyle: 'italic', opacity: 0.5 } : { lineHeight: 21 }}
             >
-              {msg.text}
-            </Sans>
+              {place ? place.caption : msg.text}
+            </Sans>}
+            {place && <PlaceLink label={place.label} coords={place} color={mine ? t.bg : t.text} />}
           </Pressable>
 
-          {locationUrl ? (
-            <Pressable accessibilityRole="link" onPress={() => Linking.openURL(locationUrl).catch(() => Alert.alert('Could not open maps'))}>
-              <Sans size={12} weight="700" color={t.accent}>Open location in maps</Sans>
-            </Pressable>
-          ) : null}
 
+          {/* Timestamp line */}
           <View style={{ flexDirection: 'row', alignItems: mine ? 'flex-end' : 'flex-start', justifyContent: mine ? 'flex-end' : 'flex-start', gap: 4, marginTop: 2, paddingHorizontal: 4 }}>
             <Sans size={9} color={t.textDim}>
               {msg.time}{msg.edited ? ' · edited' : ''}
@@ -150,6 +172,7 @@ const Bubble = React.memo(function Bubble({
             ) : null}
           </View>
 
+          {/* Reactions */}
           {reactions.length > 0 ? (
             <View style={{ flexDirection: 'row', gap: 4, marginTop: 2 }}>
               {reactions.map(([emoji, users]) => (
@@ -166,6 +189,7 @@ const Bubble = React.memo(function Bubble({
   );
 });
 
+/* ─── Main Screen ─────────────────────────────────────────────────────────── */
 export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const { t } = useTheme();
   const inputRef = useRef<TextInput>(null);
@@ -173,8 +197,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
 
   const currentUserId = useAppStore((s) => s.currentUserId);
   const canMessageUser = useAppStore((s) => s.canMessageUser);
-  const requestChat = useAppStore((s) => s.requestChat);
-  const sendNote = useAppStore((s) => s.sendNote);
   const openDirectConversation = useAppStore((s) => s.openDirectConversation);
   const createDirectConversation = useAppStore((s) => s.createDirectConversation);
   const sendDirectMessage = useAppStore((s) => s.sendDirectMessage);
@@ -193,15 +215,22 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const [replyToId, setReplyToId] = useState<number | null>(null);
   const [editMessageId, setEditMessageId] = useState<number | null>(null);
   const [actionMsg, setActionMsg] = useState<DirectMessage | null>(null);
-  const [noteVisible, setNoteVisible] = useState(false);
-  const [noteText, setNoteText] = useState('');
+  const [groupDetailsVisible, setGroupDetailsVisible] = useState(false);
   const [prefsVisible, setPrefsVisible] = useState(false);
-  const [kbHeight, setKbHeight] = useState(0);
+  const frame = useRef<View>(null);
+  const keyboardTop = useRef<number | null>(null);
+  const [keyboardOverlap, setKeyboardOverlap] = useState(0);
+  const measureKeyboardOverlap = useCallback(() => {
+    frame.current?.measureInWindow((_x, y, _width, height) => {
+      const top = keyboardTop.current;
+      if (mounted.current) setKeyboardOverlap(top === null ? 0 : Math.max(0, y + height - top));
+    });
+  }, []);
   const [deleteConfirm, setDeleteConfirm] = useState<DirectMessage | null>(null);
-  const [photo, setPhoto] = useState<Asset | null>(null);
-  const [photoPreview, setPhotoPreview] = useState('');
-  const [sendingPhoto, setSendingPhoto] = useState(false);
-  const photoSendInFlight = useRef(false);
+  const [draftAttachment, setDraftAttachment] = useState<{ type: 'image'; asset: Asset; area?: PostArea; locating?: boolean } | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<{ viewer: string; area?: PostArea; source: Awaited<ReturnType<typeof chatPhotoSource>> }>();
+  const [sendingAttachment, setSendingAttachment] = useState(false);
+  const attachmentSendInFlight = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -210,26 +239,34 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const sessionUid = useAppStore((state) => state.session?.user?.id);
   const [locating, setLocating] = useState(false);
   const [attachMenuVisible, setAttachMenuVisible] = useState(false);
-  const attachSlide = useRef(new Animated.Value(0)).current;
+  const [draftPlace, setDraftPlace] = useState<{ latitude: number; longitude: number; label: string } | null>(null);
+  const picking = useRef(false);
   const validUserThreadUid = type === 'user' && typeof id === 'string' && isUuid(id) ? id.trim() : '';
   const invalidUserThread = type === 'user' && !validUserThreadUid;
 
   const toggleAttachMenu = useCallback(() => {
-    if (attachMenuVisible) {
-      Animated.timing(attachSlide, { toValue: 0, duration: 200, easing: Easing.out(Easing.ease), useNativeDriver: true }).start(() => setAttachMenuVisible(false));
-    } else {
-      setAttachMenuVisible(true);
-      Animated.spring(attachSlide, { toValue: 1, bounciness: 6, speed: 14, useNativeDriver: true }).start();
-    }
-  }, [attachMenuVisible, attachSlide]);
+    Keyboard.dismiss();
+    setAttachMenuVisible(open => !open);
+  }, []);
+
 
   useEffect(() => {
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvent, (e) => setKbHeight(e.endCoordinates.height));
-    const hideSub = Keyboard.addListener(hideEvent, () => setKbHeight(0));
-    return () => { showSub.remove(); hideSub.remove(); };
-  }, []);
+    if (Platform.OS === 'android') return; // Native window insets resize the Android content root.
+    const show = Keyboard.addListener('keyboardDidShow', event => {
+      keyboardTop.current = event.endCoordinates.screenY;
+      measureKeyboardOverlap();
+    });
+    const change = Keyboard.addListener('keyboardWillChangeFrame', event => {
+      keyboardTop.current = event.endCoordinates.screenY;
+      measureKeyboardOverlap();
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => {
+      keyboardTop.current = null;
+      setKeyboardOverlap(0);
+    });
+    return () => { show.remove(); change.remove(); hide.remove(); };
+  }, [measureKeyboardOverlap]);
+  // Resolve thread
   useEffect(() => {
     if (type === 'user') {
       if (!validUserThreadUid) {
@@ -247,6 +284,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     }
   }, [type, id, openDirectConversation, validUserThreadUid]);
 
+  // Fallback profile generator
   const getNumericUserId = useCallback((uid: UserRef) => (
     typeof uid === 'number' ? uid : (isUuid(uid) ? stableUserIdFromUuid(uid) : 0)
   ), []);
@@ -255,12 +293,17 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     const num = getNumericUserId(userId);
     if (typeof userId === 'string' && !isUuid(userId)) return { id: userId, num, name: 'Member', avatar: '👤' };
     if (String(userId) === String(currentUserId)) return { id: userId, num, name: 'You', avatar: 'YOU' };
-    return { id: userId, num, name: `User ${num}`, avatar: '👤' };
-  }, [currentUserId, getNumericUserId]);
+    const name = chatGroups.find(group => group.id === Number(activeId))?.memberNames?.[num] || directConversations.find(conv => conv.userId === num)?.displayName;
+    return { id: userId, num, name: name || 'Member', avatar: name?.trim().slice(0, 1).toUpperCase() || 'M' };
+  }, [activeId, chatGroups, currentUserId, directConversations, getNumericUserId]);
 
-  const activeDirect = activeType === 'direct' ? directConversations.find((c) => c.id === Number(activeId) || c.backendConversationId === Number(activeId)) : null;
+  // A freshly opened DM acquires a server conversation ID after its first send.
+  const recipient = useRef(validUserThreadUid || directConversations.find(c => type === 'direct' && c.id === Number(id))?.targetUserUid);
+  const activeDirect = activeType === 'direct'
+    ? directConversations.find(c => recipient.current ? c.targetUserUid === recipient.current : c.id === Number(activeId))
+    : null;
   const activeGroup = activeType === 'group'
-    ? chatGroups.find((g) => g.id === Number(activeId) || g.backendGroupId === Number(activeId) || g.backendConversationId === Number(activeId))
+    ? chatGroups.find((g) => g.id === Number(activeId))
     : null;
   const threadId = activeGroup?.id ?? activeDirect?.id;
   const account = useAppStore((state) => state.session?.user?.id ?? String(state.currentUserId));
@@ -288,45 +331,74 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     [activeDirect?.messages, activeGroup?.messages, activeType],
   );
 
+  // inverted list needs reversed data
   const reversed = useMemo(() => [...messages].reverse(), [messages]);
 
   const messageMap = useMemo(() => messages.reduce<Record<number, DirectMessage>>((acc, m) => { acc[m.id] = m; return acc; }, {}), [messages]);
 
   const activeTitle = activeType === 'group' ? (activeGroup?.name || 'Group Chat') : (activeUser?.name || 'Chat');
-  const activeInitials = activeType === 'group' ? 'GRP' : (activeUser?.avatar || '??');
+  const activeInitials = activeType === 'group' ? activeTitle.trim().split(/\s+/).slice(0, 2).map(word => word.charAt(0)).join('').toUpperCase() : (activeUser?.avatar || '??');
   const activeThreadType: RetryThreadType | null = activeType === 'direct' || activeType === 'group' ? activeType : null;
 
   const backendId = activeGroup?.backendConversationId ?? activeDirect?.backendConversationId;
   const targetUid = activeDirect?.targetUserUid ?? validUserThreadUid;
 
+  const areaRevision = useRef(0);
+  const draftPhotoUri = draftAttachment?.type === 'image' ? draftAttachment.asset.uri : undefined;
+  useEffect(() => () => { if (draftPhotoUri) NativeModules.OutingPostMedia.discard(draftPhotoUri); }, [draftPhotoUri]);
+  const setPhotoArea = async (uri: string) => {
+    const revision = ++areaRevision.current;
+    const area = await readMediaArea().catch(() => undefined);
+    if (!mounted.current || areaRevision.current !== revision) return;
+    setDraftAttachment(current => current?.type === 'image' && current.asset.uri === uri
+      ? { ...current, area, locating: false } : current);
+  };
+
   const pickPhoto = async () => {
+    if (picking.current) return;
+    picking.current = true;
+    setAttachMenuVisible(false);
     try {
-      const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, maxWidth: 2048, maxHeight: 2048, quality: 0.8, assetRepresentationMode: 'compatible' });
+      const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, assetRepresentationMode: 'compatible' });
       if (result.didCancel) return;
       const asset = result.assets?.[0];
       if (result.errorCode || !asset) throw new Error('Could not select a photo.');
-      validatePhoto(asset);
-      setPhoto(asset);
-      toggleAttachMenu();
+      if (!asset.uri) throw Error('Could not read the photo.');
+      const uri: string = await NativeModules.OutingPostMedia.prepare(asset.uri, 'image', 'Original');
+      if (!mounted.current) { NativeModules.OutingPostMedia.discard(uri); return; }
+      const prepared = { uri, type: 'image/jpeg', fileName: 'photo.jpg' };
+      validatePhoto(prepared);
+      setDraftAttachment({ type: 'image', asset: prepared, locating: true });
+      void setPhotoArea(uri);
     } catch (error) {
       Alert.alert(error instanceof Error ? error.message : 'Could not select a photo.');
+    } finally {
+      picking.current = false;
     }
   };
 
-  const openPhoto = useCallback(async (attachmentId: number) => {
+  const openAttachment = useCallback(async (attachment: MessageAttachment) => {
+    const stillOpen = () => mounted.current && useAppStore.getState().session?.user?.id === sessionUid;
     try {
       const conversation = await resolvePhotoConversation(backendId, targetUid);
-      const data = await readChatPhoto(conversation, attachmentId);
-      if (mounted.current) setPhotoPreview(data);
-    } catch {
-      if (mounted.current) Alert.alert('This photo is unavailable.');
+      if (attachment.type !== 'image' || !sessionUid) return;
+      const source = await chatPhotoSource(conversation, attachment.id, sessionUid);
+      if (stillOpen()) setPhotoPreview({viewer: sessionUid, source, area: attachment.area});
+    } catch (error) {
+      if (stillOpen()) Alert.alert(error instanceof Error ? error.message : 'This attachment is unavailable.');
     }
-  }, [backendId, targetUid]);
+  }, [backendId, targetUid, sessionUid]);
 
   const onSend = async () => {
-    if ((!input.trim() && !photo) || photoSendInFlight.current) return;
+    if ((!input.trim() && !draftAttachment && !draftPlace) || locating || attachmentSendInFlight.current) return;
     if (editMessageId && activeThreadType) {
-      if (editMessage(threadId ?? Number(activeId), activeThreadType, editMessageId, input) !== 'updated') {
+      attachmentSendInFlight.current = true;
+      setSendingAttachment(true);
+      const result = await editMessage(threadId ?? Number(activeId), activeThreadType, editMessageId, input);
+      attachmentSendInFlight.current = false;
+      if (!mounted.current) return;
+      setSendingAttachment(false);
+      if (result !== 'updated') {
         Alert.alert('Could not edit this message');
         return;
       }
@@ -336,18 +408,23 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     }
 
     let attachment: MessageAttachment | undefined;
-    let photoConversation: number | undefined;
+    let attachmentConversation: number | undefined;
     let queued = false;
     try {
-      if (photo) {
-        photoSendInFlight.current = true;
-        setSendingPhoto(true);
-        photoConversation = await resolvePhotoConversation(backendId, targetUid);
-        attachment = await uploadChatPhoto(photoConversation, photo);
+      const content = draftPlace
+        ? [input.trim(), draftPlace.label, `https://www.google.com/maps?q=${draftPlace.latitude},${draftPlace.longitude}`].filter(Boolean).join('\n')
+        : input.trim() || 'Photo';
+      if (content.length > 2000) throw new Error('Shorten the message before sending.');
+      if (draftAttachment) {
+        attachmentSendInFlight.current = true;
+        setSendingAttachment(true);
+        attachmentConversation = await resolvePhotoConversation(backendId, targetUid);
+        if (!mounted.current || useAppStore.getState().session?.user?.id !== sessionUid) return;
+        attachment = await uploadChatPhoto(attachmentConversation, draftAttachment.asset);
+        if (draftAttachment.type === 'image' && draftAttachment.area) attachment.area = draftAttachment.area;
         if (!mounted.current || useAppStore.getState().session?.user?.id !== sessionUid) return;
       }
       const options = { replyToId: replyToId || undefined, attachments: attachment ? [attachment] : undefined };
-      const content = input.trim() || 'Photo';
       const idToSend = activeType === 'user'
         ? createDirectConversation(stableUserIdFromUuid(validUserThreadUid), undefined, validUserThreadUid)
         : threadId ?? Number(activeId);
@@ -356,37 +433,39 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
       if (send(idToSend, content, undefined, options) !== 'sent') throw new Error('Could not send this message.');
       queued = true;
       if (activeType === 'user') { setActiveType('direct'); setActiveId(idToSend); }
-      setPhoto(null);
+      setDraftAttachment(null);
+      setDraftPlace(null);
       setInput('');
       setReplyToId(null);
       if (attachMenuVisible) toggleAttachMenu();
     } catch (error) {
       if (mounted.current) Alert.alert(error instanceof Error ? error.message : 'Could not send this message.');
     } finally {
-      if (!queued && photoConversation && attachment) {
-        void discardChatPhoto(photoConversation, attachment.id).catch(() => undefined);
+      if (!queued && attachmentConversation && attachment) {
+        void discardChatPhoto(attachmentConversation, attachment.id).catch(() => undefined);
       }
-      photoSendInFlight.current = false;
-      if (mounted.current) setSendingPhoto(false);
+      attachmentSendInFlight.current = false;
+      if (mounted.current) setSendingAttachment(false);
     }
   };
 
   const addLocation = async () => {
-    if (locating) return;
+    if (picking.current) return;
+    picking.current = true;
+    setAttachMenuVisible(false);
     setLocating(true);
     try {
       if (await requestLocationPermissionOS() !== 'granted') {
         Alert.alert('Allow location access to add your location');
         return;
       }
-      const { latitude, longitude } = await getResolvedCurrentLocation();
-      const link = `https://www.google.com/maps?q=${latitude},${longitude}`;
-      setInput((draft) => draft ? `${draft} ${link}` : link);
-      toggleAttachMenu();
+      const { latitude, longitude, city } = await getResolvedCurrentLocation();
+      if (mounted.current) setDraftPlace({latitude, longitude, label: city.trim() || 'Shared location'});
     } catch {
       Alert.alert('Could not find your location');
     } finally {
-      setLocating(false);
+      picking.current = false;
+      if (mounted.current) setLocating(false);
     }
   };
 
@@ -407,42 +486,49 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     return (
       <Bubble
         msg={msg}
+        conversationId={backendId}
+        viewer={sessionUid}
         mine={mine}
         showAvatar={showAvatar}
         senderName={activeType === 'group' && !mine ? sender?.name : undefined}
         avatarInitials={sender?.avatar || '?'}
         replyPreview={reply ? { text: reply.text, deleted: reply.deleted, sender: getPerson(reply.fromUserId).name } : null}
         onLongPress={() => setActionMsg(msg)}
-        onOpenPhoto={openPhoto}
+        onOpenAttachment={openAttachment}
         onRetry={activeThreadType && (getOwnMessageDeliveryState(msg) === 'failed') ? () => retryMessage(threadId ?? Number(activeId), activeThreadType, msg.id) : undefined}
         t={t}
       />
     );
-  }, [openPhoto, currentUserId, reversed, messageMap, activeType, t, getPerson, activeThreadType, retryMessage, activeId, threadId]);
+  }, [backendId, sessionUid, openAttachment, currentUserId, reversed, messageMap, activeType, t, getPerson, activeThreadType, retryMessage, activeId, threadId]);
 
   const keyExtractor = useCallback((m: DirectMessage) => String(m.id), []);
 
-  const hasInput = (input.trim().length > 0 || !!photo) && !sendingPhoto;
-  const bottomPad = Platform.OS === 'ios' ? kbHeight : 0;
+  const hasInput = (input.trim().length > 0 || !!draftAttachment || !!draftPlace) && !sendingAttachment && !locating;
+
 
   return (
-    <View style={{ flex: 1, backgroundColor: t.bg, paddingBottom: bottomPad }}>
+    <View ref={frame} collapsable={false} onLayout={Platform.OS === 'ios' ? measureKeyboardOverlap : undefined} style={{ flex: 1, backgroundColor: t.bg, paddingBottom: keyboardOverlap }}>
+      {/* ── Header ─────────────────────────────────────────────── */}
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 2, borderBottomColor: t.border, gap: 10 }}>
         <Pressable onPress={onBack} hitSlop={10} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
           <View style={{ width: 10, height: 10, borderLeftWidth: 2.5, borderBottomWidth: 2.5, borderColor: t.text, transform: [{ rotate: '45deg' }] }} />
         </Pressable>
-        <ChatAvatar initials={activeInitials} size={40} t={t} />
-        <Pressable onPress={() => setPrefsVisible(true)} style={{ flex: 1 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={activeGroup ? 'View group details' : 'Conversation settings'}
+          onPress={() => activeGroup ? setGroupDetailsVisible(true) : setPrefsVisible(true)}
+          style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <ChatAvatar initials={activeInitials} size={40} photoId={activeGroup?.photoId} conversationId={backendId} t={t} />
+          <View style={{ flex: 1 }}>
           <Syne size={16} style={{ color: t.text }} numberOfLines={1}>{activeTitle}</Syne>
           <Sans size={10} color={t.textDim}>
             {activeType === 'group' ? `${activeGroup?.memberIds.length || 0} members` : 'Direct message'}
-          </Sans>
+          </Sans></View>
         </Pressable>
-        <Pressable onPress={() => setPrefsVisible(true)} style={{ width: 36, height: 36, backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center' }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="More conversation options" onPress={() => setPrefsVisible(true)} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
           <Sans size={16} weight="700" color={t.text}>⋯</Sans>
         </Pressable>
       </View>
 
+      {/* ── Messages (inverted FlatList) ────────────────────── */}
       <FlatList
         data={reversed}
         renderItem={renderItem}
@@ -452,6 +538,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         keyboardShouldPersistTaps="handled"
       />
 
+      {/* ── Input Area ─────────────────────────────────────── */}
       {invalidUserThread ? (
         <View style={{ borderTopWidth: 2, borderTopColor: t.border, padding: 16, backgroundColor: t.bg }}>
           <Sans size={12} color={t.textSub} style={{ textAlign: 'center' }}>
@@ -459,26 +546,17 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
           </Sans>
         </View>
       ) : (activeType === 'direct' || activeType === 'user') && !canDM ? (
-        <View style={{ borderTopWidth: 2, borderTopColor: t.border, padding: 16, backgroundColor: t.bg }}>
-          <Sans size={12} color={t.textSub} style={{ marginBottom: 10, textAlign: 'center' }}>
-            This account is private. Send a request or note.
-          </Sans>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <NeoBtn full small onPress={() => {
-              if (!activeUser) return;
-              const status = requestChat(activeUser.num);
-              Alert.alert(({ requested: 'Request sent', already: 'You already requested this chat', blocked: 'Chat is blocked', self: 'Choose another member', not_required: 'You can already message this member' })[status]);
-            }} style={{ flex: 1 }}>Request</NeoBtn>
-            <NeoBtn full small invert onPress={() => setNoteVisible(true)} style={{ flex: 1 }}>Note</NeoBtn>
-          </View>
+        <View style={{ padding: 16, alignItems: 'center', borderTopWidth: 1, borderTopColor: t.border }}>
+          <Sans size={14} color={t.textDim}>Messaging is unavailable for this account.</Sans>
         </View>
       ) : (
         <View style={{ borderTopWidth: 2, borderTopColor: t.border, backgroundColor: t.bg }}>
+          {/* Reply / Edit banner */}
           {replyTarget ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: t.surface, padding: 10, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: t.border, borderLeftWidth: 3, borderLeftColor: t.accent }}>
               <View style={{ flex: 1 }}>
                 <Sans size={10} weight="700" color={t.accent}>↩ Replying</Sans>
-                <Sans size={12} color={t.textSub} numberOfLines={1}>{replyTarget.deleted ? 'Deleted message' : replyTarget.text}</Sans>
+                <Sans size={12} color={t.textSub} numberOfLines={1}>{replyTarget.deleted ? 'Deleted message' : chatPreviewText(replyTarget.text)}</Sans>
               </View>
               <Pressable onPress={() => setReplyToId(null)} hitSlop={10} style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: t.border }}>
                 <Sans size={12} weight="700" color={t.textDim}>✕</Sans>
@@ -486,7 +564,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
             </View>
           ) : null}
           {editMessageId ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: t.surface, padding: 10, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: t.border, borderLeftWidth: 3, borderLeftColor: t.accent }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: t.surface, padding: 10, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: t.border, borderLeftWidth: 3, borderLeftColor: '#f59e0b' }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, gap: 6 }}>
                 <Text style={{ fontSize: 14 }}>✏️</Text>
                 <Sans size={12} weight="700" color={t.text}>Editing message</Sans>
@@ -497,40 +575,56 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
             </View>
           ) : null}
 
+          {/* Attachment drawer */}
           {attachMenuVisible ? (
-            <Animated.View style={{
-              flexDirection: 'row',
-              paddingHorizontal: 12,
-              paddingVertical: 10,
-              gap: 8,
-              borderBottomWidth: 1,
-              borderBottomColor: t.border,
-              backgroundColor: t.surface,
-              opacity: attachSlide,
-              transform: [{ translateY: attachSlide.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) }],
-            }}>
-              {sessionUid && !editMessageId ? <Pressable disabled={sendingPhoto} onPress={pickPhoto} style={{ flex: 1, alignItems: 'center', paddingVertical: 10, backgroundColor: t.bg, borderWidth: 2, borderColor: t.border }}>
-                <Sans size={12} weight="700" color={t.textDim}>Add photo</Sans>
-              </Pressable> : null}
-              <Pressable disabled={locating} onPress={addLocation} style={{ flex: 1, alignItems: 'center', paddingVertical: 10, backgroundColor: t.bg, borderWidth: 2, borderColor: t.border }}>
-                <Sans size={12} weight="700" color={t.textDim}>{locating ? 'Finding location...' : 'Add location to message'}</Sans>
-              </Pressable>
-            </Animated.View>
+            <View style={{flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingTop: 6}}>
+              {([
+                ['Photo', 'M3 5h18v14H3z M4 16l5-6 4 4 3-3 5 6 M16 8h.1', pickPhoto],
+
+                ['Location', 'M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z M14 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z', addLocation],
+              ] as const).map(([label, path, action]) => (
+                <Pressable key={label} accessibilityRole="button" accessibilityLabel={`Attach ${label.toLowerCase()}`} onPress={action}
+                  style={({pressed}) => ({minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, borderRadius: 12, backgroundColor: pressed ? t.surfaceHigh : 'transparent'})}>
+                  <Svg width={18} height={18} viewBox="0 0 24 24"><Path d={path} fill="none" stroke={t.text} strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" /></Svg>
+                  <Sans size={12} weight="700" color={t.text}>{label}</Sans>
+                </Pressable>
+              ))}
+            </View>
           ) : null}
 
-          {photo ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8 }}>
-            <Image source={{ uri: photo.uri }} style={{ width: 48, height: 48 }} />
-            <Sans size={12} color={t.textDim}>{sendingPhoto ? 'Uploading photo...' : 'Photo attached'}</Sans>
-            <Pressable disabled={sendingPhoto} onPress={() => setPhoto(null)}><Sans size={12} weight="700" color={t.text}>Remove</Sans></Pressable>
+          {locating && <Sans size={12} color={t.textDim} style={{padding: 10}}>Finding your location…</Sans>}
+          {draftPlace && <View style={{flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10}}>
+            <PlaceLink label={draftPlace.label} coords={draftPlace} color={t.text} />
+            <Pressable accessibilityRole="button" accessibilityLabel="Remove location" disabled={sendingAttachment} onPress={() => setDraftPlace(null)}><Sans size={12} color={t.textDim}>Remove</Sans></Pressable>
+          </View>}
+          {draftAttachment ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8 }}>
+            {draftAttachment.type === 'image' ? <Image source={{ uri: draftAttachment.asset.uri }} style={{ width: 52, height: 52, borderRadius: 10 }} /> : null}
+            {sendingAttachment && <Sans size={12} color={t.textDim}>Sending…</Sans>}
+            {draftAttachment.type === 'image' && <Pressable disabled={sendingAttachment} accessibilityRole="button" accessibilityLabel={draftAttachment.area || draftAttachment.locating ? 'Remove photo location' : 'Add photo location'} style={{flex: 1, minHeight: 44, justifyContent: 'center'}} onPress={() => {
+              if (draftAttachment.locating || draftAttachment.area) {
+                ++areaRevision.current;
+                setDraftAttachment({ ...draftAttachment, area: undefined, locating: false });
+              } else if (draftAttachment.asset.uri) {
+                setDraftAttachment({ ...draftAttachment, locating: true });
+                void setPhotoArea(draftAttachment.asset.uri);
+              }
+            }}><Sans size={11} color={t.text}>{draftAttachment.locating ? 'Locating…' : draftAttachment.area ? postAreaLabel(draftAttachment.area) + ' ×' : 'Add location'}</Sans></Pressable>}
+            <Pressable accessibilityRole="button" accessibilityLabel="Remove photo" disabled={sendingAttachment} onPress={() => setDraftAttachment(null)} style={{width: 44, height: 44, alignItems: 'center', justifyContent: 'center'}}><CloseGlyph color={t.text} /></Pressable>
           </View> : null}
 
+          {/* Composer row */}
           <View style={{ flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, paddingTop: 8, paddingBottom: 8, gap: 6 }}>
+            {/* + Attach button */}
             <Pressable
-              disabled={sendingPhoto}
+              accessibilityLabel="Attachments"
+              accessibilityRole="button"
+              accessibilityState={{expanded: attachMenuVisible}}
+              disabled={sendingAttachment || locating || !!editMessageId || !sessionUid}
               onPress={toggleAttachMenu}
               style={{
-                width: 38,
-                height: 38,
+                width: 44,
+                height: 44,
+                borderRadius: 22,
                 backgroundColor: attachMenuVisible ? t.text : t.surface,
                 borderWidth: 2,
                 borderColor: t.border,
@@ -542,8 +636,9 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
               <Text style={{ fontSize: 18, color: attachMenuVisible ? t.bg : t.text, transform: [{ rotate: attachMenuVisible ? '45deg' : '0deg' }] }}>+</Text>
             </Pressable>
 
+            {/* Text input */}
             <TextInput
-              editable={!sendingPhoto}
+              editable={!sendingAttachment}
               ref={inputRef}
               value={input}
               onChangeText={(text) => {
@@ -551,6 +646,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
                 if (attachMenuVisible) toggleAttachMenu();
               }}
               onSubmitEditing={onSend}
+              accessibilityLabel="Message"
               placeholder="Message..."
               placeholderTextColor={t.textDim}
               returnKeyType="send"
@@ -569,16 +665,20 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
                 fontSize: 15,
                 color: t.text,
                 maxHeight: 120,
-                minHeight: 38,
+                minHeight: 44,
+                borderRadius: 22,
               }}
             />
 
+            {/* Send button */}
             <Pressable
+              accessibilityRole="button" accessibilityLabel="Send message"
               onPress={onSend}
               disabled={!hasInput}
               style={{
-                width: 38,
-                height: 38,
+                width: 44,
+                height: 44,
+                borderRadius: 22,
                 backgroundColor: hasInput ? t.text : t.surface,
                 borderWidth: 2,
                 borderColor: t.border,
@@ -601,6 +701,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         </View>
       )}
 
+      {/* ── Action Menu ───────────────────────────────────── */}
       <MessageActionMenu
         visible={!!actionMsg}
         mine={String(actionMsg?.fromUserId) === String(currentUserId)}
@@ -610,7 +711,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
           if (actionMsg && !actionMsg.deleted) { setReplyToId(actionMsg.id); setEditMessageId(null); }
         }}
         onEdit={() => {
-          if (actionMsg && !actionMsg.deleted) { setPhoto(null); setEditMessageId(actionMsg.id); setReplyToId(null); setInput(actionMsg.text); inputRef.current?.focus(); }
+          if (actionMsg && !actionMsg.deleted) { setAttachMenuVisible(false); setDraftPlace(null); setDraftAttachment(null); setEditMessageId(actionMsg.id); setReplyToId(null); setInput(actionMsg.text); inputRef.current?.focus(); }
         }}
         onDelete={() => { if (actionMsg) onDeleteMsg(actionMsg); }}
         onReact={(emoji) => {
@@ -619,65 +720,52 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         t={t}
       />
 
-      <Modal visible={!!photoPreview} transparent animationType="fade" onRequestClose={() => setPhotoPreview('')}>
-        <View style={{ flex: 1, backgroundColor: t.bg, padding: 20 }}>
-          {photoPreview ? <Image source={{ uri: photoPreview }} resizeMode="contain" style={{ flex: 1 }} /> : null}
-          <NeoBtn onPress={() => setPhotoPreview('')}>Close photo</NeoBtn>
-        </View>
-      </Modal>
+      {photoPreview && photoPreview.viewer === sessionUid && (
+        <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent navigationBarTranslucent onRequestClose={() => setPhotoPreview(undefined)}>
+          <SafeAreaView style={{ flex: 1, backgroundColor: '#000' }}>
+            <Image accessibilityLabel="Full size photo" source={photoPreview.source} resizeMethod="resize" resizeMode="contain"
+              onError={() => { setPhotoPreview(undefined); Alert.alert('This photo is unavailable.'); }} style={{ flex: 1, width: '100%' }} />
+            {photoPreview.area?.label && postAreaLabel(photoPreview.area) !== 'Nearby area' &&
+              <PlaceLink label={postAreaLabel(photoPreview.area)} coords={photoPreview.area} color="#fff" style={{ marginLeft: 16, marginBottom: 8 }} />}
+            <SafeAreaView edges={['top', 'right']} pointerEvents="box-none" style={{position: 'absolute', top: 0, right: 4}}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close photo" onPress={() => setPhotoPreview(undefined)}
+                style={{width: 48, height: 48, alignItems: 'center', justifyContent: 'center'}}>
+                <View style={{width: 32, height: 32, borderRadius: 16, backgroundColor: '#202020cc', alignItems: 'center', justifyContent: 'center'}}>
+                  <CloseGlyph color="#fff" />
+                </View>
+              </Pressable>
+            </SafeAreaView>
+          </SafeAreaView>
+        </Modal>
+      )}
 
-      <Modal visible={noteVisible} transparent animationType="fade" onRequestClose={() => setNoteVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: 20 }}>
-          <View style={{ backgroundColor: t.bg, borderWidth: 2, borderColor: t.border, overflow: 'hidden', padding: 20 }}>
-            <Syne size={18} style={{ color: t.text, marginBottom: 6 }}>Send a Note</Syne>
-            <Sans size={13} color={t.textSub} style={{ marginBottom: 16 }}>Introduce yourself with a thoughtful note.</Sans>
-            <TextInput
-              value={noteText}
-              onChangeText={setNoteText}
-              multiline
-              placeholder="Write your note..."
-              placeholderTextColor={t.textDim}
-              style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, minHeight: 100, textAlignVertical: 'top', padding: 14, color: t.text, fontFamily: 'DMSans_400Regular', marginBottom: 16 }}
-            />
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <NeoBtn full small onPress={() => setNoteVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
-              <NeoBtn full small invert onPress={() => {
-                if (!activeUser) return;
-                const status = sendNote(activeUser.num, noteText);
-                if (status !== 'sent') {
-                  Alert.alert(({ empty: 'Write a note first', already: 'You already sent a note', blocked: 'Chat is blocked', self: 'Choose another member', not_required: 'You can already message this member' })[status]);
-                  return;
-                }
-                setNoteVisible(false);
-                setNoteText('');
-              }} style={{ flex: 1 }}>Send</NeoBtn>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
+      {activeGroup && groupDetailsVisible && <GroupChatDetails key={`${sessionUid}-${activeGroup.id}`} group={activeGroup} onClose={() => setGroupDetailsVisible(false)} />}
       <Modal visible={prefsVisible} transparent animationType="fade" onRequestClose={() => setPrefsVisible(false)}>
         <Pressable onPress={() => setPrefsVisible(false)} style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
-          <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.bg, borderTopWidth: 2, borderTopColor: t.border, padding: 20, paddingBottom: 40 }}>
+          <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, paddingBottom: 28 }}>
             <View style={{ height: 4, backgroundColor: t.border, width: 40, alignSelf: 'center', marginBottom: 20, borderRadius: 2 }} />
             <View style={{ alignItems: 'center', marginBottom: 24 }}>
-              <ChatAvatar initials={activeInitials} size={60} t={t} />
+              <ChatAvatar initials={activeInitials} photoId={activeGroup?.photoId} conversationId={backendId} size={60} t={t} />
               <Syne size={18} style={{ color: t.text, marginTop: 10 }}>{activeTitle}</Syne>
               <Sans size={12} color={t.textDim}>
                 {activeType === 'group' ? `${activeGroup?.memberIds.length || 0} members` : 'Direct message'}
               </Sans>
             </View>
             <View style={{ gap: 6 }}>
+              {activeGroup && <Pressable accessibilityRole="button" onPress={() => {
+                setPrefsVisible(false);
+                setGroupDetailsVisible(true);
+              }} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 }}>
+                <Sans weight="600">Group details and members</Sans>
+              </Pressable>}
               {preferenceKey && ([
                 { key: 'pinned', label: prefs?.pinned ? 'Unpin thread' : 'Pin thread' },
                 { key: 'muted', label: prefs?.muted ? 'Show unread badge' : 'Mute unread badge' },
-                { key: 'archived', label: prefs?.archived ? 'Unarchive thread' : 'Archive thread' },
               ] as const).map((item) => (
                 <Pressable key={item.key} onPress={() => {
                   togglePreference(preferenceKey, item.key);
                   setPrefsVisible(false);
-                  if (item.key === 'archived') onBack();
-                }} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border }}>
+                }} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44, paddingHorizontal: 6 }}>
                   <Sans size={15} weight="600" color={t.text}>{item.label}</Sans>
                 </Pressable>
               ))}
@@ -686,23 +774,27 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         </Pressable>
       </Modal>
 
+      {/* ── Delete Confirm Modal ──────────────────────────── */}
       <Modal visible={!!deleteConfirm} transparent animationType="fade" onRequestClose={() => setDeleteConfirm(null)}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: 20 }}>
-          <View style={{ backgroundColor: t.bg, borderWidth: 2, borderColor: t.border, overflow: 'hidden', padding: 20 }}>
+          <View style={{ backgroundColor: t.bg, borderRadius: 16, borderWidth: 1, borderColor: t.border, overflow: 'hidden', padding: 20 }}>
             <Syne size={18} style={{ color: t.text, marginBottom: 6 }}>Delete message?</Syne>
             <Sans size={14} color={t.textDim} style={{ marginBottom: 20 }}>This action cannot be undone.</Sans>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Pressable onPress={() => setDeleteConfirm(null)} style={{ flex: 1, paddingVertical: 12, alignItems: 'center', backgroundColor: t.surface, borderWidth: 1, borderColor: t.border }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12 }}>
+              <Pressable accessibilityRole="button" onPress={() => setDeleteConfirm(null)} style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' }}>
                 <Sans size={14} weight="600" color={t.text}>Cancel</Sans>
               </Pressable>
               <Pressable
-                onPress={() => {
-                  if (activeType !== 'user' && deleteConfirm) deleteMessage(threadId ?? Number(activeId), activeType, deleteConfirm.id);
+                onPress={async () => {
+                  const target = deleteConfirm;
                   setDeleteConfirm(null);
+                  if (activeType !== 'user' && target && await deleteMessage(threadId ?? Number(activeId), activeType, target.id) !== 'deleted' && mounted.current) {
+                    Alert.alert('Could not delete this message');
+                  }
                 }}
-                style={{ flex: 1, paddingVertical: 12, alignItems: 'center', backgroundColor: t.danger }}
+                accessibilityRole="button" style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' }}
               >
-                <Sans size={14} weight="700" color={t.inv}>Delete</Sans>
+                <Sans size={14} weight="700" color={t.danger}>Delete</Sans>
               </Pressable>
             </View>
           </View>

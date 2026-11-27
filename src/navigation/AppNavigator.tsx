@@ -1,23 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, Pressable, Modal, Keyboard, Platform } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, Pressable, Modal, Keyboard, Platform, PanResponder, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useTheme } from '../theme/ThemeContext';
-import { OutingsScreen } from '../screens/OutingsScreen';
-import { FeedScreen } from '../screens/FeedScreen';
-import { ChatScreen } from '../screens/ChatScreen';
-import { MeScreen } from '../screens/MeScreen';
-import { GroupDetailsScreen } from '../screens/details/GroupDetailsScreen';
-import { UserDetailsScreen } from '../screens/details/UserDetailsScreen';
-import { OutingDetailsScreen } from '../screens/details/OutingDetailsScreen';
-import { PostDetailsScreen } from '../screens/details/PostDetailsScreen';
-import { CreateOutingScreen } from '../screens/CreateOutingScreen';
-import { CreateChatGroupScreen } from '../screens/CreateChatGroupScreen';
-import { SearchOverlayScreen } from '../screens/SearchOverlayScreen';
-import { NotificationsScreen } from '../screens/NotificationsScreen';
-import { MyOutingsScreen } from '../screens/MyOutingsScreen';
-import { EditProfileScreen } from '../screens/EditProfileScreen';
 
 
 const Tab = createBottomTabNavigator();
@@ -27,6 +13,7 @@ function BottomTabBar({ state, navigation }: any) {
   const { t } = useTheme();
   const insets = useSafeAreaInsets();
   const [createOpen, setCreateOpen] = useState(false);
+  const afterDismiss = useRef<(() => void) | null>(null);
   const [kbVisible, setKbVisible] = useState(false);
 
   useEffect(() => {
@@ -47,41 +34,23 @@ function BottomTabBar({ state, navigation }: any) {
   ];
 
   const closeCreate = () => setCreateOpen(false);
-  const openCreateOuting = () => {
-    closeCreate();
-    navigation.getParent()?.navigate('CreateOuting');
-  };
-  const openCreatePost = () => {
-    closeCreate();
-    navigation.navigate('FeedTab', { openComposer: true });
-  };
   const activeTabName = tabs[state.index]?.name;
-  const showFloatingCreate = activeTabName === 'OutingsTab' || activeTabName === 'FeedTab';
-
-  const actionsByTab: Record<string, { label: string; run: () => void }[]> = {
-    OutingsTab: [{ label: 'Create Outing', run: openCreateOuting }],
-    FeedTab: [{ label: 'Create Post', run: openCreatePost }],
-    MeTab: [],
-  };
-  const activeActions = actionsByTab[activeTabName] || [];
-
-  const onFabPress = () => {
-    if (activeActions.length === 1) {
-      activeActions[0].run();
-      return;
-    }
-    setCreateOpen(true);
-  };
+  const feedActions = [
+    { label: 'Post', run: () => navigation.navigate('FeedTab', { openComposer: true }) },
+    { label: 'Story', run: () => navigation.navigate('FeedTab', { openStory: true }) },
+  ];
 
   return (
     <View style={{ position: 'relative', backgroundColor: t.bg }}>
-      <Modal visible={createOpen} transparent animationType="fade" onRequestClose={closeCreate}>
+      <Modal visible={createOpen} transparent animationType="fade" onRequestClose={closeCreate} onDismiss={() => { const run = afterDismiss.current; afterDismiss.current = null; run?.(); }}>
         <Pressable onPress={closeCreate} style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
           <Pressable
             onPress={(e) => e.stopPropagation()}
             style={{
               backgroundColor: t.bg,
-              borderTopWidth: 2,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              borderTopWidth: 1,
               borderTopColor: t.border,
               paddingHorizontal: 18,
               paddingTop: 18,
@@ -92,8 +61,12 @@ function BottomTabBar({ state, navigation }: any) {
             <Text style={{ fontFamily: 'Syne_0', fontSize: 12, color: t.textMute, letterSpacing: 1, textTransform: 'uppercase' }}>
               Create
             </Text>
-            {activeActions.map((action) => (
-              <Pressable key={action.label} onPress={action.run} style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, paddingVertical: 14, paddingHorizontal: 14 }}>
+            {feedActions.map((action) => (
+              <Pressable key={action.label} accessibilityRole="button" onPress={() => {
+                if (Platform.OS === 'ios') afterDismiss.current = action.run;
+                closeCreate();
+                if (Platform.OS !== 'ios') action.run();
+              }} style={{ backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.border, paddingVertical: 14, paddingHorizontal: 14 }}>
                 <Text style={{ fontFamily: 'Syne_0', fontSize: 14, color: t.text }}>{action.label}</Text>
               </Pressable>
             ))}
@@ -101,9 +74,10 @@ function BottomTabBar({ state, navigation }: any) {
         </Pressable>
       </Modal>
 
-      {showFloatingCreate ? (
+      {activeTabName === 'FeedTab' ? (
         <Pressable
-          onPress={onFabPress}
+          accessibilityRole="button" accessibilityLabel="Create"
+          onPress={() => setCreateOpen(true)}
           style={{
             position: 'absolute',
             right: 18,
@@ -159,18 +133,37 @@ function BottomTabBar({ state, navigation }: any) {
   );
 }
 
+function SwipeTab({ navigation, children }: { navigation: any; children: React.ReactNode }) {
+  const { width } = useWindowDimensions();
+  const responder = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, g) => {
+      if (Keyboard.isVisible() || g.numberActiveTouches !== 1 || Math.abs(g.dx) < 20 || Math.abs(g.dx) < 2.5 * Math.abs(g.dy)) return false;
+      return (g.dx > 0 && g.x0 <= 36) || (g.dx < 0 && g.x0 >= width - 36);
+    },
+    onPanResponderRelease: (_, g) => {
+      if (Math.abs(g.dx) < 55 || Math.abs(g.dx) < 2 * Math.abs(g.dy)) return;
+      const state = navigation.getState();
+      const next = state.routes[state.index + (g.dx < 0 ? 1 : -1)];
+      if (next) navigation.navigate(next.name);
+    },
+  }), [navigation, width]);
+  return <View style={{ flex: 1 }} {...responder.panHandlers}>{children}</View>;
+}
+
 function MainTabsScreen() {
   return (
     <Tab.Navigator
       initialRouteName="OutingsTab"
+      backBehavior="fullHistory"
+      screenLayout={({ navigation, children }) => <SwipeTab navigation={navigation}>{children}</SwipeTab>}
       tabBar={(props) => <BottomTabBar {...props} />}
       screenOptions={{ headerShown: false }}
     >
-      <Tab.Screen name="OutingsTab" component={OutingsScreen} />
-      <Tab.Screen name="FeedTab" component={FeedScreen} />
-      <Tab.Screen name="SearchTab" component={SearchOverlayScreen} />
-      <Tab.Screen name="ChatTab" component={ChatScreen} />
-      <Tab.Screen name="MeTab" component={MeScreen} />
+      <Tab.Screen name="OutingsTab" getComponent={() => require('../screens/OutingsScreen').OutingsScreen} />
+      <Tab.Screen name="FeedTab" getComponent={() => require('../screens/FeedScreen').FeedScreen} />
+      <Tab.Screen name="SearchTab" getComponent={() => require('../screens/SearchOverlayScreen').SearchOverlayScreen} />
+      <Tab.Screen name="ChatTab" getComponent={() => require('../screens/ChatScreen').ChatScreen} />
+      <Tab.Screen name="MeTab" getComponent={() => require('../screens/MeScreen').MeScreen} />
     </Tab.Navigator>
   );
 }
@@ -185,15 +178,17 @@ export function AppNavigator() {
       gestureDirection: 'horizontal'
     }}>
       <Stack.Screen name="Main" component={MainTabsScreen} />
-      <Stack.Screen name="GroupDetails" component={GroupDetailsScreen} />
-      <Stack.Screen name="OutingDetails" component={OutingDetailsScreen} />
-      <Stack.Screen name="PostDetails" component={PostDetailsScreen} />
-      <Stack.Screen name="UserDetails" component={UserDetailsScreen} />
-      <Stack.Screen name="CreateOuting" component={CreateOutingScreen} />
-      <Stack.Screen name="CreateChatGroup" component={CreateChatGroupScreen} />
-      <Stack.Screen name="Notifications" component={NotificationsScreen} />
-      <Stack.Screen name="MyOutings" component={MyOutingsScreen} />
-      <Stack.Screen name="EditProfile" component={EditProfileScreen} />
+      <Stack.Screen name="ChatThread" getComponent={() => require('../screens/ChatScreen').ChatScreen} />
+      <Stack.Screen name="SharedItem" getComponent={() => require('../screens/details/SharedItemScreen').SharedItemScreen} />
+      <Stack.Screen name="GroupDetails" getComponent={() => require('../screens/details/GroupDetailsScreen').GroupDetailsScreen} />
+      <Stack.Screen name="OutingDetails" getComponent={() => require('../screens/details/OutingDetailsScreen').OutingDetailsScreen} />
+      <Stack.Screen name="PostDetails" getComponent={() => require('../screens/details/PostDetailsScreen').PostDetailsScreen} />
+      <Stack.Screen name="UserDetails" getComponent={() => require('../screens/details/UserDetailsScreen').UserDetailsScreen} />
+      <Stack.Screen name="CreateOuting" getComponent={() => require('../screens/CreateOutingScreen').CreateOutingScreen} />
+      <Stack.Screen name="CreateChatGroup" getComponent={() => require('../screens/CreateChatGroupScreen').CreateChatGroupScreen} />
+      <Stack.Screen name="Notifications" getComponent={() => require('../screens/NotificationsScreen').NotificationsScreen} />
+      <Stack.Screen name="MyOutings" getComponent={() => require('../screens/MyOutingsScreen').MyOutingsScreen} />
+      <Stack.Screen name="EditProfile" getComponent={() => require('../screens/EditProfileScreen').EditProfileScreen} />
 
     </Stack.Navigator>
   );

@@ -1,25 +1,21 @@
+import { parseShareUrl, type ShareTarget } from './src/services/shareTarget';
 import 'react-native-url-polyfill/auto';
 import React, { useEffect, useRef, useState } from 'react';
-import { StatusBar, View, ActivityIndicator, Text, Button } from 'react-native';
+import { Linking, StatusBar, View, ActivityIndicator, Text, Button } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { AppNavigator } from './src/navigation/AppNavigator';
-import { OnboardingScreen } from './src/screens/onboarding/OnboardingScreen';
-import { DevTrigger } from './src/components/dev/DevTrigger';
 import { navigationRef, devControls } from './src/navigation/navigationRef';
 import { DevLogger } from './src/components/dev/DevLogger';
 import { useAppStore } from './src/store/appStore';
-import { supabase, supabaseConfigError } from './src/services/supabaseClient';
-import { refreshRelationships } from './src/services/socialService';
-import { refreshNotifications } from './src/services/notificationService';
-import { restoreAppSession } from './src/services/appSession';
-import { saveProfileEdits } from './src/services/profileService';
-import { flushPendingUploads } from './src/services/uploadService';
+import { supabaseConfigError } from './src/services/supabaseClient';
+import { startForegroundSync } from './src/services/foregroundSync';
+import { watchAppSession } from './src/services/appSession';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { ErrorToast } from './src/components/ui/ErrorToast';
 import { SplashScreen } from './src/components/SplashScreen';
-import { installGlobalErrorHandlers, recordPerf } from './src/services/telemetryService';
+import { installGlobalErrorHandlers } from './src/services/telemetryService';
 import { APP_ENV } from '@env';
 
 const isProductionRuntime = !__DEV__ || APP_ENV === 'production';
@@ -40,6 +36,30 @@ function AppContent() {
   const sessionUserId = useAppStore((s) => s.session?.user?.id || null);
   const ready = onboardingComplete;
   const prevRoute = useRef('');
+  const [pendingShare, setPendingShare] = useState<ShareTarget | null>(null);
+  const [navReady, setNavReady] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let receivedLink = false;
+    const receive = (url: string | null) => {
+      const target = url && parseShareUrl(url);
+      if (active && target) setPendingShare(target);
+    };
+    const subscription = Linking.addEventListener('url', event => { receivedLink = true; receive(event.url); });
+    void Linking.getInitialURL().then(url => { if (!receivedLink) receive(url); }).catch(() => {});
+    return () => { active = false; subscription.remove(); };
+  }, []);
+  useEffect(() => {
+    if (!ready || restoreStatus !== 'signedIn') { setNavReady(false); return; }
+    if (!sessionUserId || !pendingShare || !navReady || !navigationRef.isReady()) return;
+    const { kind, id } = pendingShare;
+    if (kind === 'post' || kind === 'outing' || kind === 'group') {
+      navigationRef.dispatch({ type: 'NAVIGATE', payload: { name: 'SharedItem', params: { kind, id: Number(id) } } });
+    }
+    if (kind === 'profile') navigationRef.dispatch({ type: 'NAVIGATE', payload: { name: 'UserDetails', params: { userUid: id } } });
+    setPendingShare(null);
+  }, [pendingShare, navReady, ready, restoreStatus, sessionUserId]);
+
 
   const [hydrated, setHydrated] = useState(false);
   const [storageDelayed, setStorageDelayed] = useState(false);
@@ -60,46 +80,14 @@ function AppContent() {
 
   useEffect(() => {
     if (!hydrated) return;
-    let active = true;
-    let revision = 0;
-    let timer: ReturnType<typeof setTimeout>;
-    // Supabase emits INITIAL_SESSION on subscription. Defer auth calls until its lock is released.
-    const { data } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'PASSWORD_RECOVERY' || event === 'USER_UPDATED') return;
-      clearTimeout(timer);
-      const revisionAtStart = ++revision;
-      if (!session || (useAppStore.getState().onboardingComplete &&
-        session.user.id !== useAppStore.getState().currentUserUid)) setRestoreStatus('checking');
-      timer = setTimeout(async () => {
-        const startedAt = Date.now();
-        const status = await restoreAppSession();
-        recordPerf('session_restore', Date.now() - startedAt, status !== 'unavailable');
-        if (active && revisionAtStart === revision) setRestoreStatus(status);
-      }, 0);
-    });
-    return () => {
-      active = false;
-      clearTimeout(timer);
-      data.subscription.unsubscribe();
-    };
+    return watchAppSession(setRestoreStatus);
   }, [hydrated, retry]);
 
   useEffect(() => {
-    if (restoreStatus !== 'signedIn' || !sessionUserId) return;
-    const flush = () => flushPendingUploads({
-      currentUserId: sessionUserId,
-      onAvatarUploaded: url => saveProfileEdits(sessionUserId, { avatarUrl: url }),
-    });
-    const refresh = () => {
-      void flush();
-      void refreshNotifications(sessionUserId);
-      void refreshRelationships(sessionUserId).catch(() => {});
-    };
-    refresh();
-    const timer = setInterval(refresh, 60_000);
-    return () => clearInterval(timer);
-  }, [restoreStatus, sessionUserId]);
-
+    if (restoreStatus !== 'signedIn' || !sessionUserId || !ready) return;
+    void useAppStore.getState().syncBackendData();
+    return startForegroundSync(sessionUserId);
+  }, [ready, restoreStatus, sessionUserId]);
   if (__DEV__) {
     devControls.setReady = (value: boolean) => {
       setOnboardingComplete(value);
@@ -130,10 +118,11 @@ function AppContent() {
       </View>
     );
   } else if (!ready || (restoreStatus !== 'signedIn' && isProductionRuntime)) {
+    const { OnboardingScreen } = require('./src/screens/onboarding/OnboardingScreen');
     content = (
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top', 'bottom']}>
         <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={t.bg} />
-        <OnboardingScreen />
+        <OnboardingScreen key={sessionUserId ?? 'guest'} />
       </SafeAreaView>
     );
   } else {
@@ -142,6 +131,7 @@ function AppContent() {
         <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={t.bg} />
         <NavigationContainer
           ref={navigationRef}
+          onReady={() => setNavReady(true)}
           onStateChange={(state) => {
             const current = getActiveRouteName(state);
             if (current !== prevRoute.current) {
@@ -187,6 +177,7 @@ function StartupConfigError() {
 }
 
 export default function App() {
+  const DevTrigger = isProductionRuntime ? React.Fragment : require('./src/components/dev/DevTrigger').DevTrigger;
   const appTree = (
     <ErrorBoundary>
       <AppContent />

@@ -1,5 +1,4 @@
 BEGIN;
-CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions, pg_temp;
 SELECT plan(9);
 
@@ -10,9 +9,13 @@ INSERT INTO auth.users(id,raw_user_meta_data)
   CROSS JOIN LATERAL unnest(ARRAY[f.host,f.guest,f.other_user]) AS id;
 DO $$ BEGIN PERFORM set_config('request.jwt.claim.sub',(SELECT host::text FROM outing_fixture),true); END $$;
 
+-- Seed legacy private rows that predate the premium creation gate.
+ALTER TABLE public.outings DISABLE TRIGGER guard_private_outing;
 CREATE TEMP TABLE created AS SELECT public.create_outing_v1('Outing lifecycle test','coffee','Test Crew','Park',
   'Bring water', now()+interval '2 days', 2, true,'host_review', ARRAY[guest,guest,host], ARRAY[]::bigint[], 'private-1') AS result
   FROM outing_fixture;
+
+ALTER TABLE public.outings ENABLE TRIGGER guard_private_outing;
 SELECT is((SELECT (result->>'invited_count')::int FROM created),1,'self and repeated invitations are excluded');
 SELECT is((SELECT public.create_outing_v1('Outing lifecycle test','coffee','Test Crew','Park',
   'Bring water', now()+interval '2 days',2,true,'host_review',ARRAY[guest],ARRAY[]::bigint[],'private-1') FROM outing_fixture),

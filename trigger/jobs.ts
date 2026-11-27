@@ -1,36 +1,7 @@
 import { Trigger } from "@trigger.dev/sdk";
 import { supabase } from "@trigger.dev/supabase";
 
-// 1. New Message Notification Job
-export const newMessageNotification = new Trigger({
-  id: "new-message-notification",
-  name: "New Message Notification",
-  on: supabase.onInsert({
-    table: "messages",
-  }),
-  run: async (event, ctx) => {
-    const { sender_id, text, conversation_id } = event.record;
-    
-    // Fetch participants in the conversation (excluding the sender)
-    const { data: participants } = await supabase
-      .from("conversation_participants")
-      .select("user_id")
-      .eq("conversation_id", conversation_id)
-      .neq("user_id", sender_id);
-    
-    if (!participants) return;
-
-    // Send Push Notification via FCM/APNS (Mocked)
-    for (const participant of participants) {
-      await ctx.runTask(`send-push-${participant.user_id}`, async () => {
-        ctx.logger.info(`Sending push to user ${participant.user_id}: ${text}`);
-        // Integration with FCM/APNS would go here
-      });
-    }
-  },
-});
-
-// 2. Gamification Job: Update Points on Attendance
+// Attendance points
 export const updatePointsOnAttendance = new Trigger({
   id: "update-points-on-attendance",
   name: "Update Points on Attendance",

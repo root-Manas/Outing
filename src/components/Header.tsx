@@ -5,6 +5,7 @@ import { Wordmark, Syne, Sans } from './Wordmark';
 import { sp } from '../theme/tokens';
 import { useNavigation } from '@react-navigation/native';
 import { useAppStore } from '../store/appStore';
+import { BackArrow } from './BackArrow';
 
 interface HeaderProps {
   title?: string;
@@ -56,6 +57,9 @@ export function Header({ title, back, onBack, right, wordmark, showNotification 
       <View style={{ flexDirection: 'row', alignItems: 'center', zIndex: 1 }}>
         {back ? (
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+            hitSlop={6}
             onPress={onBack ?? (() => navigation.goBack())}
             style={{
               backgroundColor: 'transparent',
@@ -72,7 +76,7 @@ export function Header({ title, back, onBack, right, wordmark, showNotification 
               elevation: 2,
             }}
           >
-            <View style={{ width: 10, height: 10, borderLeftWidth: 2.5, borderBottomWidth: 2.5, borderColor: t.text, transform: [{ rotate: '45deg' }] }} />
+            <BackArrow color={t.text} />
           </Pressable>
         ) : wordmark ? (
           <Wordmark size={20} />

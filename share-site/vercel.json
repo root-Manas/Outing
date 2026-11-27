@@ -1,0 +1,10 @@
+{
+  "rewrites": [
+    { "source": "/download", "destination": "/api/download" },
+    { "source": "/android-version.json", "destination": "/api/download?format=version" },
+    { "source": "/s/:kind/:id", "destination": "/api/link?kind=:kind&id=:id" },
+    { "source": "/s/invite", "destination": "/api/link?kind=invite" },
+    { "source": "/.well-known/assetlinks.json", "destination": "/api/association?platform=android" },
+    { "source": "/.well-known/apple-app-site-association", "destination": "/api/association?platform=ios" }
+  ]
+}

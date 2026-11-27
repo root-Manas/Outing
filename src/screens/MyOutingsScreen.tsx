@@ -7,6 +7,7 @@ import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { useOutingInvitations } from '../services/outingAttendance';
 import { useOutingClock } from '../services/useOutingClock';
+import { PlaceLink } from '../components/PlaceLink';
 import { useAppStore, Outing } from '../store/appStore';
 
 type Tab = 'Upcoming' | 'Invited' | 'Pending' | 'Hosted' | 'Past';
@@ -56,8 +57,9 @@ function OutingRow({ outing, onPress, t }: { outing: Outing; onPress: () => void
         <Syne size={14} style={{ color: t.text, marginBottom: 2 }} numberOfLines={1}>
           {outing.title}
         </Syne>
+        <PlaceLink value={outing.location} size={12} color={t.textSub} />
         <Sans size={12} color={t.textDim}>
-          {outing.location} · {mth} {dt || ''} · {outing.time}
+          {mth} {dt || ''} · {outing.time}
         </Sans>
       </View>
       <View style={{ width: 8, height: 8, borderRightWidth: 2, borderBottomWidth: 2, borderColor: t.textDim, transform: [{ rotate: '-45deg' }] }} />
@@ -93,6 +95,7 @@ export function MyOutingsScreen({ navigation }: any) {
   const participants = useAppStore((s) => s.outingParticipants);
   const currentUserId = useAppStore((s) => s.currentUserId);
 
+  const owner = useAppStore(s => s.session?.user?.id);
   const now = useOutingClock();
   const invitations = useOutingInvitations();
 
@@ -106,35 +109,23 @@ export function MyOutingsScreen({ navigation }: any) {
     for (const o of outingsRaw) {
       const status = participants[o.id]?.[currentUserId];
 
-      if (o.createdBy === currentUserId) {
-        hosted.push(o);
-      }
+      const future = new Date(o.date + 'T' + o.time).getTime() >= now;
+      const isHost = o.hostUserId ? o.hostUserId === owner : o.createdBy === currentUserId;
+      if (isHost) hosted.push(o);
 
-      if (invitations.has(o.id) || status === 'invited') {
-        if (new Date(`${o.date}T${o.time}`).getTime() >= now) invited.push(o);
-        continue;
-      }
-
-      if (status === 'confirmed') {
-        try {
-          if (new Date(`${o.date}T${o.time}`).getTime() >= now) upcoming.push(o);
-          else past.push(o);
-        } catch {
-          upcoming.push(o);
-        }
-      }
-
-      if (status === 'pending') {
+      if (status === 'confirmed' || isHost) {
+        (future ? upcoming : past).push(o);
+      } else if (future && (status === 'invited' || (!status && invitations.has(o.id)))) {
+        invited.push(o);
+      } else if (future && status === 'pending') {
         pending.push(o);
-      }
-
-      if (status === 'attended' || status === 'missed' || status === 'cancelled') {
-        if (!past.includes(o)) past.push(o);
+      } else if (!future && (status === 'attended' || status === 'missed' || status === 'cancelled')) {
+        past.push(o);
       }
     }
 
     return { Upcoming: upcoming, Invited: invited, Pending: pending, Hosted: hosted, Past: past };
-  }, [outingsRaw, participants, currentUserId, now, invitations]);
+  }, [outingsRaw, participants, currentUserId, owner, now, invitations]);
 
   const list = data[activeTab];
 
@@ -142,6 +133,7 @@ export function MyOutingsScreen({ navigation }: any) {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header back onBack={() => navigation.goBack()} title="My Outings" showNotification={false} />
 
+      {/* Tab Switcher */}
       <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: t.border }}>
         {TABS.map((tab) => {
           const isActive = tab === activeTab;
@@ -160,6 +152,7 @@ export function MyOutingsScreen({ navigation }: any) {
         })}
       </View>
 
+      {/* Content */}
       <ScrollView contentContainerStyle={{ paddingBottom: 100 }}>
         {list.length === 0 ? (
           <EmptyState tab={activeTab} t={t} />
@@ -177,3 +170,5 @@ export function MyOutingsScreen({ navigation }: any) {
     </View>
   );
 }
+
+

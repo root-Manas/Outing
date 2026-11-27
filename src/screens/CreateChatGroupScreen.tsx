@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, ScrollView, TextInput, Pressable } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { Header } from '../components/Header';
@@ -6,10 +6,9 @@ import { Syne, Sans } from '../components/Wordmark';
 import { NeoBtn } from '../components/NeoBtn';
 import { sp } from '../theme/tokens';
 
-import { CustomPrompt } from '../components/CustomPrompt';
 import { CreateChatGroupResult, useAppStore } from '../store/appStore';
 import { isUuid } from '../navigation/routeHelpers';
-import { supabase } from '../services/supabaseClient';
+import { usePeopleSearch } from '../services/usePeopleSearch';
 
 const createGroupNotice = (result: CreateChatGroupResult) => {
   if (result.status === 'member_required') return 'Add at least one member to create a group.';
@@ -23,58 +22,22 @@ export function CreateChatGroupScreen({ navigation }: any) {
   const [name, setName] = useState('');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
-  const [people, setPeople] = useState<Array<{ id: string; name: string; activities: string[] }>>([]);
-  const [loadingPeople, setLoadingPeople] = useState(false);
-  const [promptVisible, setPromptVisible] = useState(false);
-  const [createdGroupId, setCreatedGroupId] = useState<number | null>(null);
+  const owner = useAppStore(state => state.session?.user?.id);
+  const { peopleResults, peopleLoading: loadingPeople, peopleError } = usePeopleSearch(query, owner);
+  const creating = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const createChatGroup = useAppStore((s) => s.createChatGroup);
 
-  const pushNotice = (text: string) => {
-    setNotice(text);
-    setTimeout(() => setNotice(null), 2200);
-  };
-
   useEffect(() => {
-    let cancelled = false;
-    const run = async () => {
-      const q = query.trim();
-      if (q.length < 2) {
-        setLoadingPeople(false);
-        setPeople([]);
-        return;
-      }
-      setLoadingPeople(true);
-      try {
-        const { data, error } = await supabase.rpc('search_users_v1', {
-          p_query: q.toLowerCase(),
-          p_limit: 25,
-        });
-        if (error) throw error;
-        const rows = Array.isArray(data) ? data : [];
-        if (cancelled) return;
-        setPeople(rows
-          .map((r: any) => ({
-            id: String(r.id),
-            name: String(r.name || r.username || 'Member'),
-            activities: Array.isArray(r.activities) ? r.activities.map(String) : [],
-          }))
-          .filter((person) => isUuid(person.id)));
-      } catch (error: any) {
-        if (!cancelled) {
-          setPeople([]);
-          pushNotice(error?.message || 'Unable to load members.');
-        }
-      } finally {
-        if (!cancelled) setLoadingPeople(false);
-      }
-    };
-    void run();
-    return () => { cancelled = true; };
-  }, [query]);
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 2600);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
-  const visiblePeople = useMemo(() => people, [people]);
+  const visiblePeople = useMemo(() => peopleResults
+    .filter(person => isUuid(person.id) && person.id !== owner)
+    .map(person => ({ ...person, name: person.name || person.username || 'Member' })), [peopleResults, owner]);
   const validSelected = useMemo(() => selected.filter((id) => isUuid(id)), [selected]);
   const hasInvalidSelected = validSelected.length !== selected.length;
 
@@ -83,24 +46,25 @@ export function CreateChatGroupScreen({ navigation }: any) {
   };
 
   const create = async () => {
-    if (isCreating) return;
+    if (creating.current || !validSelected.length) return;
     if (hasInvalidSelected) {
       setSelected(validSelected);
-      pushNotice('Remove unresolved members before creating the group.');
+      setNotice('Remove unresolved members before creating the group.');
       return;
     }
+    creating.current = true;
     setIsCreating(true);
     try {
       const result = await createChatGroup(name, validSelected);
       if (result.status !== 'created') {
-        pushNotice(createGroupNotice(result));
+        setNotice(createGroupNotice(result));
         return;
       }
-      setCreatedGroupId(result.conversationId || result.groupId);
-      setPromptVisible(true);
+      navigation.replace('ChatThread', { groupId: result.groupId });
     } catch {
-      pushNotice('Could not create the group. Please retry.');
+      setNotice('Could not create the group. Please retry.');
     } finally {
+      creating.current = false;
       setIsCreating(false);
     }
   };
@@ -130,13 +94,15 @@ export function CreateChatGroupScreen({ navigation }: any) {
         </Sans>
       </View>
 
-      <ScrollView contentContainerStyle={{ padding: sp.lg, paddingBottom: 110 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: sp.lg, paddingBottom: 110 }}>
         {loadingPeople ? (
           <Sans size={12} color={t.textDim} style={{ marginBottom: 8 }}>Searching members...</Sans>
         ) : null}
         {!loadingPeople && query.trim().length < 2 ? (
           <Sans size={12} color={t.textDim} style={{ marginBottom: 8 }}>Type at least 2 characters to search members.</Sans>
         ) : null}
+        {peopleError ? <Sans size={13} color={t.danger}>{peopleError}</Sans> : null}
+        {!loadingPeople && !peopleError && query.trim().length >= 2 && !visiblePeople.length ? <Sans size={13} color={t.textDim}>No members found.</Sans> : null}
         {visiblePeople.map((person) => {
           const chosen = selected.includes(person.id);
           return (
@@ -175,20 +141,6 @@ export function CreateChatGroupScreen({ navigation }: any) {
           {isCreating ? 'Creating…' : 'Create Chat Group →'}
         </NeoBtn>
       </View>
-
-      <CustomPrompt
-        visible={promptVisible}
-        title="Chat Group Created"
-        message={`${name.trim() || 'New Group'} is ready. Start the conversation now.`}
-        primaryAction="Open Chat"
-        onPrimary={() => {
-          setPromptVisible(false);
-          if (createdGroupId) {
-            navigation.navigate('Main', { screen: 'ChatTab', params: { groupId: createdGroupId } });
-          }
-        }}
-        onClose={() => setPromptVisible(false)}
-      />
 
       {notice ? (
         <View style={{ position: 'absolute', left: sp.lg, right: sp.lg, bottom: 92, backgroundColor: t.text, borderWidth: 2, borderColor: t.text, padding: 12 }}>

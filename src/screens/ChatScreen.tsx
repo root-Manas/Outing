@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, BackHandler, AppState } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { ChatListScreen } from './chat/ChatListScreen';
 import { ChatThreadScreen } from './chat/ChatThreadScreen';
 import { UserRef, useAppStore } from '../store/appStore';
@@ -14,7 +15,6 @@ export function ChatScreen({ route, navigation }: any) {
   const userUid = route?.params?.userUid as string | undefined;
   const directId = route?.params?.directId as number | undefined;
   const groupId = route?.params?.groupId as number | undefined;
-  const syncChatData = useAppStore((s) => s.syncChatData);
   const startChatRealtime = useAppStore((s) => s.startChatRealtime);
   const stopChatRealtime = useAppStore((s) => s.stopChatRealtime);
   const [notice, setNotice] = useState<string | null>(null);
@@ -23,6 +23,7 @@ export function ChatScreen({ route, navigation }: any) {
   const routeUserId = typeof userId === 'string' ? userId : '';
   const fallbackUserUid = isUuid(routeUserId) ? routeUserId.trim() : '';
 
+  // If deeplinked with a userId or groupId, open thread directly
   const initialThread: ActiveThread = useMemo(() => (
     typeof directId === 'number' ? { type: 'direct', id: directId } :
     typeof groupId === 'number' ? { type: 'group', id: groupId } :
@@ -56,13 +57,35 @@ export function ChatScreen({ route, navigation }: any) {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  useEffect(() => {
-    void syncChatData();
-    startChatRealtime();
+  useFocusEffect(React.useCallback(() => {
+    if (AppState.currentState !== 'background') startChatRealtime();
+    const listener = AppState.addEventListener('change', next => {
+      if (next === 'active') startChatRealtime();
+      else if (next === 'background') stopChatRealtime();
+    });
     return () => {
+      listener.remove();
       stopChatRealtime();
     };
-  }, [syncChatData, startChatRealtime, stopChatRealtime]);
+  }, [startChatRealtime, stopChatRealtime]));
+
+  const closeThread = React.useCallback(() => {
+    if (route?.name === 'ChatThread') {
+      navigation.goBack();
+      return;
+    }
+    setActive(null);
+    navigation.setParams?.({ userId: undefined, userUid: undefined, groupId: undefined, directId: undefined });
+  }, [navigation, route?.name]);
+
+  useFocusEffect(React.useCallback(() => {
+    if (!active) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeThread();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [active, closeThread]));
 
   return (
     <View style={{ flex: 1 }}>
@@ -77,10 +100,7 @@ export function ChatScreen({ route, navigation }: any) {
           key={`${active.type}:${active.id}`}
           type={active.type}
           id={active.id}
-          onBack={() => {
-            setActive(null);
-            navigation.setParams?.({ userId: undefined, userUid: undefined, groupId: undefined, directId: undefined });
-          }}
+          onBack={closeThread}
         />
       ) : (
         <ChatListScreen

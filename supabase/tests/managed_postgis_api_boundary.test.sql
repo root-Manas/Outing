@@ -1,0 +1,16 @@
+BEGIN;
+SET LOCAL search_path=public,extensions,pg_temp;
+SELECT plan(4);
+SET LOCAL ROLE anon;
+SET LOCAL request.path = '/spatial_ref_sys';
+SELECT throws_ok('SELECT outing_api_guard.check_request()', '42501', 'Resource is unavailable through the application API', 'anonymous requests cannot access managed catalog');
+SET LOCAL request.path = '/rpc/check_username_availability';
+SELECT lives_ok('SELECT outing_api_guard.check_request()', 'ordinary anonymous RPC retains its own access checks');
+SET LOCAL ROLE authenticated;
+SET LOCAL request.path = '/spatial_ref_sys';
+SELECT throws_ok('SELECT outing_api_guard.check_request()', '42501', 'Resource is unavailable through the application API', 'authenticated requests cannot access managed catalog');
+SET LOCAL request.path = '/profiles';
+SELECT lives_ok('SELECT outing_api_guard.check_request()', 'ordinary app tables retain their own access checks');
+RESET ROLE;
+SELECT * FROM finish();
+ROLLBACK;

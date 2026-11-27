@@ -1,36 +1,60 @@
-import React, { useState } from 'react';
-import { View, ScrollView, Text, Pressable, Modal, Linking } from 'react-native';
+import { PlaceLink } from '../../components/PlaceLink';
+import { shareContent } from '../../services/shareContent';
+import React, { useRef, useState } from 'react';
+import { View, ScrollView, Text, Pressable, Modal } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { Syne, Sans } from '../../components/Wordmark';
 import { NeoBtn } from '../../components/NeoBtn';
 import { sp } from '../../theme/tokens';
 import { useActivityCatalog } from '../../services/activityService';
-import { useAppStore } from '../../store/appStore';
+import { useAppStore, type Group } from '../../store/appStore';
 
 export function GroupDetailsScreen({ navigation, route }: any) {
   const { t } = useTheme();
   const { groupId } = route.params || {};
   const getGroupById = useAppStore((s) => s.getGroupById);
-  const getGroupMembers = useAppStore((s) => s.getGroupMembers);
+  const memberIds = useAppStore(s => s.groupMembers[groupId]);
   const joinGroup = useAppStore((s) => s.joinGroup);
   const currentUserId = useAppStore((s) => s.currentUserId);
   const currentUserUid = useAppStore((s) => s.currentUserUid);
 
-  const group = getGroupById(groupId);
+  const viewerUid = useAppStore(s => s.session?.user.id);
+  const group = getGroupById(groupId) || (viewerUid && route.params.sharedFor === viewerUid ? route.params.sharedGroup as Group : undefined);
   const [membersVisible, setMembersVisible] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const activityCatalog = useActivityCatalog(group ? [group.activity] : []);
   const act = activityCatalog.find(item => item.id === group?.activity);
-  const memberIds = group ? getGroupMembers(group.id) : [];
-  const members = memberIds.map((id) => ({
+  const busy = useRef(false);
+  const [joining, setJoining] = useState(false);
+  // In a real app, this would fetch profiles from supabase
+  const members = (memberIds ?? []).map((id) => ({
     id,
     name: id === currentUserId ? 'You' : `Member ${id}`,
     avatar: id === currentUserId ? 'YOU' : 'U',
     sessions: 0,
   }));
-  const joined = memberIds.includes(currentUserId);
+  const joined = memberIds?.includes(currentUserId) ?? false;
+  const onJoin = async () => {
+    if (!group || busy.current) return;
+    busy.current = true;
+    setJoining(true);
+    setNotice(null);
+    try {
+      const status = await joinGroup(group.id);
+      if (typeof status === 'object') {
+        navigation.navigate('SharedItem', { kind: 'outing', id: status.outingId });
+        return;
+      }
+      if (status === 'blocked') setNotice('Could not join this group. Check your access or try again.');
+    } catch {
+      setNotice('Could not check group access. Try again.');
+    } finally {
+      busy.current = false;
+      setJoining(false);
+    }
+  };
   const openMemberProfile = (id: number) => {
     if (id === currentUserId && currentUserUid) {
       navigation.navigate('UserDetails', { userUid: currentUserUid, userId: currentUserId });
@@ -60,6 +84,9 @@ export function GroupDetailsScreen({ navigation, route }: any) {
           <View style={{ width: 80, height: 80, backgroundColor: t.surface, borderWidth: 3, borderColor: t.border, alignItems: 'center', justifyContent: 'center', marginBottom: sp.md }}>
             <Text style={{ fontSize: 40 }}>{act?.emoji}</Text>
           </View>
+          <Pressable accessibilityRole="button" onPress={() => void shareContent('group', group.id, group.name)} style={{ padding: 12 }}>
+            <Sans size={13} weight="700" color={t.accent}>Share group</Sans>
+          </Pressable>
           <Syne size={24} style={{ color: t.text, textAlign: 'center', marginBottom: 6 }}>{group.name}</Syne>
           <Sans size={14} color={t.textMute}>Organized by {group.host}</Sans>
         </View>
@@ -69,16 +96,12 @@ export function GroupDetailsScreen({ navigation, route }: any) {
             full
             small
             invert={joined}
-            onPress={() => {
-              const status = joinGroup(group.id);
-              if (status === 'joined') setNotice('You are now part of this group.');
-              if (status === 'already') setNotice('You are already a member.');
-              if (status === 'blocked') setNotice('Unable to join this group.');
-              setTimeout(() => setNotice(null), 2200);
-            }}
+            disabled={joining || joined}
+            onPress={() => { void onJoin(); }}
           >
-            {joined ? '✓ You are in' : 'Join Group'}
+            {joined ? 'Joined' : joining ? 'Checking…' : 'Join group'}
           </NeoBtn>
+          {notice && <View accessibilityLiveRegion="polite" style={{ marginTop: 8 }}><Sans size={13} color={t.danger}>{notice}</Sans></View>}
         </View>
 
         <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
@@ -100,7 +123,7 @@ export function GroupDetailsScreen({ navigation, route }: any) {
             </View>
             <View style={{ flex: 1 }}>
               <Sans size={11} color={t.textDim} style={{ textTransform: 'uppercase', marginBottom: 4 }}>Status</Sans>
-              <Sans size={14} weight="600" color={t.text}>{group.open ? 'Open to Join' : 'Invite Only'}</Sans>
+              <Sans size={14} weight="600" color={t.text}>{group.open ? 'Public' : 'Private'}</Sans>
             </View>
           </View>
         </View>
@@ -117,31 +140,11 @@ export function GroupDetailsScreen({ navigation, route }: any) {
           {(() => {
             // Extract venue from nextMeet format: "Day · Time · Venue"
             const parts = group.nextMeet.split('·').map((s: string) => s.trim());
-            const venue = parts.length >= 3 ? parts.slice(2).join(' · ') : group.nextMeet;
-            const mapsQuery = encodeURIComponent(`${venue}, Pune`);
+            const venue = parts.length >= 3 ? parts.slice(2).join(' · ') : '';
             return (
               <>
-                <Sans size={14} color={t.textSub} style={{ marginBottom: 4 }}>{venue}</Sans>
-                <Sans size={12} color={t.textDim} style={{ marginBottom: sp.md }}>{group.nextMeet}</Sans>
-                <Pressable
-                  onPress={() => {
-                    const url = `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`;
-                    Linking.openURL(url).catch(() => {});
-                  }}
-                  style={{
-                    backgroundColor: t.surfaceHigh,
-                    borderWidth: 2,
-                    borderColor: t.border,
-                    paddingVertical: 14,
-                    alignItems: 'center',
-                    flexDirection: 'row',
-                    justifyContent: 'center',
-                    gap: 8,
-                  }}
-                >
-                  <Text style={{ fontSize: 18 }}>📍</Text>
-                  <Syne size={13} style={{ color: t.text }}>Open in Maps</Syne>
-                </Pressable>
+                {venue ? <PlaceLink value={venue} color={t.textSub} size={14} /> : <Sans color={t.textMute}>Venue to be announced</Sans>}
+                {Boolean(group.nextMeet) && <Sans size={12} color={t.textMute}>{parts.slice(0, 2).join(' · ')}</Sans>}
               </>
             );
           })()}
@@ -187,11 +190,8 @@ export function GroupDetailsScreen({ navigation, route }: any) {
         </View>
       </Modal>
 
-      {notice ? (
-        <View style={{ position: 'absolute', left: sp.lg, right: sp.lg, bottom: 90, backgroundColor: t.text, borderWidth: 2, borderColor: t.text, padding: 12 }}>
-          <Sans size={12} color={t.bg}>{notice}</Sans>
-        </View>
-      ) : null}
+
     </View>
   );
 }
+

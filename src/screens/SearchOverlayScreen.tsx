@@ -1,293 +1,622 @@
-import { useActivityCatalog } from '../services/activityService';
-import React, { useCallback, useMemo, useState } from 'react';
-import { View, TextInput, Pressable, ScrollView, Text, RefreshControl } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import {
+  FlatList,
+  Image,
+  Pressable,
+  ScrollView,
+  TextInput,
+  View,
+} from 'react-native';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeContext';
 import { Syne, Sans } from '../components/Wordmark';
-import { sp } from '../theme/tokens';
-import { MONTH_SHORT } from '../data/catalog';
-import { useAppStore } from '../store/appStore';
-import { useOutingInvitations } from '../services/outingAttendance';
+import { ActivityBubblePicker } from '../components/ActivityBubblePicker';
+import { PlaceLink } from '../components/PlaceLink';
+import { normalizeMediaUrl, useAppStore } from '../store/appStore';
 import { usePeopleSearch } from '../services/usePeopleSearch';
+import { useActivityCatalog } from '../services/activityService';
+import { useOutingClock } from '../services/useOutingClock';
+import { canBrowseOuting } from '../services/outingDiscovery';
+import { searchScore } from '../services/searchScore';
+import { useOutingSearch } from '../services/useOutingSearch';
 
-type FilterType = 'All' | 'Outings' | 'Groups' | 'People';
+const filters = ['All', 'Outings', 'Groups', 'People'] as const;
+type Filter = (typeof filters)[number];
+type Row = {
+  id: string | number;
+  kind: 'People' | 'Groups' | 'Outings';
+  title: string;
+  detail: string;
+  venue?: string;
+  avatar?: string;
+  score: number;
+  time?: number;
+  remote?: boolean;
+};
+
+function PersonAvatar({ name, url }: { name: string; url?: string }) {
+  const { t } = useTheme();
+  const [failed, setFailed] = useState('');
+  const uri = normalizeMediaUrl(url);
+  const parts = name.trim().split(/\s+/u);
+  const initials =
+    (Array.from(parts[0])[0] || '') +
+    (parts.length > 1 ? Array.from(parts[parts.length - 1])[0] : '');
+  return (
+    <View
+      style={{
+        width: 46,
+        height: 46,
+        borderRadius: 23,
+        overflow: 'hidden',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: t.surfaceHigh,
+      }}
+    >
+      {uri.startsWith('https://') && failed !== uri ? (
+        <Image
+          source={{ uri }}
+          style={{ width: 46, height: 46 }}
+          onError={() => setFailed(uri)}
+        />
+      ) : (
+        <Sans size={16} weight="700" color={t.textSub}>
+          {initials.toUpperCase()}
+        </Sans>
+      )}
+    </View>
+  );
+}
 
 export function SearchOverlayScreen({ navigation }: any) {
-  const invitations = useOutingInvitations();
   const { t } = useTheme();
   const insets = useSafeAreaInsets();
+  const now = useOutingClock();
   const [query, setQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState<FilterType>('All');
-  
-  const currentUserId = useAppStore((s) => s.currentUserId);
-  const outings = useAppStore((s) => s.outings);
-  const groups = useAppStore((s) => s.groups);
-  const activityCatalog = useActivityCatalog([...outings, ...groups].map(item => item.activity));
-  const canSeeOuting = useAppStore((s) => s.canSeeOuting);
-  const profile = useAppStore((s) => s.profile);
-  const syncBackendData = useAppStore((s) => s.syncBackendData);
+  const [filter, setFilter] = useState<Filter>('All');
+  const [activity, setActivity] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const userUid = useAppStore(s => s.currentUserUid);
-  const { peopleResults, peopleLoading, peopleError } = usePeopleSearch(query, userUid);
+  const [reload, setReload] = useState(0);
+  const outings = useAppStore(s => s.outings);
+  const groups = useAppStore(s => s.groups);
+  const interests = useAppStore(s => s.profile.activities);
+  const uid = useAppStore(s => s.session?.user?.id);
+  const userId = useAppStore(s => s.currentUserId);
+  const attendance = useAppStore(s => s.outingParticipants);
+  const sync = useAppStore(s => s.syncBackendData);
+  const catalog = useActivityCatalog(
+    [...outings, ...groups].map(item => item.activity),
+  );
+  const labels = useMemo(() => new Map(catalog.map(a => [a.id, a])), [catalog]);
+  const term = query.trim().replace(/^@/, '').toLowerCase();
+  const peopleTab = filter === 'People';
+  const includePeople = peopleTab || (filter === 'All' && !activity);
+  const includeOutings = filter === 'All' || filter === 'Outings';
+  const people = usePeopleSearch(includePeople ? term : '', uid, reload);
+  const remote = useOutingSearch(
+    includeOutings ? uid : null,
+    term,
+    activity,
+    reload,
+  );
 
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      await syncBackendData({ force: true });
-    } finally {
-      setRefreshing(false);
+  const rows = useMemo(() => {
+    const list: Row[] = [];
+    if (includeOutings && remote.enabled) {
+      for (const o of remote.rows) {
+        const date = new Date(o.start_time).getTime();
+        if (date <= now) continue;
+        list.push({
+          id: o.id,
+          kind: 'Outings',
+          title: o.title,
+          detail:
+            o.activity_label || labels.get(o.activity_id)?.label || 'Outing',
+          venue: o.location_name || undefined,
+          time: date,
+          remote: true,
+          score: Math.max(0, searchScore(term, o.title, o.location_name || '')),
+        });
+      }
+    } else if (includeOutings) {
+      for (const o of outings) {
+        const date = new Date(o.date + 'T' + o.time).getTime();
+        if (
+          !(date > now) ||
+          (activity && o.activity !== activity) ||
+          !canBrowseOuting(o, userId, attendance[o.id]?.[userId], uid)
+        )
+          continue;
+        const type = labels.get(o.activity);
+        const score = searchScore(
+          term,
+          o.title,
+          [type?.label, type?.category, o.location].join(' '),
+        );
+        if (score >= 0)
+          list.push({
+            id: o.id,
+            kind: 'Outings',
+            title: o.title,
+            detail: type?.label || 'Outing',
+            venue: o.location,
+            time: date,
+            score: term ? score : Number(interests.includes(o.activity)),
+          });
+      }
     }
-  }, [syncBackendData]);
-
-  const myActivities = useMemo(() => profile.activities ?? [], [profile.activities]);
-  const normalized = query.trim().toLowerCase();
-
-  const results = useMemo(() => {
-    const filteredGroups = groups.filter((g) => {
-      if (!normalized) return true;
-      return g.name.toLowerCase().includes(normalized) || g.activity.toLowerCase().includes(normalized);
-    }).sort((a, b) => b.members - a.members);
-
-    const outingItems = outings.filter((o) => {
-      if (!invitations.has(o.id) && !canSeeOuting(o.id, currentUserId)) return false;
-      if (!normalized) return true;
-      return o.title.toLowerCase().includes(normalized) || o.location.toLowerCase().includes(normalized) || o.group.toLowerCase().includes(normalized);
-    }).map(o => {
-      const daysAway = Math.max(0, (new Date(`${o.date}T${o.time}`).getTime() - Date.now()) / 86400000);
-      let score = 100 - daysAway;
-      if (myActivities.includes(o.activity)) score += 20;
-      return { ...o, score };
-    }).sort((a, b) => b.score - a.score);
-
-    return { people: peopleResults, groups: filteredGroups, outings: outingItems };
-  }, [canSeeOuting, currentUserId, groups, myActivities, normalized, outings, peopleResults, invitations]);
-
-  let topMatch: any = null;
-  let topMatchType: 'group' | 'outing' | 'person' | null = null;
-  if (normalized) {
-    const topPerson = results.people[0];
-    const topGroup = results.groups[0];
-    const topOuting = results.outings[0];
-    if (topPerson) {
-      topMatch = topPerson;
-      topMatchType = 'person';
-    } else if (topOuting && (!topGroup || topOuting.score > 50)) {
-      topMatch = topOuting;
-      topMatchType = 'outing';
-    } else if (topGroup) {
-      topMatch = topGroup;
-      topMatchType = 'group';
+    if (filter === 'Groups' || (filter === 'All' && (term || activity))) {
+      for (const g of groups) {
+        if (activity && g.activity !== activity) continue;
+        const type = labels.get(g.activity);
+        const score = searchScore(
+          term,
+          g.name,
+          [type?.label, type?.category].join(' '),
+        );
+        if (score >= 0)
+          list.push({
+            id: g.id,
+            kind: 'Groups',
+            title: g.name,
+            detail: 'Group' + (type ? ' · ' + type.label : ''),
+            score,
+          });
+      }
     }
-  }
+    if (includePeople && term.length >= 2) {
+      for (const p of people.peopleResults) {
+        const name = p.name || p.username || 'Member';
+        const score = Math.max(
+          searchScore(term, name, [p.username, p.city].join(' ')),
+          searchScore(term, p.username || ''),
+        );
+        if (score >= 0)
+          list.push({
+            id: p.id,
+            kind: 'People',
+            title: name,
+            avatar: p.avatar_url || undefined,
+            detail: [p.username && '@' + p.username, p.city]
+              .filter(Boolean)
+              .join(' · '),
+            score,
+          });
+      }
+    }
+    return list.sort(
+      (a, b) =>
+        b.score - a.score ||
+        (a.time ?? Infinity) - (b.time ?? Infinity) ||
+        a.title.localeCompare(b.title),
+    );
+  }, [
+    activity,
+    attendance,
+    filter,
+    groups,
+    includeOutings,
+    includePeople,
+    interests,
+    labels,
+    now,
+    outings,
+    people.peopleResults,
+    remote.enabled,
+    remote.rows,
+    term,
+    uid,
+    userId,
+  ]);
 
-  const suggestedOutings = results.outings.slice(0, 5);
-
+  const topics = useMemo(() => {
+    const visible = outings.filter(
+      o =>
+        new Date(o.date + 'T' + o.time).getTime() > now &&
+        canBrowseOuting(o, userId, attendance[o.id]?.[userId], uid),
+    );
+    return [
+      ...new Set([
+        ...interests,
+        ...visible.map(o => o.activity),
+        'coffee',
+        'hiking',
+        'football',
+        'music',
+      ]),
+    ]
+      .map(id => labels.get(id))
+      .filter(a => !!a)
+      .slice(0, 6);
+  }, [attendance, interests, labels, now, outings, uid, userId]);
+  const selectActivity = (id: string) => {
+    setActivity(activity === id ? null : id);
+    setPicking(false);
+  };
+  const open = (r: Row) => {
+    if (r.kind === 'People')
+      navigation.navigate('UserDetails', { userUid: r.id });
+    else if (r.kind === 'Groups')
+      navigation.navigate('GroupDetails', { groupId: r.id });
+    else if (r.remote)
+      navigation.navigate('SharedItem', { kind: 'outing', id: r.id });
+    else navigation.navigate('OutingDetails', { outingId: r.id });
+  };
+  const feature =
+    !term && !activity && includeOutings
+      ? rows.find(r => r.kind === 'Outings')
+      : undefined;
+  const loading = remote.busy || (includePeople && people.peopleLoading);
+  const error = remote.error || (includePeople && !!people.peopleError);
+  const retry = () => {
+    if (remote.error && !people.peopleError) remote.next();
+    else setReload(n => n + 1);
+  };
+  const action = (label: string, onPress: () => void) => (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={{ paddingVertical: 12 }}
+    >
+      <Sans size={14} weight="700" color={t.accent}>
+        {label}
+      </Sans>
+    </Pressable>
+  );
+  const shortTime = (ms: number) =>
+    new Date(ms).toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+    });
   return (
-    <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <View style={{ paddingTop: Math.max(insets.top, sp.md), paddingBottom: sp.md, backgroundColor: t.surfaceHigh, borderBottomWidth: 1, borderBottomColor: t.border }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: sp.lg, marginBottom: sp.lg }}>
-          <Syne size={28} style={{ color: t.text }}>Discover</Syne>
-        </View>
-
-        <View style={{ paddingHorizontal: sp.lg }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: t.surface, borderRadius: 20, paddingHorizontal: 16, height: 50, borderWidth: 1, borderColor: t.border }}>
-            <Text style={{ fontSize: 18, marginRight: 12 }}>🔍</Text>
-            <TextInput
-              autoFocus
-              placeholder="Search people, groups, or outings..."
-              placeholderTextColor={t.textDim}
-              value={query}
-              onChangeText={setQuery}
-              style={{ flex: 1, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 16, padding: 0 }}
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: t.bg,
+        paddingTop: Math.max(12, insets.top),
+      }}
+    >
+      <View style={{ paddingHorizontal: 20, paddingTop: 4, gap: 12 }}>
+        <Syne size={34} style={{ color: t.text }}>
+          Discover
+        </Syne>
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            borderRadius: 24,
+            paddingHorizontal: 14,
+            backgroundColor: t.surfaceHigh,
+          }}
+        >
+          <Svg accessible={false} width={20} height={20} viewBox="0 0 24 24">
+            <Circle
+              cx={10}
+              cy={10}
+              r={6.5}
+              fill="none"
+              stroke={t.textSub}
+              strokeWidth={1.8}
             />
-            {query.length > 0 && (
-              <Pressable onPress={() => setQuery('')} style={{ padding: 8 }}>
-                <Text style={{ fontSize: 14, color: t.textMute }}>✖</Text>
-              </Pressable>
-            )}
-          </View>
+            <Path
+              d="m15 15 5 5"
+              stroke={t.textSub}
+              strokeWidth={1.8}
+              strokeLinecap="round"
+            />
+          </Svg>
+          <TextInput
+            accessibilityLabel="Search Outing"
+            maxLength={100}
+            value={query}
+            onChangeText={setQuery}
+            placeholder={
+              peopleTab ? 'Name or @username' : 'Activities, places, people…'
+            }
+            placeholderTextColor={t.textMute}
+            autoCorrect={false}
+            autoCapitalize="none"
+            returnKeyType="search"
+            style={{
+              flex: 1,
+              minHeight: 48,
+              color: t.text,
+              fontFamily: 'DMSans_1',
+              fontSize: 15,
+            }}
+          />
+          {!!query && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+              onPress={() => setQuery('')}
+              hitSlop={10}
+            >
+              <Sans color={t.textSub} size={22}>
+                ×
+              </Sans>
+            </Pressable>
+          )}
         </View>
-
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: sp.lg, gap: 10, marginTop: sp.md }}>
-          {(['All', 'Outings', 'Groups', 'People'] as FilterType[]).map(f => (
-            <Pressable 
-              key={f} 
-              onPress={() => setActiveFilter(f)}
-              style={{ 
-                paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, 
-                backgroundColor: activeFilter === f ? t.text : 'transparent',
-                borderWidth: 1, borderColor: activeFilter === f ? t.text : t.border 
+        <View
+          style={{
+            flexDirection: 'row',
+            borderBottomWidth: 1,
+            borderColor: t.border,
+          }}
+        >
+          {filters.map(f => (
+            <Pressable
+              key={f}
+              accessibilityRole="tab"
+              accessibilityLabel={f}
+              accessibilityState={{ selected: f === filter }}
+              onPress={() => setFilter(f)}
+              style={{
+                flex: 1,
+                minHeight: 44,
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderBottomWidth: 2,
+                borderColor: f === filter ? t.accent : 'transparent',
               }}
             >
-              <Sans size={14} weight="700" color={activeFilter === f ? t.bg : t.textDim}>{f}</Sans>
+              <Sans
+                size={14}
+                weight="700"
+                color={f === filter ? t.text : t.textMute}
+              >
+                {f}
+              </Sans>
             </Pressable>
           ))}
-        </ScrollView>
+        </View>
       </View>
-
-      <ScrollView
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
-        contentContainerStyle={{ paddingBottom: 120 }}
-      >
-        {!normalized ? (
-          <>
-            <View style={{ paddingVertical: sp.xl }}>
-              <Syne size={18} style={{ color: t.text, paddingHorizontal: sp.lg, marginBottom: sp.sm }}>Suggested For You</Syne>
-              <Sans size={13} color={t.textDim} style={{ paddingHorizontal: sp.lg, marginBottom: sp.md }}>
-                {myActivities.length > 0 ? `Based on your ${myActivities[0]} activity.` : 'Explore nearby outings.'}
-              </Sans>
-              {suggestedOutings.length === 0 && (
-                <View style={{ padding: sp.xl, alignItems: 'center' }}>
-                  <Text style={{ fontSize: 32, marginBottom: 8 }}>🏃</Text>
-                  <Sans size={14} color={t.textDim} style={{ textAlign: 'center' }}>No outings yet. Create one to get started!</Sans>
-                </View>
-              )}
-              {suggestedOutings.map(o => {
-                const activityObj = activityCatalog.find(a => a.id === o.activity);
-                const mth = MONTH_SHORT[new Date(`${o.date}T${o.time}`).getMonth()];
-                const dt = new Date(`${o.date}T${o.time}`).getDate();
-                return (
-                  <Pressable key={o.id} onPress={() => navigation.navigate('OutingDetails', { outingId: o.id })} style={{ flexDirection: 'row', paddingHorizontal: sp.lg, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.surface }}>
-                    <View style={{ width: 56, height: 56, borderRadius: 16, backgroundColor: t.surfaceHigh, alignItems: 'center', justifyContent: 'center', marginRight: sp.md }}>
-                      <Text style={{ fontSize: 24 }}>{activityObj?.emoji}</Text>
-                    </View>
-                    <View style={{ flex: 1, justifyContent: 'center' }}>
-                      <Syne size={16} style={{ color: t.text, marginBottom: 4 }} numberOfLines={1}>{o.title}</Syne>
-                      <Sans size={13} color={t.textDim}>{o.location} • {mth} {dt}</Sans>
-                    </View>
-                    <View style={{ justifyContent: 'center' }}>
-                      <Sans size={12} weight="700" color={t.accent}>{o.time}</Sans>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </>
-        ) : (
-          <View style={{ paddingTop: sp.md }}>
-            {activeFilter === 'All' && topMatch && (
-              <View style={{ paddingHorizontal: sp.lg, paddingBottom: sp.xl }}>
-                <Syne size={14} style={{ color: t.accent, textTransform: 'uppercase', marginBottom: sp.sm, letterSpacing: 1 }}>Top Match</Syne>
-                <Pressable 
-                  onPress={() => {
-                    if (topMatchType === 'outing') navigation.navigate('OutingDetails', { outingId: topMatch.id });
-                    if (topMatchType === 'group') navigation.navigate('GroupDetails', { groupId: topMatch.id });
-                    if (topMatchType === 'person') navigation.navigate('UserDetails', { userUid: topMatch.id });
+      <FlatList
+        data={feature ? rows.filter(r => r !== feature) : rows}
+        keyExtractor={r => r.kind + ':' + r.id}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={{ paddingBottom: 60 }}
+        refreshing={refreshing}
+        onRefresh={async () => {
+          setRefreshing(true);
+          try {
+            setReload(n => n + 1);
+            if (!remote.enabled && !peopleTab) await sync({ force: true });
+          } finally {
+            setRefreshing(false);
+          }
+        }}
+        ListHeaderComponent={
+          <View style={{ paddingHorizontal: 20 }}>
+            {!peopleTab && (
+              <View style={{ paddingVertical: 8 }}>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
                   }}
-                  style={{ backgroundColor: t.surface, borderRadius: 20, padding: sp.md, borderWidth: 1, borderColor: t.accent, flexDirection: 'row', alignItems: 'center' }}
                 >
-                  <View style={{ width: 56, height: 56, borderRadius: 16, backgroundColor: t.surfaceHigh, alignItems: 'center', justifyContent: 'center', marginRight: sp.md }}>
-                    <Text style={{ fontSize: 24 }}>
-                      {activityCatalog.find(a => a.id === topMatch.activity)?.emoji || '📍'}
-                    </Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Syne size={18} style={{ color: t.text, marginBottom: 4 }}>{topMatch.title || topMatch.name}</Syne>
-                    <Sans size={13} color={t.textDim}>
-                      {topMatchType === 'group'
-                        ? `${topMatch.members} Members`
-                        : topMatchType === 'person'
-                          ? `@${topMatch.username || 'member'}`
-                          : `${topMatch.location}`}
-                    </Sans>
-                  </View>
-                  <View style={{ backgroundColor: t.accent, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16 }}>
-                    <Sans size={12} weight="700" color={t.bg}>View</Sans>
-                  </View>
-                </Pressable>
-              </View>
-            )}
-
-            {(activeFilter === 'All' || activeFilter === 'People') && (
-              <View style={{ paddingBottom: sp.xl }}>
-                <Syne size={14} style={{ color: t.textMute, textTransform: 'uppercase', paddingHorizontal: sp.lg, marginBottom: sp.sm, letterSpacing: 1 }}>People</Syne>
-                {peopleError ? <Sans size={12} color={t.textDim}>{peopleError}</Sans> : peopleLoading ? (
-                  <View style={{ paddingHorizontal: sp.lg, paddingVertical: 8 }}>
-                    <Sans size={13} color={t.textDim}>Searching people...</Sans>
-                  </View>
-                ) : results.people.length === 0 ? (
-                  <View style={{ paddingHorizontal: sp.lg, paddingVertical: 8 }}>
-                    <Sans size={13} color={t.textDim}>No people found.</Sans>
-                  </View>
-                ) : (
-                  results.people.map((p) => (
-                    <Pressable key={p.id} onPress={() => navigation.navigate('UserDetails', { userUid: p.id })} style={{ flexDirection: 'row', paddingHorizontal: sp.lg, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.surface }}>
-                      <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: t.surfaceHigh, alignItems: 'center', justifyContent: 'center', marginRight: sp.md }}>
-                        <Text style={{ fontSize: 16 }}>{(p.name || p.username || 'U').slice(0, 1).toUpperCase()}</Text>
-                      </View>
-                      <View style={{ flex: 1, justifyContent: 'center' }}>
-                        <Syne size={15} style={{ color: t.text, marginBottom: 2 }} numberOfLines={1}>{p.name || 'Member'}</Syne>
-                        <Sans size={13} color={t.textDim}>
-                          @{p.username || 'member'}{p.city ? ` · ${p.city}` : ''}
-                        </Sans>
-                      </View>
+                  <Syne size={17} style={{ color: t.text }}>
+                    Activities
+                  </Syne>
+                  {action('Browse all', () => setPicking(true))}
+                </View>
+                <ScrollView
+                  horizontal
+                  keyboardShouldPersistTaps="handled"
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 8 }}
+                >
+                  {(activity && labels.has(activity)
+                    ? [labels.get(activity)!]
+                    : topics
+                  ).map(a => (
+                    <Pressable
+                      key={a.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={a.label}
+                      accessibilityState={{ selected: a.id === activity }}
+                      onPress={() => selectActivity(a.id)}
+                      style={{
+                        minHeight: 40,
+                        paddingHorizontal: 14,
+                        justifyContent: 'center',
+                        borderRadius: 20,
+                        borderWidth: 1,
+                        borderColor: a.id === activity ? t.text : t.border,
+                        backgroundColor:
+                          a.id === activity ? t.invBg : t.surface,
+                      }}
+                    >
+                      <Sans
+                        size={14}
+                        weight="600"
+                        color={a.id === activity ? t.inv : t.textSub}
+                      >
+                        {a.label}
+                        {a.id === activity ? '  ×' : ''}
+                      </Sans>
                     </Pressable>
-                  ))
-                )}
+                  ))}
+                </ScrollView>
               </View>
             )}
-
-            {(activeFilter === 'All' || activeFilter === 'Outings') && results.outings.length > 0 && (
-              <View style={{ paddingBottom: sp.xl }}>
-                <Syne size={14} style={{ color: t.textMute, textTransform: 'uppercase', paddingHorizontal: sp.lg, marginBottom: sp.sm, letterSpacing: 1 }}>Outings</Syne>
-                {results.outings.map(o => {
-                  const activityObj = activityCatalog.find(a => a.id === o.activity);
-                  const mth = MONTH_SHORT[new Date(`${o.date}T${o.time}`).getMonth()];
-                  const dt = new Date(`${o.date}T${o.time}`).getDate();
-                  return (
-                    <Pressable key={o.id} onPress={() => navigation.navigate('OutingDetails', { outingId: o.id })} style={{ flexDirection: 'row', paddingHorizontal: sp.lg, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.surface }}>
-                      <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: t.surfaceHigh, alignItems: 'center', justifyContent: 'center', marginRight: sp.md }}>
-                        <Text style={{ fontSize: 20 }}>{activityObj?.emoji}</Text>
-                      </View>
-                      <View style={{ flex: 1, justifyContent: 'center' }}>
-                        <Syne size={15} style={{ color: t.text, marginBottom: 2 }} numberOfLines={1}>{o.title}</Syne>
-                        <Sans size={13} color={t.textDim}>{o.location}</Sans>
-                      </View>
-                      <View style={{ justifyContent: 'center', alignItems: 'flex-end' }}>
-                        <Sans size={12} weight="700" color={t.text}>{mth} {dt}</Sans>
-                        <Sans size={11} color={t.textMute}>{o.time}</Sans>
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </View>
+            {feature && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={'Open ' + feature.title}
+                onPress={() => open(feature)}
+                style={{
+                  flexDirection: 'row',
+                  gap: 12,
+                  marginTop: 12,
+                  padding: 18,
+                  borderRadius: 18,
+                  backgroundColor: t.invBg,
+                }}
+              >
+                <View style={{ flex: 1, gap: 8 }}>
+                  <Sans size={13} color={t.inv}>
+                    {feature.detail}
+                  </Sans>
+                  <Syne size={25} style={{ color: t.inv }}>
+                    {feature.title}
+                  </Syne>
+                  {feature.venue && (
+                    <PlaceLink value={feature.venue} color={t.inv} />
+                  )}
+                  <Sans size={13} color={t.inv}>
+                    {shortTime(feature.time!)}
+                  </Sans>
+                </View>
+                <View style={{ minWidth: 58, alignItems: 'center' }}>
+                  <Syne size={36} style={{ color: t.inv }}>
+                    {new Date(feature.time!).getDate()}
+                  </Syne>
+                  <Sans size={14} color={t.inv}>
+                    {new Date(feature.time!).toLocaleDateString(undefined, {
+                      month: 'short',
+                    })}
+                  </Sans>
+                </View>
+              </Pressable>
             )}
-
-            {(activeFilter === 'All' || activeFilter === 'Groups') && results.groups.length > 0 && (
-              <View style={{ paddingBottom: sp.xl }}>
-                <Syne size={14} style={{ color: t.textMute, textTransform: 'uppercase', paddingHorizontal: sp.lg, marginBottom: sp.sm, letterSpacing: 1 }}>Groups</Syne>
-                {results.groups.map(g => {
-                  const activityObj = activityCatalog.find(a => a.id === g.activity);
-                  return (
-                    <Pressable key={g.id} onPress={() => navigation.navigate('GroupDetails', { groupId: g.id })} style={{ flexDirection: 'row', paddingHorizontal: sp.lg, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.surface }}>
-                      <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: t.surfaceHigh, alignItems: 'center', justifyContent: 'center', marginRight: sp.md }}>
-                        <Text style={{ fontSize: 20 }}>{activityObj?.emoji}</Text>
-                      </View>
-                      <View style={{ flex: 1, justifyContent: 'center' }}>
-                        <Syne size={15} style={{ color: t.text, marginBottom: 2 }} numberOfLines={1}>{g.name}</Syne>
-                        <Sans size={13} color={t.textDim}>{g.members} Members</Sans>
-                      </View>
-                      <View style={{ justifyContent: 'center' }}>
-                        <View style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: t.text }}>
-                          <Sans size={12} weight="700" color={t.bg}>View</Sans>
-                        </View>
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            )}
-
-            {results.outings.length === 0 && results.groups.length === 0 && results.people.length === 0 && !peopleLoading && (
-              <View style={{ padding: sp.xl, alignItems: 'center', marginTop: 40 }}>
-                <Text style={{ fontSize: 40, marginBottom: 12 }}>👻</Text>
-                <Syne size={18} style={{ color: t.text, marginBottom: 4 }}>No Results</Syne>
-                <Sans size={14} color={t.textDim} style={{ textAlign: 'center' }}>We couldn't find items matching "{query}". Try adjusting your filters.</Sans>
-              </View>
+            {(!feature || rows.length > 1) && (
+              <Syne
+                size={20}
+                style={{ color: t.text, marginTop: 20, marginBottom: 4 }}
+              >
+                {peopleTab
+                  ? 'People'
+                  : activity
+                  ? labels.get(activity)?.label
+                  : term
+                  ? 'Search results'
+                  : filter === 'Groups'
+                  ? 'Your groups'
+                  : 'Coming up'}
+              </Syne>
             )}
           </View>
+        }
+        renderItem={({ item }) => (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={'Open ' + item.title}
+            onPress={() => open(item)}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingHorizontal: 20,
+              paddingVertical: 14,
+              gap: 12,
+            }}
+          >
+            {item.kind === 'People' ? (
+              <PersonAvatar name={item.title} url={item.avatar} />
+            ) : item.time ? (
+              <View
+                style={{
+                  width: 46,
+                  borderRadius: 12,
+                  backgroundColor: t.surfaceHigh,
+                  alignItems: 'center',
+                  paddingVertical: 5,
+                }}
+              >
+                <Sans size={11} color={t.textSub}>
+                  {new Date(item.time).toLocaleDateString(undefined, {
+                    month: 'short',
+                  })}
+                </Sans>
+                <Syne size={19} style={{ color: t.text }}>
+                  {new Date(item.time).getDate()}
+                </Syne>
+              </View>
+            ) : null}
+            <View style={{ flex: 1, gap: 3 }}>
+              <Syne size={16} numberOfLines={2} style={{ color: t.text }}>
+                {item.title}
+              </Syne>
+              <Sans size={13} color={t.textSub}>
+                {[item.detail, item.time && shortTime(item.time)]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </Sans>
+              {!!item.venue && (
+                <PlaceLink value={item.venue} size={13} color={t.textSub} />
+              )}
+            </View>
+          </Pressable>
         )}
-      </ScrollView>
+        ListEmptyComponent={
+          !feature && !loading && !error ? (
+            <View style={{ paddingHorizontal: 20, paddingVertical: 16 }}>
+              <Sans size={15} color={t.textSub}>
+                {peopleTab && term.length < 2
+                  ? 'Enter at least two characters of a name or username.'
+                  : peopleTab
+                  ? 'No people matched this name or username.'
+                  : activity
+                  ? 'No matches for this activity.'
+                  : term
+                  ? 'No matches. Try another name, activity or place.'
+                  : filter === 'Groups'
+                  ? 'No groups yet.'
+                  : 'No upcoming outings yet.'}
+              </Sans>
+              {!!activity &&
+                !peopleTab &&
+                action('Clear activity', () => setActivity(null))}
+              {!peopleTab &&
+                !term &&
+                !activity &&
+                includeOutings &&
+                action('Create an outing', () =>
+                  navigation.navigate('CreateOuting'),
+                )}
+            </View>
+          ) : null
+        }
+        ListFooterComponent={
+          <View style={{ paddingHorizontal: 20 }}>
+            {loading && (
+              <Sans size={13} color={t.textMute}>
+                Searching…
+              </Sans>
+            )}
+            {error && (
+              <>
+                <Sans size={13} color={t.textSub}>
+                  {remote.error
+                    ? 'Could not load outings.'
+                    : people.peopleError}
+                </Sans>
+                {action('Retry search', retry)}
+              </>
+            )}
+            {remote.more && action('More outings', remote.next)}
+          </View>
+        }
+      />
+      {picking && (
+        <ActivityBubblePicker
+          modal
+          visible
+          single
+          title="Choose an activity"
+          selected={activity ? [activity] : []}
+          onClose={() => setPicking(false)}
+          onToggle={selectActivity}
+        />
+      )}
     </View>
   );
 }
