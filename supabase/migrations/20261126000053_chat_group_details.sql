@@ -1,4 +1,3 @@
--- Qualify conflict targets because the RPC also has group_id/conversation_id output variables.
 CREATE OR REPLACE FUNCTION public.create_group_conversation_v1(
   p_name TEXT,
   p_member_user_ids UUID[]

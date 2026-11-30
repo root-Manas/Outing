@@ -65,7 +65,6 @@ export function subscribeChatLive(owner: string, {onIds,onStatus}: Listener) {
         backoff=1000;
         degraded=false;
         onStatus('SUBSCRIBED');
-        // Renew the authenticated handshake when this session expires.
         const remaining=session.expires_at ? session.expires_at*1000-Date.now() : 3600000;
         deadline=setTimeout(lost,Math.max(1000,remaining));
       };
@@ -74,7 +73,7 @@ export function subscribeChatLive(owner: string, {onIds,onStatus}: Listener) {
         try {
           const frame=JSON.parse(event.data);
           if (Array.isArray(frame.ids) && frame.ids.length<=256) onIds(frame.ids);
-        } catch { /* Ignore invalid invalidations. */ }
+        } catch {  }
       };
       ws.onerror=lost;
       ws.onclose=lost;

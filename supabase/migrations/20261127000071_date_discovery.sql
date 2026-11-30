@@ -1,5 +1,3 @@
--- A local calendar day can have 23 or 25 hours. The device sends both midnights
--- as instants so their offsets (and the viewer's current timezone) are preserved.
 CREATE FUNCTION public.get_day_outings_v1(
   p_start timestamptz, p_end timestamptz, p_after timestamptz DEFAULT NULL, p_after_id bigint DEFAULT NULL
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER

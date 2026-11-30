@@ -1,4 +1,3 @@
--- Gamification Functions
 
 CREATE OR REPLACE FUNCTION public.increment_user_points(p_user_id UUID, p_amount INTEGER)
 RETURNS void AS $$

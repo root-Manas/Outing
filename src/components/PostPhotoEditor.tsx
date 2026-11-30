@@ -112,7 +112,6 @@ export function PostPhotoEditor({ source, preview, aspect, filter, crop, busy, o
           files.push(uri);
           setThumbs(existing => ({ ...existing, [f]: uri }));
         } catch {
-          /* The full-size export reports actionable edit errors. */
         }
       }
     })();

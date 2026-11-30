@@ -1,4 +1,3 @@
--- A block applies to both directions of a direct conversation.
 CREATE FUNCTION public.enforce_direct_message_block_v1() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
@@ -20,7 +19,6 @@ RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
   IF auth.uid() IS NULL OR auth.uid() IS DISTINCT FROM p_owner OR p_target IS NULL OR p_target = p_owner
     THEN RAISE EXCEPTION 'Invalid member'; END IF;
-  -- Serialize opposing actions on the same pair of accounts.
   PERFORM pg_advisory_xact_lock(hashtextextended(least(p_owner,p_target)::text || greatest(p_owner,p_target)::text, 0));
   CASE p_action
     WHEN 'follow' THEN
@@ -44,5 +42,4 @@ $$;
 REVOKE ALL ON FUNCTION public.enforce_direct_message_block_v1() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.apply_social_action_v1(uuid,uuid,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.apply_social_action_v1(uuid,uuid,text) TO authenticated;
--- Relationship writes must update both sides of a block atomically.
 REVOKE INSERT, UPDATE, DELETE ON public.blocks, public.follows FROM PUBLIC, anon, authenticated;

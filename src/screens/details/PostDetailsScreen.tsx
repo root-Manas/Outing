@@ -139,7 +139,12 @@ export function PostDetailsScreen({ route, navigation }: any) {
                 <Sans size={11} weight="700" color={t.text}>Edit Post</Sans>
               </Pressable>
             </View>
-          ) : null}
+          ) : (
+            <Pressable accessibilityRole="button" style={{ alignSelf: 'flex-start', marginHorizontal: 16, paddingVertical: 10 }}
+              onPress={() => navigation.navigate('Report', { kind: 'post', target: String(post.id), label: post.user })}>
+              <Sans size={12} color={t.textSub}>Report post</Sans>
+            </Pressable>
+          )}
 
           {post.mediaUrl ? (
             post.mediaKind === 'video' ? (

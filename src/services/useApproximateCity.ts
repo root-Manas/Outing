@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 declare const process: { env: { FEED_MEDIA_ORIGIN?: string } };
 const origin = process.env.FEED_MEDIA_ORIGIN?.trim();
 
-// Keep the result in this screen's memory. No account token or device ID goes to the edge.
 export function useApproximateCity(owner: string | undefined, enabled: boolean) {
   const [area, setArea] = useState<{ owner: string; city: string }>();
   useEffect(() => {

@@ -1,4 +1,3 @@
--- Membership is managed by the direct/group/outing RPCs.
 DROP POLICY IF EXISTS "Users can add themselves to conversations." ON public.conversation_participants;
 REVOKE INSERT, UPDATE ON public.conversation_participants FROM anon, authenticated;
 

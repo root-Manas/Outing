@@ -1,5 +1,3 @@
--- Rename snapshot RPC to a clearer developer-facing contract name.
--- Keep backward compatibility for existing clients by retaining get_my_app_snapshot().
 
 CREATE OR REPLACE FUNCTION public.get_bootstrap_state_v1()
 RETURNS JSONB

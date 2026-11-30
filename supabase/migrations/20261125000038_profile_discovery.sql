@@ -1,4 +1,3 @@
--- Limit people search and profile lookups to the visibility chosen by the member.
 CREATE FUNCTION public.profile_visible_to_me_v1(target uuid) RETURNS boolean
 LANGUAGE sql STABLE SET search_path = '' AS $$
   SELECT auth.uid() = target OR (

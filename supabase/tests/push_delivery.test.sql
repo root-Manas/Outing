@@ -1,6 +1,11 @@
 BEGIN;
 SET LOCAL search_path = public, extensions, pg_temp;
-SELECT plan(8);
+SELECT plan(10);
+SELECT ok(NOT has_function_privilege('authenticated','outing_chat_private.dispatch_pending_push()','EXECUTE'),
+  'application accounts cannot invoke the private scheduler');
+SELECT is((SELECT count(*)::int FROM cron.job WHERE jobname='outing-push-delivery' AND active
+  AND schedule='* * * * *' AND command='SELECT outing_chat_private.dispatch_pending_push()'),1,
+  'one active job services the push queue each minute');
 SELECT ok(NOT has_function_privilege('authenticated','public.claim_push_deliveries_v1(text[],bigint)','EXECUTE'), 'only the sender can claim work');
 SELECT ok(NOT has_function_privilege('anon','public.finish_push_delivery_v1(bigint,bigint,integer)','EXECUTE'), 'visitors cannot acknowledge deliveries');
 CREATE TEMP TABLE fixture AS SELECT gen_random_uuid() AS owner_id, gen_random_uuid() AS session_id;

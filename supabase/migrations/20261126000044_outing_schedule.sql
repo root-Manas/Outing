@@ -1,5 +1,3 @@
--- Calendar boundaries use the host's local day. Legacy clients use the
--- connection time zone (UTC on Supabase).
 CREATE FUNCTION public.enforce_new_outing_date_v1() RETURNS trigger
 LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
@@ -31,8 +29,6 @@ $$;
 REVOKE ALL ON FUNCTION public.create_outing_v2(text,text,text,text,text,timestamptz,integer,boolean,text,uuid[],bigint[],text,text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.create_outing_v2(text,text,text,text,text,timestamptz,integer,boolean,text,uuid[],bigint[],text,text) TO authenticated;
 
--- Anonymous previews never use this RPC. Resolve a single item for an authenticated
--- viewer, including items outside the current discovery page.
 CREATE FUNCTION public.can_open_shared_outing_v1(event_id bigint) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT auth.uid() IS NOT NULL AND EXISTS (

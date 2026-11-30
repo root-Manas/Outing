@@ -236,7 +236,6 @@ export function EditProfileScreen({ navigation }: any) {
       return;
     }
 
-    // Persist avatar immediately so it survives navigation/restart even before tapping Save.
     const saved = await saveProfileEdits(sessionUserId, { avatarUrl: upload.url });
     setUploadingAvatar(false);
     if (!saved) {

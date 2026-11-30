@@ -1,5 +1,3 @@
--- Chat's delete RPC tombstones the row. Count that first transition separately
--- from a physical purge and an ordinary edit.
 CREATE FUNCTION outing_metrics.count_message_removal() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN

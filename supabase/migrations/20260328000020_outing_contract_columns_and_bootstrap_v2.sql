@@ -1,5 +1,3 @@
--- Normalize outing contract fields for durable backend parity.
--- One group per outing is assumed by product design.
 
 ALTER TABLE public.outings
   ADD COLUMN IF NOT EXISTS join_mode TEXT NOT NULL DEFAULT 'instant',
@@ -31,13 +29,11 @@ EXCEPTION WHEN others THEN
 END;
 $$;
 
--- Backfill join mode from the group's privacy model.
 UPDATE public.outings o
 SET join_mode = CASE WHEN COALESCE(g.is_private, FALSE) THEN 'host_review' ELSE 'instant' END
 FROM public.groups g
 WHERE g.id = o.group_id;
 
--- Backfill structured location from legacy description payloads.
 UPDATE public.outings
 SET location_name = COALESCE(
   location_name,
@@ -45,7 +41,6 @@ SET location_name = COALESCE(
   NULLIF(description, '')
 );
 
--- Normalize description when it still contains serialized JSON.
 UPDATE public.outings
 SET description = COALESCE(
   NULLIF(public.try_parse_jsonb(description)->>'details', ''),

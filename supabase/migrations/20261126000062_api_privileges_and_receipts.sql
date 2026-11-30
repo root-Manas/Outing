@@ -1,5 +1,3 @@
--- RLS governs row operations. Maintenance commands and sequence resets have
--- independent privileges. Retain API row access and backend service grants.
 DO $$
 DECLARE
   item record;
@@ -30,7 +28,6 @@ $$;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC, anon;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE UPDATE ON SEQUENCES FROM authenticated;
 
--- The host may have blocked the viewer, whose own blocks RLS cannot see.
 CREATE FUNCTION outing_access_private.outing_host_available(p_host uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
   SELECT NOT EXISTS (SELECT FROM public.blocks b WHERE (b.blocker_id,b.blocked_id) IN

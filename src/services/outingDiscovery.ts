@@ -9,7 +9,6 @@ export function canBrowseOuting(outing: Outing, userId: number, status?: Partici
 export function outingLocationScore(city: string, venue: string, distanceM?: number, radiusKm = 10): number {
   if (distanceM !== undefined && Number.isFinite(distanceM) && distanceM >= 0) {
     const radius = Math.max(1, radiusKm) * 1000;
-    // A pinned venue outside the selected radius should not get a city bonus.
     return Math.round(40 * Math.max(0, 1 - distanceM / (2 * radius)));
   }
   const words = (value: string) => value.toLowerCase().normalize('NFC').replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
@@ -20,7 +19,7 @@ export function outingLocationScore(city: string, venue: string, distanceM?: num
 export function outingDistanceMeters(latitude: number | undefined, longitude: number | undefined, outing: Outing) {
   if (latitude == null || longitude == null || !Number.isFinite(latitude) || !Number.isFinite(longitude)
     || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return undefined;
-  const pin = outing.venuePoint ?? venueCoordinates(outing.location);
+  const pin = venueCoordinates(outing.location) ?? outing.venuePoint;
   if (!pin) return undefined;
   const { latitude: lat, longitude: lng } = pin;
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined;
@@ -30,9 +29,10 @@ export function outingDistanceMeters(latitude: number | undefined, longitude: nu
   return Math.round(12_742_000 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, a)))));
 }
 
-export function formatOutingDistance(meters?: number) {
+export function formatOutingDistance(meters?: number, fromSavedLocation = false) {
   if (meters === undefined || !Number.isFinite(meters) || meters < 0) return 'Distance unavailable';
-  if (meters < 100) return 'Less than 100 m away';
+  const suffix = fromSavedLocation ? 'from your saved location' : 'away';
+  if (meters < 100) return `Less than 100 m ${suffix}`;
   const rounded = Math.round(meters / 100) * 100;
-  return rounded < 1000 ? `${rounded} m away` : `${rounded / 1000} km away`;
+  return rounded < 1000 ? `${rounded} m ${suffix}` : `${rounded / 1000} km ${suffix}`;
 }

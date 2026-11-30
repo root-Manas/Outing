@@ -182,6 +182,7 @@ export function AppNavigator() {
       <Stack.Screen name="SharedItem" getComponent={() => require('../screens/details/SharedItemScreen').SharedItemScreen} />
       <Stack.Screen name="GroupDetails" getComponent={() => require('../screens/details/GroupDetailsScreen').GroupDetailsScreen} />
       <Stack.Screen name="OutingDetails" getComponent={() => require('../screens/details/OutingDetailsScreen').OutingDetailsScreen} />
+      <Stack.Screen name="Report" getComponent={() => require('../screens/ReportScreen').ReportScreen} />
       <Stack.Screen name="PostDetails" getComponent={() => require('../screens/details/PostDetailsScreen').PostDetailsScreen} />
       <Stack.Screen name="UserDetails" getComponent={() => require('../screens/details/UserDetailsScreen').UserDetailsScreen} />
       <Stack.Screen name="CreateOuting" getComponent={() => require('../screens/CreateOutingScreen').CreateOutingScreen} />

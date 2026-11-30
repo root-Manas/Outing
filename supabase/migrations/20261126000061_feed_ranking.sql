@@ -1,5 +1,3 @@
--- Keep the ranking formula shared by the feed and the older server-side scoring API.
--- The feed provides prejoined interests and a distance to the viewer's single point.
 CREATE FUNCTION outing_access_private.feed_score(
   interest_match boolean, distance_m double precision, likes_count integer,
   comments_count integer, created_at timestamptz

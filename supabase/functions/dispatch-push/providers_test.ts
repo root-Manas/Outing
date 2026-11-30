@@ -30,6 +30,8 @@ Deno.test('Google and Apple accept separate credentials, payloads omit private c
     };
     assert(await sendNotification(fixture) === 'sent','FCM success');
     assert(JSON.stringify(sent[0].body).includes('You have a new message.'),'Generic lock-screen content');
+    const android = (sent[0].body.message as {android:{notification:{channel_id:string}},data:{notification_id:string}});
+    assert(android.android.notification.channel_id === 'outing_activity' && android.data.notification_id === '91','Android channel and tap payload');
     googleStatus=404;
     assert(await sendNotification(fixture) === 'expired','Revoked FCM token');
     appleStatus=503;

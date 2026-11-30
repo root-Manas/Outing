@@ -40,7 +40,6 @@ export function watchAppSession(onStatus: (status: RestoreStatus | 'checking') =
     const currentEvent = eventId;
     if (!session || session.user.id !== currentUid) onStatus('checking');
     armDeadline();
-    // Auth callbacks run under the SDK's session lock. Start network work after release.
     deferred = setTimeout(async () => {
       const status = await restoreAppSession(event === 'SIGNED_IN' && session ? session : undefined);
       if (!active || eventId !== currentEvent) return;

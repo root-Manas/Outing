@@ -23,7 +23,6 @@ async function loadPending(owner: string, legacy: number[]): Promise<Pending> {
   const raw = await AsyncStorage.getItem(storageKey(owner));
   if (raw !== null) return JSON.parse(raw);
   const pending = Object.fromEntries(legacy.map(id => [id, true]));
-  // An empty journal is also the durable marker that this install imported its legacy IDs.
   await AsyncStorage.setItem(storageKey(owner), JSON.stringify(pending));
   return pending;
 }
@@ -71,7 +70,6 @@ async function synchronize(owner: string) {
   }
 }
 
-// Fetch only saved items outside the ranked feed when a saved view is open.
 export function useSavedPostList(owner: string | undefined, ids: number[], posts: Post[], limit: number) {
   const [extra, setExtra] = useState<{owner: string; rows: Post[]}>();
   const wanted = useMemo(() => ids.slice(0, limit), [ids, limit]);

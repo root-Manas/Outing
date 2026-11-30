@@ -4,7 +4,6 @@ import { View, Pressable, Text, Animated, Modal, Image } from 'react-native';
 import { chatPhotoSource } from '../services/chatPhotoService';
 import { Syne, Sans } from './Wordmark';
 
-/* ─── Chat Avatar ─────────────────────────────────────────────────────────── */
 function GroupPhoto({ conversationId, photoId, size }: { conversationId: number; photoId: number; size: number }) {
   const viewer = useAppStore(state => state.session?.user?.id);
   const [photo, setPhoto] = useState<{viewer: string; source: Awaited<ReturnType<typeof chatPhotoSource>>}>();

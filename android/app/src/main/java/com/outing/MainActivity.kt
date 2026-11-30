@@ -1,5 +1,7 @@
 package com.outing
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -12,7 +14,22 @@ import com.facebook.react.defaults.DefaultReactActivityDelegate
 
 class MainActivity : ReactActivity() {
 
+  private fun routePush(intent: Intent?) {
+    if (intent?.getStringExtra("notification_id")?.toLongOrNull() != null) {
+      intent.action = Intent.ACTION_VIEW
+      intent.data = Uri.parse("outing://notifications")
+      intent.removeExtra("notification_id")
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    routePush(intent)
+    setIntent(intent)
+    super.onNewIntent(intent)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
+    routePush(intent)
     setTheme(R.style.AppTheme)
     supportFragmentManager.fragmentFactory = RNScreensFragmentFactory()
     super.onCreate(savedInstanceState)
@@ -27,7 +44,6 @@ class MainActivity : ReactActivity() {
       val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
       content.getLocationOnScreen(position)
       val keyboardTop = windowManager.currentWindowMetrics.bounds.bottom - ime
-      // adjustResize may have moved the root already. Apply only the remaining overlap.
       val overlap = if (ime == 0) 0 else (position[1] + content.height - keyboardTop).coerceAtLeast(0)
       if (content.paddingBottom != overlap) {
         content.setPadding(content.paddingLeft, content.paddingTop, content.paddingRight, overlap)
@@ -43,16 +59,8 @@ class MainActivity : ReactActivity() {
     content.requestApplyInsets()
   }
 
-  /**
-   * Returns the name of the main component registered from JavaScript. This is used to schedule
-   * rendering of the component.
-   */
   override fun getMainComponentName(): String = "Outing"
 
-  /**
-   * Returns the instance of the [ReactActivityDelegate]. We use [DefaultReactActivityDelegate]
-   * which allows you to enable New Architecture with a single boolean flags [fabricEnabled]
-   */
   override fun createReactActivityDelegate(): ReactActivityDelegate =
       DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled)
 }

@@ -1,8 +1,5 @@
--- Message edits, deletions and reactions all use checked RPCs. There is no app
--- table-update caller; direct mutation could change a message's conversation.
 REVOKE UPDATE ON TABLE public.messages FROM PUBLIC, anon, authenticated;
 
--- Legacy clients observe the same participant checks as current ones.
 CREATE OR REPLACE FUNCTION public.set_my_chat_reaction_v1(p_message_id bigint,p_emoji text,p_active boolean)
 RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
   SELECT public.set_my_chat_reaction_v3(p_message_id,p_emoji,p_active);
@@ -11,15 +8,11 @@ CREATE OR REPLACE FUNCTION public.delete_my_chat_message_v1(p_message_id bigint)
 RETURNS boolean LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
   SELECT public.delete_my_chat_message_v3(p_message_id);
 $$;
--- Each operation addresses only the caller's rows. Existing table policies
--- already grant the operations needed by these app and compatibility RPCs.
 ALTER FUNCTION public.get_my_private_profile_v1() SECURITY INVOKER;
 ALTER FUNCTION public.set_my_location(float8,float8,text) SECURITY INVOKER;
 ALTER FUNCTION public.touch_my_last_seen_v1() SECURITY INVOKER;
 ALTER FUNCTION public.upsert_my_device_v1(text,text,text,text) SECURITY INVOKER;
 
--- Hosted group creation and approved invitations use their authorized RPCs.
--- Direct membership inserts support public self-joining and host registration.
 CREATE FUNCTION outing_access_private.can_join_group(p_group bigint,p_role public.group_role)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
   SELECT EXISTS (SELECT FROM public.groups g WHERE g.id=p_group AND (
@@ -60,7 +53,6 @@ BEGIN
     RAISE EXCEPTION 'Direct messages unavailable' USING ERRCODE='42501';
   END IF;
 
-  -- lock pair deterministically to avoid duplicate direct conversations
   v_lock_a := LEAST(hashtext(v_uid::text), hashtext(p_target_user_id::text));
   v_lock_b := GREATEST(hashtext(v_uid::text), hashtext(p_target_user_id::text));
   PERFORM pg_advisory_xact_lock(v_lock_a, v_lock_b);

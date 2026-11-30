@@ -1,4 +1,3 @@
--- Update auth trigger to also store first_name and last_name from signup metadata
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -14,6 +13,5 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
--- Allow authenticated users to insert their own profile row (edge case: trigger race)
 CREATE POLICY "Users can insert own profile."
 ON public.profiles FOR INSERT WITH CHECK (auth.uid() = id);

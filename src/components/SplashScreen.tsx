@@ -22,16 +22,10 @@ const FOOTER_START_MS = 2700;
 const BAR_WIDTH = 56;
 
 export interface SplashScreenProps {
-  /** True once store hydration and initial session restore have settled. */
   ready: boolean;
-  /** Called once the splash fade-out completes. */
   onFinish: () => void;
 }
 
-/**
- * Animated splash stage for Outing with masked wordmark rise,
- * bouncing accent dot, left-anchored bar reveal, and reduce-motion support.
- */
 export function SplashScreen({ ready, onFinish }: SplashScreenProps) {
   const { theme, t } = useTheme();
   const styles = splashStyles[theme];

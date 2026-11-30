@@ -1,4 +1,3 @@
--- Include phone in bootstrap payload for the authenticated user's own profile.
 
 CREATE OR REPLACE FUNCTION public.get_bootstrap_state_v1()
 RETURNS JSONB

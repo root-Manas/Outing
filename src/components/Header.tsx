@@ -36,7 +36,6 @@ export function Header({ title, back, onBack, right, wordmark, showNotification 
         alignItems: 'center',
       }}
     >
-      {/* Title — absolutely centered, ignoring left/right widths */}
       {title ? (
         <View
           pointerEvents="none"

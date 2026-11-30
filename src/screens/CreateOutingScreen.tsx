@@ -1,10 +1,9 @@
 import { OutingVenueInput } from '../components/OutingVenueInput';
-import { venueError, venueWithPin } from '../services/outingVenue';
+import { confirmedVenue, outingVenue, venueError } from '../services/outingVenue';
 import React, { useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { BackHandler, Keyboard, View, ScrollView, Text, TextInput, Pressable } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
-import { sp } from '../theme/tokens';
 import { OutingCalendar } from '../components/OutingCalendar';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
@@ -17,7 +16,6 @@ import { supabase } from '../services/supabaseClient';
 import { usePeopleSearch } from '../services/usePeopleSearch';
 import { outingScheduleWindow, validNewOutingDate } from '../services/outingSchedule';
 import { Validation } from '../services/validation';
-import { getCurrentCoordinates, requestLocationPermissionOS } from '../services/locationService';
 
 type AccessType = 'public_open' | 'public_review';
 type Step = 'create' | 'access';
@@ -26,16 +24,13 @@ const steps: { key: Step; label: string }[] = [
   { key: 'access', label: 'Access' },
 ];
 
-/* ─── Date/Time Helpers ─────────────────────────────────────────────── */
 function pad(n: number) { return String(n).padStart(2, '0'); }
 function fmtDate(d: Date) { return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
 function fmtTime(d: Date) { return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
-/* ─── Section Label ─────────────────────────────────────────────────── */
 function Label({ children, t }: { children: string; t: any }) {
   return <Sans size={11} weight="700" color={t.textSub} style={{ marginBottom: 8, letterSpacing: 1.2, textTransform: 'uppercase' }}>{children}</Sans>;
 }
 
-/* ─── Step Indicator ────────────────────────────────────────────────── */
 function StepIndicator({ steps, current, t, onBackTo }: { onBackTo: (key: Step) => void; steps: { key: Step; label: string }[]; current: Step; t: any }) {
   const currentIdx = steps.findIndex(s => s.key === current);
   return (
@@ -52,9 +47,6 @@ function StepIndicator({ steps, current, t, onBackTo }: { onBackTo: (key: Step) 
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════════════ */
-/*  Create Outing Screen — Stepped Flow                                  */
-/* ═══════════════════════════════════════════════════════════════════════ */
 export function CreateOutingScreen({ navigation }: any) {
   const activityCatalog = useActivityCatalog();
   const { t } = useTheme();
@@ -78,7 +70,6 @@ export function CreateOutingScreen({ navigation }: any) {
   const [invitedUsers, setInvitedUsers] = useState<string[]>([]);
   const [userSearch, setUserSearch] = useState('');
   const [prompt, setPrompt] = useState({ visible: false, title: '', message: '' });
-  const [pinningVenue, setPinningVenue] = useState(false);
 
   const toggleGroup = (id: number) => setSelectedGroupIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
   const toggleUser = (id: string) => setInvitedUsers(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
@@ -101,6 +92,7 @@ export function CreateOutingScreen({ navigation }: any) {
       if (!form.activity) return 'Choose an activity.';
       const invalidVenue = venueError(form.location);
       if (invalidVenue) return invalidVenue;
+      if (!confirmedVenue(form.location)) return 'Select a venue pin so people can see its distance.';
       const vDate = Validation.outingDate(fmtDate(dateTime), fmtTime(dateTime));
       if (!vDate.isValid) return vDate.error;
       if (!validNewOutingDate(dateTime)) return 'Choose a date from tomorrow through six months ahead.';
@@ -117,22 +109,6 @@ export function CreateOutingScreen({ navigation }: any) {
     Keyboard.dismiss();
     setShowErrors(false);
     setStep(key);
-  };
-
-  const pinCurrentLocation = async () => {
-    if (pinningVenue) return;
-    setPinningVenue(true);
-    try {
-      if (await requestLocationPermissionOS() !== 'granted') {
-        throw new Error('Location permission is needed to pin this venue.');
-      }
-      const { latitude, longitude } = await getCurrentCoordinates();
-      setForm(current => ({ ...current, location: venueWithPin(current.location, latitude, longitude) }));
-    } catch (error) {
-      setPrompt({ visible: true, title: 'Could not pin the venue', message: (error as { message?: string })?.message || 'Enter a Google Maps link instead.' });
-    } finally {
-      setPinningVenue(false);
-    }
   };
 
   const next = () => {
@@ -173,7 +149,7 @@ export function CreateOutingScreen({ navigation }: any) {
         const groupInvitees = (showInviteBlock ? selectedGroupIds : []).flatMap(id => groupMembers[id] || []);
         const { outingId } = createLocalOuting({
           title: form.title.trim(), activity: form.activity, date: fmtDate(dateTime), time: fmtTime(dateTime),
-          location: form.location.trim(), outingDetails: form.outingDetails.trim(), max: validCapacity,
+          location: confirmedVenue(form.location)!, outingDetails: form.outingDetails.trim(), max: validCapacity,
           visibility: 'public', joinMode: access === 'public_open' ? 'instant' : 'host_review',
           newGroupName: form.groupName.trim() || `${form.title.trim()} Crew`,
           invitedUserIds: [...new Set(groupInvitees.filter(id => id !== currentUserId))],
@@ -188,7 +164,7 @@ export function CreateOutingScreen({ navigation }: any) {
         p_title: form.title.trim(),
         p_activity: activity,
         p_group_name: form.groupName.trim() || `${form.title.trim()} Crew`,
-        p_location: form.location.trim(),
+        p_location: confirmedVenue(form.location)!,
         p_details: form.outingDetails.trim(),
         p_start_time: dateTime.toISOString(),
         p_capacity: validCapacity,
@@ -220,7 +196,6 @@ export function CreateOutingScreen({ navigation }: any) {
 
       <ScrollView key={step} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, paddingBottom: 24 }}>
 
-        {/* ═══════════ STEP: DETAILS ═══════════ */}
         {step === 'create' && (
           <View>
             <Syne size={26} style={{ color: t.text, marginBottom: 20 }}>Craft your outing</Syne>
@@ -251,12 +226,6 @@ export function CreateOutingScreen({ navigation }: any) {
 
             <Label t={t}>Location</Label>
             <OutingVenueInput value={form.location} onChange={location => setForm(p => ({ ...p, location }))} />
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: sp.sm, marginTop: 8, marginBottom: 4 }}>
-              <Sans size={11} color={t.textMute} style={{ flex: 1 }}>Pin the venue so people can see how far away it is.</Sans>
-              <Pressable accessibilityRole="button" accessibilityLabel="Use current location for venue" disabled={pinningVenue} onPress={() => void pinCurrentLocation()} style={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 18, backgroundColor: t.surfaceHigh, opacity: pinningVenue ? 0.6 : 1 }}>
-                <Sans size={11} weight="700" color={t.accent}>{pinningVenue ? 'Locating…' : 'Use my location'}</Sans>
-              </Pressable>
-            </View>
             {form.location.length > 0 && venueError(form.location) && (
               <Sans size={11} color={t.danger} style={{ marginBottom: 12 }}>{venueError(form.location)}</Sans>
             )}
@@ -326,7 +295,6 @@ export function CreateOutingScreen({ navigation }: any) {
           </View>
         )}
 
-        {/* ═══════════ STEP: ACCESS ═══════════ */}
         {step === 'access' && (
           <View>
             <Syne size={26} style={{ color: t.text, marginBottom: 20 }}>Set the rules</Syne>
@@ -383,7 +351,7 @@ export function CreateOutingScreen({ navigation }: any) {
             <View style={{ backgroundColor: t.surfaceHigh, borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, gap: 4, marginTop: 4 }}>
               <Sans size={10} weight="700" color={t.accent} style={{ textTransform: 'uppercase', letterSpacing: 0.7 }}>Outing Preview</Sans>
               <Syne size={16} style={{ color: t.text }}>{form.title.trim() || 'Untitled Outing'}</Syne>
-              <Sans size={12} color={t.textSub}>{scheduleLabel} · {form.location.trim() || 'Venue TBD'}</Sans>
+              <Sans size={12} color={t.textSub}>{scheduleLabel} · {outingVenue(form.location).label || 'Venue TBD'}</Sans>
               <Sans size={12} color={t.textMute}>
                 {access === 'public_open' ? 'Open to join' : 'Host approval'} · {form.capacity || '20'} spots
               </Sans>
@@ -400,7 +368,6 @@ export function CreateOutingScreen({ navigation }: any) {
               <Sans size={13} color={t.textMute}>{hasInvites ? invitedUsers.length + selectedGroupIds.length + ' selected' : 'Optional'}  {invitesOpen ? '−' : '+'}</Sans>
             </Pressable>
             {invitesOpen && <View>
-              {/* Groups */}
               <Label t={t}>Your groups</Label>
               <View style={{ borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: t.border, marginBottom: 16 }}>
                 {myGroups.length === 0 ? (
@@ -422,7 +389,6 @@ export function CreateOutingScreen({ navigation }: any) {
                 })}
               </View>
 
-              {/* Individuals */}
               <Label t={t}>People</Label>
               <TextInput placeholder="Search by name…" placeholderTextColor={t.textDim} value={userSearch} onChangeText={setUserSearch}
                 style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 1, borderColor: t.border, paddingHorizontal: 14, paddingVertical: 10, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 13, marginBottom: 8 }} />
@@ -453,7 +419,6 @@ export function CreateOutingScreen({ navigation }: any) {
         )}
       </ScrollView>
 
-      {/* ── Bottom CTA ───────────────────────────────── */}
       <View style={{ borderTopWidth: 1, borderTopColor: t.border, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: t.bg }}>
         {!!formError && <View accessibilityLiveRegion="polite"><Sans size={13} color={t.danger} style={{ marginBottom: 8 }}>{formError}</Sans></View>}
         <NeoBtn full onPress={next} disabled={publishing}>

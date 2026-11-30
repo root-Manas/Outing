@@ -1,4 +1,3 @@
-/** The host chooses a calendar day in their local time zone. */
 export function outingScheduleWindow(today = new Date()) {
   const year = today.getFullYear();
   const month = today.getMonth();

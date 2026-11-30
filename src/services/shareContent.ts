@@ -9,7 +9,6 @@ export async function shareContent(kind: ShareKind, id?: string | number, captio
     const owner = (kind === 'outing' || kind === 'post') ? optedInRecommendationOwner() : undefined;
     const result = await Share.share(Platform.OS === 'ios' ? { title, message: title, url } : { title, message: `${title}\n${url}` });
     if (owner && (kind === 'post' || kind === 'outing') && Number.isSafeInteger(Number(id)) && result.action === Share.sharedAction) {
-      // Android reports that its chooser opened, even when the user dismissed it.
       const platform = Platform.OS === 'android' || Platform.OS === 'ios' ? Platform.OS : 'other';
       void recordRecommendationShare(owner, kind, Number(id), platform).catch(() => {});
     }

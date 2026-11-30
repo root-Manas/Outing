@@ -66,7 +66,6 @@ export function configuredEnvironments(): Environment[] {
 
 export async function sendNotification(row: Delivery): Promise<'sent' | 'expired' | 'retry'> {
   const id = String(row.notification_id);
-  // Lock-screen alerts contain no message, profile or location data.
   const title = 'Outing';
   const body = row.kind === 'chat' ? 'You have a new message.' : 'You have new activity.';
   if (row.environment === 'fcm') {
@@ -75,7 +74,7 @@ export async function sendNotification(row: Delivery): Promise<'sent' | 'expired
       method: 'POST', signal: AbortSignal.timeout(10000),
       headers: { Authorization: 'Bearer ' + await accessToken(false), 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: { token: row.token, notification: { title, body },
-        android: { notification: { tag: 'outing-' + id } }, data: { notification_id: id } } }),
+        android: { priority: 'high', ttl: '86400s', notification: { channel_id: 'outing_activity', tag: 'outing-' + id } }, data: { notification_id: id } } }),
     });
     if (response.ok) return 'sent';
     const error = await response.json().catch(() => ({}));
@@ -85,7 +84,7 @@ export async function sendNotification(row: Delivery): Promise<'sent' | 'expired
   const response = await fetch('https://' + host + '/3/device/' + encodeURIComponent(row.token), {
     method: 'POST', signal: AbortSignal.timeout(10000),
     headers: { authorization: 'bearer ' + await accessToken(true), 'apns-topic': Deno.env.get('APNS_BUNDLE_ID')!,
-      'apns-push-type': 'alert', 'apns-collapse-id': 'outing-' + id, 'content-type': 'application/json' },
+      'apns-push-type': 'alert', 'apns-expiration': String(Math.floor(Date.now() / 1000) + 86400), 'apns-collapse-id': 'outing-' + id, 'content-type': 'application/json' },
     body: JSON.stringify({ aps: { alert: { title, body }, sound: 'default' }, notification_id: id }),
   });
   return response.ok ? 'sent' : response.status === 410 ? 'expired' : 'retry';

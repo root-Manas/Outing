@@ -1,4 +1,3 @@
--- Deliver each event only to installations enrolled at the time it was created.
 CREATE TABLE outing_chat_private.push_deliveries (
   notification_id bigint NOT NULL REFERENCES public.user_notifications(id) ON DELETE CASCADE,
   device_id bigint NOT NULL REFERENCES public.user_devices(id) ON DELETE CASCADE,
@@ -44,7 +43,6 @@ CREATE FUNCTION public.claim_push_deliveries_v1(p_environments text[], p_notific
 RETURNS TABLE(notification_id bigint, device_id bigint, attempt integer, token text, environment text, kind text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
-  -- Retire stale work for read events, revoked sessions, opt-outs and reassigned devices.
   DELETE FROM outing_chat_private.push_deliveries q USING public.user_notifications n, public.user_devices d
   WHERE (p_notification IS NULL OR q.notification_id=p_notification) AND n.id=q.notification_id AND d.id=q.device_id AND (
     n.read_at IS NOT NULL OR n.created_at < now()-interval '24 hours' OR (q.attempts >= 8 AND q.available_at<=now())
@@ -77,8 +75,6 @@ REVOKE ALL ON FUNCTION public.claim_push_deliveries_v1(text[],bigint),public.fin
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_push_deliveries_v1(text[],bigint),public.finish_push_delivery_v1(bigint,bigint,integer)
   TO service_role;
--- Return display names for visible conversation participants in one request. Names
--- of private and blocked profiles use the generic Member label on the client.
 CREATE FUNCTION public.get_my_chat_participants_v1(p_conversation_ids bigint[])
 RETURNS TABLE(conversation_id bigint,user_id uuid,display_name text,group_name text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$

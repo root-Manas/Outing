@@ -1,4 +1,3 @@
--- Only the authenticated chat-media gateway can create chat photo objects.
 DROP POLICY "Upload photos in my conversations" ON storage.objects;
 DROP POLICY "Upload documents in my conversations" ON storage.objects;
 DROP POLICY "Read shared conversation documents" ON storage.objects;
@@ -7,8 +6,6 @@ CREATE POLICY "Protect chat object creation" ON storage.objects AS RESTRICTIVE F
 CREATE POLICY "Keep chat objects immutable" ON storage.objects AS RESTRICTIVE FOR UPDATE TO anon, authenticated
   USING (bucket_id NOT IN ('chat-photos','chat-documents')) WITH CHECK (bucket_id NOT IN ('chat-photos','chat-documents'));
 
--- Legacy photos may only be retrieved through the gateway, where they are decoded
--- and rebuilt before the recipient gets any bytes. Old document messages stay in history.
 CREATE POLICY "Only read processed chat media" ON storage.objects AS RESTRICTIVE FOR SELECT TO anon, authenticated
   USING (bucket_id NOT IN ('chat-photos','chat-documents') OR
     (bucket_id='chat-photos' AND NULLIF(owner_id,'') IS NULL AND user_metadata->>'outing_format'='jpeg-v1'));

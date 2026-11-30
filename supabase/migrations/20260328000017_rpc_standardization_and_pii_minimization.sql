@@ -1,5 +1,3 @@
--- Standardize RPC naming with versioned aliases and minimize bootstrap PII.
--- Keep backward compatibility by retaining legacy function names.
 
 CREATE OR REPLACE FUNCTION public.get_bootstrap_state_v1()
 RETURNS JSONB
@@ -177,5 +175,4 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.set_my_location_v1(FLOAT, FLOAT, TEXT) TO authenticated;
 
--- Ensure PostgREST sees the updated function set immediately.
 NOTIFY pgrst, 'reload schema';

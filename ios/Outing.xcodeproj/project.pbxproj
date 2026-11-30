@@ -12,6 +12,7 @@
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		D06C10000100000000000004 /* PushRegistrationBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = D06C10000100000000000003 /* PushRegistrationBridge.m */; };
 		D06C10000100000000000032 /* PostMedia.m in Sources */ = {isa = PBXBuildFile; fileRef = D06C10000100000000000031 /* PostMedia.m */; };
+		D06C10000100000000000042 /* VenueSearch.m in Sources */ = {isa = PBXBuildFile; fileRef = D06C10000100000000000041 /* VenueSearch.m */; };
 		D06C10000100000000000002 /* PushRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D06C10000100000000000001 /* PushRegistration.swift */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 /* End PBXBuildFile section */
@@ -27,6 +28,7 @@
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = Outing/AppDelegate.swift; sourceTree = "<group>"; };
 		D06C10000100000000000003 /* PushRegistrationBridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = PushRegistrationBridge.m; path = Outing/PushRegistrationBridge.m; sourceTree = "<group>"; };
 		D06C10000100000000000031 /* PostMedia.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = PostMedia.m; path = Outing/PostMedia.m; sourceTree = "<group>"; };
+		D06C10000100000000000041 /* VenueSearch.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = VenueSearch.m; path = Outing/VenueSearch.m; sourceTree = "<group>"; };
 		D06C10000100000000000001 /* PushRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PushRegistration.swift; path = Outing/PushRegistration.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = Outing/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
@@ -51,6 +53,7 @@
 				761780EC2CA45674006654EE /* AppDelegate.swift */,
 				D06C10000100000000000003 /* PushRegistrationBridge.m */,
 				D06C10000100000000000031 /* PostMedia.m */,
+				D06C10000100000000000041 /* VenueSearch.m */,
 				D06C10000100000000000001 /* PushRegistration.swift */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
@@ -256,6 +259,7 @@
 				761780ED2CA45674006654EE /* AppDelegate.swift in Sources */,
 				D06C10000100000000000004 /* PushRegistrationBridge.m in Sources */,
 				D06C10000100000000000032 /* PostMedia.m in Sources */,
+				D06C10000100000000000042 /* VenueSearch.m in Sources */,
 				D06C10000100000000000002 /* PushRegistration.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

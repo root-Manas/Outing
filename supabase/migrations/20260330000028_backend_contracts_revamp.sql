@@ -1,11 +1,4 @@
--- Production contract revamp:
--- 1) Public outings visibility (private remains restricted)
--- 2) Shared comments read/write RPCs
--- 3) Backend-driven chat RPCs + stricter chat policies
 
--- ---------------------------------------------------------------------------
--- OUTINGS VISIBILITY
--- ---------------------------------------------------------------------------
 DROP POLICY IF EXISTS "Users can view own outings or joined outings." ON public.outings;
 CREATE POLICY "Users can view public outings or own/joined private outings." ON public.outings
   FOR SELECT
@@ -96,9 +89,6 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.get_public_outings_v1(INTEGER) TO authenticated;
 
--- ---------------------------------------------------------------------------
--- COMMENTS VISIBILITY + RPCS
--- ---------------------------------------------------------------------------
 DROP POLICY IF EXISTS "Users can view own comments." ON public.post_comments;
 CREATE POLICY "Authenticated users can view comments." ON public.post_comments
   FOR SELECT
@@ -197,9 +187,6 @@ $$;
 GRANT EXECUTE ON FUNCTION public.get_post_comments_v1(BIGINT, INTEGER, INTEGER) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.create_post_comment_v1(BIGINT, TEXT, BIGINT) TO authenticated;
 
--- ---------------------------------------------------------------------------
--- CHAT HARDENING + BACKEND-DRIVEN RPCS
--- ---------------------------------------------------------------------------
 DROP POLICY IF EXISTS "Users can send messages to conversations they are in." ON public.messages;
 CREATE POLICY "Users can send own messages to joined conversations." ON public.messages
   FOR INSERT
@@ -269,7 +256,6 @@ BEGIN
     RAISE EXCEPTION 'target_cannot_be_self';
   END IF;
 
-  -- lock pair deterministically to avoid duplicate direct conversations
   v_lock_a := LEAST(hashtext(v_uid::text), hashtext(p_target_user_id::text));
   v_lock_b := GREATEST(hashtext(v_uid::text), hashtext(p_target_user_id::text));
   PERFORM pg_advisory_xact_lock(v_lock_a, v_lock_b);
@@ -552,7 +538,6 @@ GRANT EXECUTE ON FUNCTION public.edit_my_chat_message_v1(BIGINT, TEXT) TO authen
 GRANT EXECUTE ON FUNCTION public.delete_my_chat_message_v1(BIGINT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.set_my_chat_reaction_v1(BIGINT, TEXT, BOOLEAN) TO authenticated;
 
--- keep old direct conversation RPC for backward compatibility, now delegated to v2
 CREATE OR REPLACE FUNCTION public.get_or_create_direct_conversation_v1(
   p_target_user_id UUID
 )

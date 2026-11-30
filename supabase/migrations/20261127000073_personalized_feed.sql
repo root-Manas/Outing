@@ -1,5 +1,3 @@
--- Retrieve parallel candidate pools before counting engagement or reranking.
--- Keep a fixed pool across requests so offset pages slice the same ordered list.
 SET LOCAL search_path=pg_catalog,extensions,public,pg_temp;
 CREATE OR REPLACE FUNCTION public.get_feed(p_user_id uuid,p_lat float8,p_lng float8,p_radius_m float8 DEFAULT 50000,p_limit integer DEFAULT 20,p_offset integer DEFAULT 0)
 RETURNS TABLE(id bigint,user_id uuid,text text,activity_id text,outing_id bigint,media_url text,media_kind public.media_kind,location_name text,

@@ -1,4 +1,3 @@
--- These are application routines. PostGIS and Supabase-managed routines keep their own grants.
 DO $migration$
 DECLARE
   fn record;
@@ -29,7 +28,6 @@ ALTER FUNCTION public.try_parse_jsonb(text) SET search_path = pg_catalog;
 ALTER FUNCTION public.calculate_content_score(uuid,text,geography,float,float,integer,integer,timestamptz)
   SET search_path = pg_catalog, public, extensions;
 
--- Both nearby RPC versions read through this function, including the attendance-count wrapper.
 CREATE OR REPLACE FUNCTION public.get_nearby_outings(lat float,lng float,radius_m float DEFAULT 10000)
 RETURNS SETOF public.outings LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog, public, extensions
 AS $$
@@ -154,8 +152,6 @@ BEGIN
 END;
 $$;
 
--- Named venues remain useful without a pin. Hosts can optionally enter
--- "Venue @ latitude, longitude" or just a coordinate pair.
 CREATE FUNCTION public.pin_outing_venue_v1() RETURNS trigger
 LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE
@@ -183,8 +179,6 @@ REVOKE ALL ON FUNCTION public.pin_outing_venue_v1() FROM PUBLIC, anon, authentic
 CREATE TRIGGER pin_outing_venue_v1 BEFORE INSERT OR UPDATE OF location_name ON public.outings
   FOR EACH ROW EXECUTE FUNCTION public.pin_outing_venue_v1();
 
--- Use the signed-in viewer's saved point and each outing's actual venue.
--- RLS on both tables applies. Return distances only for the supplied cards.
 CREATE FUNCTION public.get_my_outing_distances_v1(p_ids bigint[])
 RETURNS TABLE(outing_id bigint, distance_m integer)
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$

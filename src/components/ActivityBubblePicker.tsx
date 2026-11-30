@@ -8,23 +8,14 @@ import { createCustomActivity, resolveActivityIds, useActivityCatalog, useLoadCu
 import { useAppStore } from '../store/appStore';
 
 interface ActivityBubblePickerProps {
-  /** Currently selected activity IDs */
   selected: string[];
-  /** Called when selection changes */
   onToggle: (id: string) => void;
-  /** If true, only allow single selection */
   single?: boolean;
-  /** Optional max selections */
   max?: number;
-  /** Show as a full-screen modal */
   modal?: boolean;
-  /** If modal, controls visibility */
   visible?: boolean;
-  /** Close callback for modal mode */
   onClose?: () => void;
-  /** Title override */
   title?: string;
-  /** Show the 'Add yours' custom activity button */
   showAddCustom?: boolean;
 }
 
@@ -121,7 +112,6 @@ export function ActivityBubblePicker({
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
 
-  // Filter by search
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
     if (!q) return allActivities;
@@ -133,7 +123,6 @@ export function ActivityBubblePicker({
     );
   }, [search, allActivities]);
 
-  // Group by category
   const grouped = useMemo(() => {
     const cats: Record<string, Activity[]> = {};
     for (const a of filtered) {
@@ -149,7 +138,6 @@ export function ActivityBubblePicker({
   }, [grouped]);
 
 
-  // O(1) selection lookup
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const selectedCount = selected.length;
 
@@ -197,7 +185,6 @@ export function ActivityBubblePicker({
 
   const content = (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      {/* Header */}
       <View style={{ paddingHorizontal: sp.lg, paddingTop: sp.lg, paddingBottom: sp.sm }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
           <Syne size={22} style={{ color: t.text }}>{title}</Syne>
@@ -211,7 +198,6 @@ export function ActivityBubblePicker({
           {selected.length} selected{max ? ` · max ${max}` : ''}
         </Sans>
 
-        {/* Search bar */}
         <TextInput
           value={search}
           onChangeText={setSearch}
@@ -232,7 +218,6 @@ export function ActivityBubblePicker({
         />
       </View>
 
-      {/* Category chips */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -273,7 +258,6 @@ export function ActivityBubblePicker({
       </ScrollView>
       <View style={{ height: 12 }} />
 
-      {/* Bubbles */}
       <FlatList
         data={activeCategory ? activeCats.filter(cat => cat === activeCategory) : activeCats}
         keyExtractor={cat => cat}
@@ -289,7 +273,6 @@ export function ActivityBubblePicker({
           </View>
         )}
         ListFooterComponent={<>
-        {/* No results */}
         {filtered.length === 0 && (
           <View style={{ alignItems: 'center', paddingVertical: 32 }}>
             <Text style={{ fontSize: 32, marginBottom: 8 }}>🔍</Text>
@@ -303,7 +286,6 @@ export function ActivityBubblePicker({
           </Pressable>
         )}
 
-        {/* Add yours button */}
         {showAddCustom && !selectionFull && (
           <Pressable
             onPress={() => setAddingCustom(true)}
@@ -329,7 +311,6 @@ export function ActivityBubblePicker({
         </>}
       />
 
-      {/* Add Custom Modal */}
       <Modal visible={addingCustom} transparent animationType="fade" onRequestClose={closeCustomForm}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
           <Pressable onPress={closeCustomForm} style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>

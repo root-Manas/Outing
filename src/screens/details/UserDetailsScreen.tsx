@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, ScrollView, Text, Pressable, Modal, Linking, Image } from 'react-native';
+import { View, ScrollView, Text, Pressable, Modal, Image } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { Syne, Sans } from '../../components/Wordmark';
@@ -262,15 +262,10 @@ function UserProfile({ navigation, route, viewerUid }: any) {
               <Sans size={13} weight="700" color={t.text}>{blocked ? 'Unblock' : 'Block'}</Sans>
             </Pressable>
             <Pressable
-              onPress={async () => {
+              disabled={!routeUid}
+              onPress={() => {
                 setMenuVisible(false);
-                try {
-                  const subject = encodeURIComponent(`Report member ${user.name}`);
-                  const body = encodeURIComponent(`Member: ${routeUid || user.id}\nWhat happened?\n`);
-                  await Linking.openURL(`mailto:support@outing.app?subject=${subject}&body=${body}`);
-                } catch {
-                  setPrompt({ visible: true, title: 'Could not open email', message: 'Contact support@outing.app to report this member.' });
-                }
+                navigation.navigate('Report', { kind: 'member', target: routeUid, label: user.name });
               }}
               style={{ borderWidth: 2, borderColor: t.danger, paddingVertical: 12, backgroundColor: t.surface, alignItems: 'center' }}
             >

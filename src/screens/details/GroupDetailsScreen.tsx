@@ -28,7 +28,6 @@ export function GroupDetailsScreen({ navigation, route }: any) {
   const act = activityCatalog.find(item => item.id === group?.activity);
   const busy = useRef(false);
   const [joining, setJoining] = useState(false);
-  // In a real app, this would fetch profiles from supabase
   const members = (memberIds ?? []).map((id) => ({
     id,
     name: id === currentUserId ? 'You' : `Member ${id}`,
@@ -138,7 +137,6 @@ export function GroupDetailsScreen({ navigation, route }: any) {
         <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
           <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>Location</Syne>
           {(() => {
-            // Extract venue from nextMeet format: "Day · Time · Venue"
             const parts = group.nextMeet.split('·').map((s: string) => s.trim());
             const venue = parts.length >= 3 ? parts.slice(2).join(' · ') : '';
             return (

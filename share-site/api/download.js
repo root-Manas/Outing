@@ -29,7 +29,6 @@ module.exports = async function download(req, res) {
       }
     }
   } catch {
-    // Visitors can still choose a release when GitHub's metadata API is unavailable.
   }
   const cache = destination.endsWith('.apk') ? 's-maxage=60, stale-while-revalidate=300' : 's-maxage=10';
   res.setHeader('Vercel-CDN-Cache-Control', cache);

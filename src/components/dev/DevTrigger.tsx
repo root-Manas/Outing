@@ -136,7 +136,6 @@ export function DevTrigger({ children }: { children: React.ReactNode }) {
         <Pressable
           hitSlop={8}
           onPress={() => {
-            // Ignore tap immediately after a drag release.
             if (Date.now() - lastDragAt.current < 180) {
               return;
             }

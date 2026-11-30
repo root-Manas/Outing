@@ -23,7 +23,6 @@ export function ChatScreen({ route, navigation }: any) {
   const routeUserId = typeof userId === 'string' ? userId : '';
   const fallbackUserUid = isUuid(routeUserId) ? routeUserId.trim() : '';
 
-  // If deeplinked with a userId or groupId, open thread directly
   const initialThread: ActiveThread = useMemo(() => (
     typeof directId === 'number' ? { type: 'direct', id: directId } :
     typeof groupId === 'number' ? { type: 'group', id: groupId } :

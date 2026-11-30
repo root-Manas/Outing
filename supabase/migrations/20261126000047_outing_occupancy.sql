@@ -1,4 +1,3 @@
--- Counts include the host and confirmed attendees. Personal status remains scoped to the viewer.
 CREATE OR REPLACE FUNCTION public.get_bootstrap_state_v1()
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -166,7 +165,6 @@ AS $$
   LIMIT GREATEST(1, LEAST(COALESCE(p_limit, 200), 500));
 $$;
 
--- Periodic refresh on active outing screens exposes counts only for visible cards.
 CREATE FUNCTION public.get_outing_occupancy_v1(p_ids bigint[])
 RETURNS TABLE(id bigint, attendance_count bigint) LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
   SELECT o.id, (SELECT count(*) FROM public.outing_attendees a WHERE a.outing_id=o.id AND a.status IN ('going','attended'))

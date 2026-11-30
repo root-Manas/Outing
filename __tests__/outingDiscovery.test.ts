@@ -17,6 +17,7 @@ it('ranks by actual venue point locally, including legacy private outing pins', 
   expect(distance('https://www.google.com/maps/search/?api=1&query=0,0.01')).toBe(1112);
   expect(distance('https://www.google.com/maps/@0,0.01,15z')).toBeUndefined();
   expect(distance('Mall')).toBeUndefined();
+  expect(distance('Updated venue @ 0, 0.01', { latitude: 30, longitude: 30 })).toBe(1112);
 });
 
 it('labels straight-line distances without inventing a value for a missing point', () => {

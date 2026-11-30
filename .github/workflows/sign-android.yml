@@ -53,7 +53,7 @@ jobs:
           grep '^package:' "$RUNNER_TEMP/package.txt" | grep -F "name='com.outing'" | grep -F "versionName='$version'"
           "$sdk" sign --ks "$RUNNER_TEMP/outing.keystore" --ks-key-alias "$ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out "Outing-$version.apk" candidate.apk
           "$sdk" verify --print-certs "Outing-$version.apk"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: inputs.sha256 != ''
         with:
           name: signed-apk

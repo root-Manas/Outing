@@ -1,4 +1,3 @@
--- Improve people search quality and include current user in results.
 
 CREATE OR REPLACE FUNCTION public.search_users_v1(
   p_query TEXT,

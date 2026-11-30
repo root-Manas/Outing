@@ -1,5 +1,3 @@
--- Keep the managed coordinate system catalog behind the Data API boundary until
--- Supabase relocates PostGIS. postgres cannot change its supabase_admin grants.
 CREATE SCHEMA outing_api_guard;
 REVOKE ALL ON SCHEMA outing_api_guard FROM PUBLIC;
 GRANT USAGE ON SCHEMA outing_api_guard TO anon, authenticated, service_role;
@@ -11,8 +9,6 @@ DECLARE
 BEGIN
   IF current_user IN ('anon','authenticated') THEN
     path := lower(btrim(current_setting('request.path', true), '/'));
-    -- Outing uses plain ASCII identifiers for its tables and RPCs. Only the
-    -- resource path is checked. Query parameters and request bodies are untouched.
     IF path LIKE '%\%%' ESCAPE '\' OR
        path IN ('spatial_ref_sys','geography_columns','geometry_columns','rpc/st_estimatedextent') THEN
       RAISE SQLSTATE '42501' USING MESSAGE = 'Resource is unavailable through the application API';
@@ -23,7 +19,6 @@ $$;
 REVOKE ALL ON FUNCTION outing_api_guard.check_request() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION outing_api_guard.check_request() TO anon, authenticated, service_role;
 
--- Never overwrite another pre-request hook, including a database-scoped one.
 DO $$
 BEGIN
   IF EXISTS (

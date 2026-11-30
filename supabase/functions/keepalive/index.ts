@@ -29,7 +29,6 @@ Deno.serve(async (request) => {
       auth: { autoRefreshToken: false, persistSession: false },
     })
 
-    // Run a minimal database read so this checks the database, not just the Edge Function.
     const { error } = await supabase.from('profiles').select('id').limit(1)
 
     if (error) {

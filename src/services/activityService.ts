@@ -43,8 +43,6 @@ export function useActivityCatalog(references: string[] = []) {
   return useMemo(() => [...ACTIVITIES, ...(custom || [])], [custom]);
 }
 
-// Restore the user's own activities on another device, plus any shared labels
-// already selected in their profile. Local legacy labels remain usable offline.
 export function useLoadCustomActivities(enabled: boolean, selected: string[], includeOwn = true) {
   const owner = useAppStore(state => state.session?.user?.id);
   const [error, setError] = useState(false);

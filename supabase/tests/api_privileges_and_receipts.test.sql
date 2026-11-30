@@ -20,7 +20,6 @@ INSERT INTO auth.users(id,raw_user_meta_data) SELECT unnest(ARRAY[host,guest,out
 SELECT set_config('request.jwt.claim.sub',(SELECT host::text FROM people),true);
 CREATE TEMP TABLE room AS SELECT * FROM public.create_group_conversation_v1('QA',ARRAY[(SELECT guest FROM people)]);
 CREATE TEMP TABLE sent AS SELECT id FROM public.send_chat_message_v3((SELECT conversation_id FROM room),'QA',gen_random_uuid());
--- Seed legacy private rows that predate the premium creation gate.
 ALTER TABLE public.outings DISABLE TRIGGER guard_private_outing;
 CREATE TEMP TABLE events AS WITH inserted AS (
   INSERT INTO public.outings(title,host_id,start_time,max_attendees,is_private)

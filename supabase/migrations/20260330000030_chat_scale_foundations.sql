@@ -1,12 +1,4 @@
--- Chat scale foundations:
--- - add messages.updated_at and update trigger
--- - add message read receipts table with RLS
--- - add read-marking RPC and v3 message fetch RPC
--- - keep prior chat RPCs intact
 
--- ---------------------------------------------------------------------------
--- MESSAGES UPDATED_AT + INDEX
--- ---------------------------------------------------------------------------
 ALTER TABLE public.messages
   ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
 
@@ -29,9 +21,6 @@ EXECUTE FUNCTION public.set_updated_at_v1();
 CREATE INDEX IF NOT EXISTS messages_conversation_updated_at_idx
   ON public.messages (conversation_id, updated_at DESC);
 
--- ---------------------------------------------------------------------------
--- MESSAGE READ RECEIPTS
--- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.message_read_receipts (
   message_id BIGINT NOT NULL REFERENCES public.messages(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
@@ -110,9 +99,6 @@ EXECUTE FUNCTION public.set_updated_at_v1();
 
 GRANT SELECT, INSERT, UPDATE ON public.message_read_receipts TO authenticated;
 
--- ---------------------------------------------------------------------------
--- CHAT READ RPC
--- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.mark_my_conversation_read_v1(
   p_conversation_id BIGINT,
   p_upto_message_id BIGINT DEFAULT NULL
@@ -176,9 +162,6 @@ BEGIN
 END;
 $$;
 
--- ---------------------------------------------------------------------------
--- CHAT FETCH RPC V3
--- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.get_messages_for_conversations_v3(
   p_conversation_ids BIGINT[],
   p_updated_after TIMESTAMPTZ DEFAULT NULL,

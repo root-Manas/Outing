@@ -1,4 +1,3 @@
--- Join approval and discoverability are separate choices in the outing editor.
 DROP TRIGGER IF EXISTS outings_sync_privacy_v1 ON public.outings;
 
 ALTER TYPE public.attendance_status ADD VALUE IF NOT EXISTS 'invited';
@@ -36,7 +35,6 @@ BEGIN
     OR p_private IS NULL OR p_join_mode IS NULL OR p_join_mode NOT IN ('instant', 'host_review')
   THEN RAISE EXCEPTION 'Invalid outing details'; END IF;
 
-  -- Expand only groups the caller belongs to and omit the host from invitations.
   SELECT ARRAY(
     SELECT uid FROM (
       SELECT unnest(p_people) AS uid
@@ -68,8 +66,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.create_outing_v1(text,text,text,text,text,timestamptz,integer,boolean,text,uuid[],bigint[],text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.create_outing_v1(text,text,text,text,text,timestamptz,integer,boolean,text,uuid[],bigint[],text) TO authenticated;
--- Older clients use direct self-RSVP writes. Apply the same capacity lock and
--- admission rules there. Only the host RPC can grant or approve an invitation.
 CREATE OR REPLACE FUNCTION public.can_write_own_attendance_v1(p_outing bigint, p_member uuid, p_status public.attendance_status)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
 AS $$

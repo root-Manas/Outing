@@ -20,7 +20,6 @@ REVOKE ALL ON outing_chat_private.live_delivery_queue FROM PUBLIC, anon, authent
 CREATE INDEX live_delivery_pending ON outing_chat_private.live_delivery_queue(id) WHERE request_id IS NULL;
 CREATE INDEX live_delivery_attempts ON outing_chat_private.live_delivery_queue(attempted_at) WHERE request_id IS NOT NULL;
 
--- Current clients can switch back to Postgres Changes by clearing the single config row.
 CREATE FUNCTION public.my_chat_socket_url_v1() RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
   SELECT replace(left(endpoint, -length('/deliver')), 'https://', 'wss://') || '/socket'
@@ -49,7 +48,6 @@ BEGIN
   SELECT array_agg(id), jsonb_agg(jsonb_build_object('user', recipient, 'id', message_id::text))
   INTO row_ids, payload FROM batch;
   IF row_ids IS NULL THEN RETURN false; END IF;
-  -- pg_net starts the HTTP request only after the enclosing transaction commits.
   sent_epoch := floor(extract(epoch from clock_timestamp()))::bigint::text;
   SELECT net.http_post(url:=cfg.endpoint, body:=payload,
     headers:=jsonb_build_object('Content-Type','application/json','X-Outing-Time',sent_epoch,
@@ -66,7 +64,6 @@ BEGIN
   IF NOT EXISTS (SELECT FROM outing_chat_private.live_delivery_config WHERE singleton) THEN RETURN NEW; END IF;
   INSERT INTO outing_chat_private.live_delivery_queue(message_id,recipient)
     SELECT NEW.id, p.user_id FROM public.conversation_participants p WHERE p.conversation_id=NEW.conversation_id;
-  -- Keep the committed queue if the HTTP extension temporarily cannot enqueue a request.
   BEGIN
     PERFORM outing_chat_private.dispatch_live_batch();
   EXCEPTION WHEN OTHERS THEN
@@ -83,7 +80,6 @@ DECLARE i integer;
 BEGIN
   DELETE FROM outing_chat_private.live_delivery_queue q USING net._http_response r
     WHERE q.request_id=r.id AND r.status_code BETWEEN 200 AND 299;
-  -- Phones always catch up from Postgres on reconnect. Obsolete invalidations can expire.
   DELETE FROM outing_chat_private.live_delivery_queue WHERE created_at < now()-interval '1 day';
   UPDATE outing_chat_private.live_delivery_queue SET request_id=NULL,attempted_at=NULL
     WHERE attempted_at<now()-interval '90 seconds';

@@ -3,7 +3,6 @@ import { AppState, Platform } from 'react-native';
 import { optedInRecommendationOwner, useRecommendationPreferences } from './recommendationPreferences';
 import { supabase } from './supabaseClient';
 
-// A small in-memory set avoids calling the server again on a follow-up detail visit.
 let daily = { owner: '', day: '', activities: new Set<string>() };
 
 export function useOutingViewInterest(owner: string | undefined, id: number | undefined, activity: string | undefined, visible: boolean) {

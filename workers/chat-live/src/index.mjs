@@ -61,14 +61,12 @@ export default {
       expires=Number(payload.exp)*1000;
     } catch { return deny(401); }
     if (!Number.isSafeInteger(expires) || expires<=Date.now()) return deny(401);
-    // Supabase verifies the session, including this project's issuer and user.
     const response=await fetch(env.SUPABASE_URL+'/auth/v1/user',{
       headers:{apikey:env.SUPABASE_ANON_KEY,Authorization:auth}, redirect:'manual'
     });
     if (!response.ok) return deny(response.status>=500?503:401);
     const user=await response.json();
     if (!uuid.test(user.id)) return deny(401);
-    // Never forward bearer credentials to the DO or expose its internal RPCs over HTTP.
     return shard(env,user.id).fetch(new Request('https://inbox/socket',{
       headers:{Upgrade:'websocket','X-Account':user.id.toLowerCase(),'X-Expires':String(expires)}
     }));
@@ -81,7 +79,6 @@ export class InboxShard extends DurableObject {
     const expires=Number(request.headers.get('X-Expires'));
     if (!uuid.test(user) || !Number.isSafeInteger(expires) || expires<=Date.now()) return deny(403);
     const sockets=this.ctx.getWebSockets(user);
-    // Reap expired sessions even when their phone never sent a closing frame.
     for (const socket of sockets) {
       if (socket.deserializeAttachment()?.expires<=Date.now()) socket.close(1008,'Session expired');
     }
@@ -103,7 +100,7 @@ export class InboxShard extends DurableObject {
         try {
           if (socket.deserializeAttachment()?.expires>Date.now()) socket.send(frame);
           else socket.close(1008,'Session expired');
-        } catch { /* Closed phones recover from Postgres on reconnect. */ }
+        } catch {  }
       }
     }
   }

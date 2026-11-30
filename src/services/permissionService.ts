@@ -40,7 +40,6 @@ export async function checkCameraPermissionSilent(): Promise<PermissionCheckResu
 
 export async function checkNotificationsPermissionSilent(): Promise<PermissionCheckResult> {
   if (!isAndroid) return 'granted';
-  // POST_NOTIFICATIONS only exists on Android 13+ (API 33)
   if (sdkVersion < 33) return 'granted';
   const status = await PermissionsAndroid.check(
     'android.permission.POST_NOTIFICATIONS' as any,
@@ -110,7 +109,6 @@ export async function requestCameraPermissionOS(): Promise<PermissionCheckResult
 
 export async function requestNotificationsPermissionOS(): Promise<PermissionCheckResult> {
   if (!isAndroid) return 'granted';
-  // POST_NOTIFICATIONS only required on Android 13+ (API 33)
   if (sdkVersion < 33) return 'granted';
   const status = await PermissionsAndroid.request(
     'android.permission.POST_NOTIFICATIONS' as any,
@@ -126,9 +124,6 @@ export async function requestContactsPermissionOS(): Promise<PermissionCheckResu
   return mapResult(status);
 }
 
-/**
- * Opens the device Settings app for this application.
- */
 export function openAppSettings(): void {
   Linking.openSettings().catch(() => {});
 }

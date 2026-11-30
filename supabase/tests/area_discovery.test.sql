@@ -4,11 +4,9 @@ SET LOCAL TIME ZONE 'UTC';
 SELECT plan(13);
 CREATE TEMP TABLE people AS SELECT gen_random_uuid() host, gen_random_uuid() guest, gen_random_uuid() outsider;
 INSERT INTO auth.users(id,raw_user_meta_data) SELECT unnest(ARRAY[host,guest,outsider]),'{}'::jsonb FROM people;
--- Use an isolated ocean cell. All fixture changes roll back with the suite.
 DELETE FROM outing_discovery_private.area_pages WHERE cell='POINT(123.4 -54.3)';
 UPDATE public.profiles SET location=st_setsrid(st_makepoint(123.401,-54.301),4326)::geography
   WHERE id IN (SELECT guest FROM people UNION SELECT outsider FROM people);
--- Seed legacy private rows that predate the premium creation gate.
 ALTER TABLE public.outings DISABLE TRIGGER guard_private_outing;
 CREATE TEMP TABLE fixture AS WITH created AS (
   INSERT INTO public.outings(title,host_id,start_time,max_attendees,location_name,is_private)
@@ -34,7 +32,6 @@ SELECT ok((SELECT cards FROM tail) @> '[{"title":"Area QA 27"}]'::jsonb,'unpinne
 SELECT ok(NOT ((SELECT cards FROM tail) @> '[{"title":"Area QA 28"}]'::jsonb),'distant pinned outing excluded');
 SELECT ok(NOT ((SELECT cards FROM tail) @> '[{"title":"Area QA 29"}]'::jsonb),'private outing excluded');
 RESET ROLE;
--- Seed legacy private rows that predate the premium creation gate.
 ALTER TABLE public.outings DISABLE TRIGGER guard_private_outing;
 UPDATE public.outings SET is_private=true WHERE id=(SELECT id FROM fixture WHERE title='Area QA 1');
 ALTER TABLE public.outings ENABLE TRIGGER guard_private_outing;

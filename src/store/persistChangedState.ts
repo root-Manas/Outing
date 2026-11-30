@@ -1,7 +1,5 @@
 import { createJSONStorage, type PersistStorage, type StateStorage, type StorageValue } from 'zustand/middleware';
 
-// Zustand calls storage.setItem for transient changes too. Compare the selected
-// immutable fields before JSON encoding the account's profile and chat history.
 export function persistChangedState<S extends object>(raw: StateStorage): PersistStorage<S> {
   const storage = createJSONStorage<S>(() => raw)!;
   const latest = new Map<string, { value: StorageValue<S>; write: Promise<unknown> }>();
@@ -29,8 +27,6 @@ export function persistChangedState<S extends object>(raw: StateStorage): Persis
           return previous.write;
         }
       }
-      // Delay queued serialization until native storage can accept it. Newer
-      // snapshots for this store replace intermediate ones, in submission order.
       const wasIdle = !tail;
       const write = queue(() => {
         if (wasIdle || latest.get(name)?.value === value) return storage.setItem(name, value);

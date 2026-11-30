@@ -32,7 +32,7 @@ export function useHomeCoordinates(): Coordinates | null {
       refresh = setTimeout(() => { void update(current); }, 45_000);
     }
 
-    if (AppState.currentState === 'active') void update(generation);
+    if (AppState.currentState == null || AppState.currentState === 'active') void update(generation);
     const subscription = AppState.addEventListener('change', state => {
       stop();
       if (state === 'active') void update(generation);

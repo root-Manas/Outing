@@ -63,8 +63,6 @@ export function startForegroundSync(owner: string) {
   const removeQueue = onUploadQueued(queuedOwner => {
     if (queuedOwner === owner) scheduleUpload();
   });
-  // The active chat transport already delivers unread changes. Coalesce bursts into
-  // one badge refresh; an idle session never wakes up just to check the inbox.
   const unsubscribe = useAppStore.subscribe((next, prev) => {
     if (!current() || inboxTimer) return;
     const unread = (rows: { unreadCount?: number }[]) => rows.reduce((sum, row) => sum + (row.unreadCount || 0), 0);

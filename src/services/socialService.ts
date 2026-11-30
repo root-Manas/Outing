@@ -28,7 +28,6 @@ async function readRelationships(owner: string) {
     follows: rows.filter(r => r.follower_id === owner && r.status === 'accepted').map(r => stableUserIdFromUuid(r.following_id)),
     incomingFollows: rows.filter(r => r.following_id === owner && r.status === 'accepted').map(r => stableUserIdFromUuid(r.follower_id)),
     followRequests: rows.filter(r => r.follower_id === owner && r.status === 'pending').map(r => stableUserIdFromUuid(r.following_id)),
-    // Legacy device-only blocks have no reversible UUID. Keep them until explicitly cleared.
     blockedUsers: Array.from(new Set([...useAppStore.getState().blockedUsers, ...blocks.data.map(r => stableUserIdFromUuid(r.blocked_id))])),
   });
   return blocks.data.map(row => String(row.blocked_id));

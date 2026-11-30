@@ -26,7 +26,6 @@ export async function serveMedia(req, env, ctx, cache) {
   const url = new URL(req.url);
   if (url.pathname === '/area') {
     if (req.method !== 'GET') return empty(405, {Allow:'GET'});
-    // Derived at the edge. Never put a visitor's location in the media cache.
     const city = req.cf?.city;
     return Response.json({city: typeof city === 'string' ? city.slice(0, 100) : null},
       {headers: {'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'}});
@@ -36,8 +35,6 @@ export async function serveMedia(req, env, ctx, cache) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return empty(405, {Allow:'GET, HEAD, OPTIONS'});
   const key = url.searchParams.get('key');
   if (!isFeedMediaKey(key)) return empty(404);
-  // Vary only on the canonical object and normalized byte range. Never copy
-  // client headers, query parameters or R2-provided security headers into cache.
   url.search = '';
   url.searchParams.set('key',key);
   const fullKey = new Request(url);
@@ -53,7 +50,6 @@ export async function serveMedia(req, env, ctx, cache) {
     hit.headers.set('X-Outing-Cache','HIT');
     return hit;
   }
-  // An unconditional GET already returns both the object and its metadata.
   const fullRead = req.method === 'GET' && !rangeValue && !req.headers.has('if-none-match');
   const meta = fullRead ? await env.MEDIA.get(key) : await env.MEDIA.head(key);
   if (!meta) return empty(404);
@@ -89,8 +85,6 @@ export async function serveMedia(req, env, ctx, cache) {
   if (!object) return empty(404);
   if (!object.body) return empty(503,{'Retry-After':'1'});
   const response = new Response(object.body,{status:range ? 206 : 200,headers});
-  // Cache API accepts only complete 200 representations. Bound cloned streams
-  // so slow recipients cannot accumulate a whole large video in Worker memory.
   if ((range?.length ?? meta.size) <= 4*1024*1024) {
     const storedHeaders = new Headers(headers);
     storedHeaders.delete('Content-Range');

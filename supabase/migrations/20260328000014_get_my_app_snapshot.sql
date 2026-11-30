@@ -1,5 +1,3 @@
--- Single-shot backend snapshot for client hydration/sync
--- Reduces multiple REST table round-trips into one RPC call.
 
 CREATE OR REPLACE FUNCTION public.get_my_app_snapshot()
 RETURNS JSONB

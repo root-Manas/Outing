@@ -31,10 +31,8 @@ export async function readPublicMedia(req: Request, cors: HeadersInit, store: Pu
 
   headers.set('Accept-Ranges', 'bytes');
   const requested = req.headers.get('range')?.trim();
-  // R2 serves a single byte range. Unsupported units or multiple ranges get the complete representation.
   const match = requested?.match(/^bytes=(\d+-\d*|-\d+)$/i);
   const validator = req.headers.get('if-range');
-  // Conservatively serve the whole object for dates and weak tags. A strong tag can be checked atomically at R2.
   const range = !head && match && (!validator || /^"[^"]*"$/.test(validator)) ? `bytes=${match[1]}` : undefined;
   try {
     let result: ObjectMetadata;
@@ -70,7 +68,6 @@ export async function readPublicMedia(req: Request, cors: HeadersInit, store: Pu
     const status = storageStatus(error);
     if (status === 404) return failure(404, 'Media not found');
     if (range && status === 416) {
-      // S3-compatible errors do not consistently expose the complete length. Only failures incur a HEAD.
       const metadata = await store.head(key);
       if (metadata.ContentLength !== undefined) headers.set('Content-Range', `bytes */${metadata.ContentLength}`);
       return failure(416, 'Range not satisfiable');

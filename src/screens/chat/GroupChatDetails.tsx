@@ -68,7 +68,6 @@ export function GroupChatDetails({ group, onClose }: { group: ChatGroupThread; o
         p_conversation_id: conversationId, p_name: name.trim(), p_description: description.trim(), p_photo_id: id ?? null,
       });
       if (error) {
-        // Only discard after an explicit database rejection. A transport error may follow a successful commit.
         if (id && (error.code === '42501' || error.code === '22023')) await discardChatPhoto(conversationId, id).catch(() => {});
         throw new Error(error.code === '42501' ? 'Only the group owner can edit this group.' : 'Could not save group changes. Try again.');
       }

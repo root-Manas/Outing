@@ -33,7 +33,6 @@ async function sync(owner: string, prompt: boolean, enabled: boolean) {
   const registration = enabled ? await native.getRegistration(prompt) : null;
   if (prompt && enabled && !registration) throw new Error('Allow notifications in your device settings and try again.');
   if (useAppStore.getState().session?.user?.id !== owner) throw new Error('The signed-in account changed.');
-  // Re-register after a new sign-in, token rotation, or OS notification setting change.
   const fingerprint = JSON.stringify([owner, session.user.last_sign_in_at, installation, registration]);
   if (fingerprint !== synced || !enabled || prompt) {
     const { error } = await supabase.rpc('register_my_push_installation_v1', {

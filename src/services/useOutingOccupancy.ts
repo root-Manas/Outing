@@ -23,7 +23,7 @@ export function useOutingOccupancy(ids: string) {
         if (outings.some(o => counts.has(o.id) && counts.get(o.id) !== o.attendees)) {
           useAppStore.setState({ outings: outings.map(o => counts.has(o.id) ? { ...o, attendees: counts.get(o.id)! } : o) });
         }
-      } catch { /* The last successful count remains available offline. */ }
+      } catch {  }
       finally { fetching = false; }
     };
     void refresh();

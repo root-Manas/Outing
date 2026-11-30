@@ -53,7 +53,6 @@ interface ChatThreadScreenProps {
   onBack: () => void;
 }
 
-/* ─── Bubble (inline, memoized) ──────────────────────────────────────────── */
 const Bubble = React.memo(function Bubble({
   msg,
   mine,
@@ -89,7 +88,6 @@ const Bubble = React.memo(function Bubble({
   return (
     <View style={{ marginBottom: showAvatar ? 8 : 2, paddingHorizontal: 10 }}>
       <View style={{ flexDirection: 'row', justifyContent: mine ? 'flex-end' : 'flex-start', alignItems: 'flex-end' }}>
-        {/* Avatar — only for other people, only on last message in a group */}
         {!mine ? (
           showAvatar ? (
             <View style={{ marginRight: 6, marginBottom: 2 }}>
@@ -101,7 +99,6 @@ const Bubble = React.memo(function Bubble({
         ) : null}
 
         <View style={{ maxWidth: '75%' }}>
-          {/* Sender name (groups only) */}
           {senderName && !mine && showAvatar ? (
             <Sans size={10} weight="700" color={t.textDim} style={{ marginLeft: 12, marginBottom: 2 }}>{senderName}</Sans>
           ) : null}
@@ -119,7 +116,6 @@ const Bubble = React.memo(function Bubble({
               ...(mine ? {} : { borderWidth: 1, borderColor: t.border }),
             }}
           >
-            {/* Reply quote */}
             {replyPreview ? (
               <View style={{ borderLeftWidth: 2, borderLeftColor: mine ? `${t.bg}40` : t.textDim, paddingLeft: 8, marginBottom: 4 }}>
                 {replyPreview.sender ? (
@@ -131,7 +127,6 @@ const Bubble = React.memo(function Bubble({
               </View>
             ) : null}
 
-            {/* Attachments */}
             {!msg.deleted && (msg.attachments || []).map((attachment) => (
               <View key={attachment.id}><Pressable disabled={attachment.type !== 'image'} accessibilityRole={attachment.type === 'image' ? 'button' : undefined} accessibilityLabel={attachment.type === 'image' ? 'View photo' : undefined} onLongPress={onLongPress} onPress={() => onOpenAttachment(attachment)}>
                 {attachment.type === 'image' && conversationId && viewer ? <ChatPhotoPreview key={`${viewer}/${conversationId}/${attachment.id}`} viewer={viewer}
@@ -141,7 +136,6 @@ const Bubble = React.memo(function Bubble({
                 </Pressable></View>
             ))}
 
-            {/* Message text */}
             {!photoOnly && (!place || place.caption) && <Sans
               size={15}
               weight="400"
@@ -154,7 +148,6 @@ const Bubble = React.memo(function Bubble({
           </Pressable>
 
 
-          {/* Timestamp line */}
           <View style={{ flexDirection: 'row', alignItems: mine ? 'flex-end' : 'flex-start', justifyContent: mine ? 'flex-end' : 'flex-start', gap: 4, marginTop: 2, paddingHorizontal: 4 }}>
             <Sans size={9} color={t.textDim}>
               {msg.time}{msg.edited ? ' · edited' : ''}
@@ -172,7 +165,6 @@ const Bubble = React.memo(function Bubble({
             ) : null}
           </View>
 
-          {/* Reactions */}
           {reactions.length > 0 ? (
             <View style={{ flexDirection: 'row', gap: 4, marginTop: 2 }}>
               {reactions.map(([emoji, users]) => (
@@ -189,7 +181,6 @@ const Bubble = React.memo(function Bubble({
   );
 });
 
-/* ─── Main Screen ─────────────────────────────────────────────────────────── */
 export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const { t } = useTheme();
   const inputRef = useRef<TextInput>(null);
@@ -251,7 +242,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
 
 
   useEffect(() => {
-    if (Platform.OS === 'android') return; // Native window insets resize the Android content root.
+    if (Platform.OS === 'android') return;
     const show = Keyboard.addListener('keyboardDidShow', event => {
       keyboardTop.current = event.endCoordinates.screenY;
       measureKeyboardOverlap();
@@ -266,7 +257,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     });
     return () => { show.remove(); change.remove(); hide.remove(); };
   }, [measureKeyboardOverlap]);
-  // Resolve thread
   useEffect(() => {
     if (type === 'user') {
       if (!validUserThreadUid) {
@@ -284,7 +274,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     }
   }, [type, id, openDirectConversation, validUserThreadUid]);
 
-  // Fallback profile generator
   const getNumericUserId = useCallback((uid: UserRef) => (
     typeof uid === 'number' ? uid : (isUuid(uid) ? stableUserIdFromUuid(uid) : 0)
   ), []);
@@ -297,7 +286,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     return { id: userId, num, name: name || 'Member', avatar: name?.trim().slice(0, 1).toUpperCase() || 'M' };
   }, [activeId, chatGroups, currentUserId, directConversations, getNumericUserId]);
 
-  // A freshly opened DM acquires a server conversation ID after its first send.
   const recipient = useRef(validUserThreadUid || directConversations.find(c => type === 'direct' && c.id === Number(id))?.targetUserUid);
   const activeDirect = activeType === 'direct'
     ? directConversations.find(c => recipient.current ? c.targetUserUid === recipient.current : c.id === Number(activeId))
@@ -331,7 +319,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
     [activeDirect?.messages, activeGroup?.messages, activeType],
   );
 
-  // inverted list needs reversed data
   const reversed = useMemo(() => [...messages].reverse(), [messages]);
 
   const messageMap = useMemo(() => messages.reduce<Record<number, DirectMessage>>((acc, m) => { acc[m.id] = m; return acc; }, {}), [messages]);
@@ -478,7 +465,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
   const renderItem = useCallback(({ item: msg, index }: { item: DirectMessage; index: number }) => {
     const mine = String(msg.fromUserId) === String(currentUserId);
     const sender = getPerson(msg.fromUserId);
-    // In reversed (inverted) list, the "next" message visually above is index+1
     const nextMsg = reversed[index + 1];
     const showAvatar = !mine && (!nextMsg || nextMsg.fromUserId !== msg.fromUserId);
     const reply = msg.replyToId ? messageMap[msg.replyToId] : undefined;
@@ -508,7 +494,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
 
   return (
     <View ref={frame} collapsable={false} onLayout={Platform.OS === 'ios' ? measureKeyboardOverlap : undefined} style={{ flex: 1, backgroundColor: t.bg, paddingBottom: keyboardOverlap }}>
-      {/* ── Header ─────────────────────────────────────────────── */}
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 2, borderBottomColor: t.border, gap: 10 }}>
         <Pressable onPress={onBack} hitSlop={10} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
           <View style={{ width: 10, height: 10, borderLeftWidth: 2.5, borderBottomWidth: 2.5, borderColor: t.text, transform: [{ rotate: '45deg' }] }} />
@@ -528,7 +513,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         </Pressable>
       </View>
 
-      {/* ── Messages (inverted FlatList) ────────────────────── */}
       <FlatList
         data={reversed}
         renderItem={renderItem}
@@ -538,7 +522,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         keyboardShouldPersistTaps="handled"
       />
 
-      {/* ── Input Area ─────────────────────────────────────── */}
       {invalidUserThread ? (
         <View style={{ borderTopWidth: 2, borderTopColor: t.border, padding: 16, backgroundColor: t.bg }}>
           <Sans size={12} color={t.textSub} style={{ textAlign: 'center' }}>
@@ -551,7 +534,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         </View>
       ) : (
         <View style={{ borderTopWidth: 2, borderTopColor: t.border, backgroundColor: t.bg }}>
-          {/* Reply / Edit banner */}
           {replyTarget ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: t.surface, padding: 10, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: t.border, borderLeftWidth: 3, borderLeftColor: t.accent }}>
               <View style={{ flex: 1 }}>
@@ -575,7 +557,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
             </View>
           ) : null}
 
-          {/* Attachment drawer */}
           {attachMenuVisible ? (
             <View style={{flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingTop: 6}}>
               {([
@@ -612,9 +593,7 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
             <Pressable accessibilityRole="button" accessibilityLabel="Remove photo" disabled={sendingAttachment} onPress={() => setDraftAttachment(null)} style={{width: 44, height: 44, alignItems: 'center', justifyContent: 'center'}}><CloseGlyph color={t.text} /></Pressable>
           </View> : null}
 
-          {/* Composer row */}
           <View style={{ flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, paddingTop: 8, paddingBottom: 8, gap: 6 }}>
-            {/* + Attach button */}
             <Pressable
               accessibilityLabel="Attachments"
               accessibilityRole="button"
@@ -636,7 +615,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
               <Text style={{ fontSize: 18, color: attachMenuVisible ? t.bg : t.text, transform: [{ rotate: attachMenuVisible ? '45deg' : '0deg' }] }}>+</Text>
             </Pressable>
 
-            {/* Text input */}
             <TextInput
               editable={!sendingAttachment}
               ref={inputRef}
@@ -670,7 +648,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
               }}
             />
 
-            {/* Send button */}
             <Pressable
               accessibilityRole="button" accessibilityLabel="Send message"
               onPress={onSend}
@@ -701,7 +678,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         </View>
       )}
 
-      {/* ── Action Menu ───────────────────────────────────── */}
       <MessageActionMenu
         visible={!!actionMsg}
         mine={String(actionMsg?.fromUserId) === String(currentUserId)}
@@ -774,7 +750,6 @@ export function ChatThreadScreen({ type, id, onBack }: ChatThreadScreenProps) {
         </Pressable>
       </Modal>
 
-      {/* ── Delete Confirm Modal ──────────────────────────── */}
       <Modal visible={!!deleteConfirm} transparent animationType="fade" onRequestClose={() => setDeleteConfirm(null)}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: 20 }}>
           <View style={{ backgroundColor: t.bg, borderRadius: 16, borderWidth: 1, borderColor: t.border, overflow: 'hidden', padding: 20 }}>

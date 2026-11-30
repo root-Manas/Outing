@@ -1,6 +1,4 @@
--- Production hardening: remove broad read access and purge existing app data
 
--- 1) Replace permissive read policies with user-scoped access
 DROP POLICY IF EXISTS "Public profiles are viewable by everyone." ON public.profiles;
 CREATE POLICY "Users can view own profile." ON public.profiles
   FOR SELECT USING (auth.uid() = id);
@@ -34,7 +32,6 @@ DROP POLICY IF EXISTS "Activities are viewable by everyone." ON public.activitie
 CREATE POLICY "Activities are viewable by authenticated users." ON public.activities
   FOR SELECT USING (auth.uid() IS NOT NULL);
 
--- 2) Add missing own-data read policies for relation tables
 DROP POLICY IF EXISTS "Users can view own user_activities." ON public.user_activities;
 CREATE POLICY "Users can view own user_activities." ON public.user_activities
   FOR SELECT USING (auth.uid() = user_id);
@@ -55,7 +52,6 @@ DROP POLICY IF EXISTS "Users can view own comments." ON public.post_comments;
 CREATE POLICY "Users can view own comments." ON public.post_comments
   FOR SELECT USING (auth.uid() = user_id);
 
--- 3) Purge all existing app data (except activities taxonomy)
 TRUNCATE TABLE
   public.messages,
   public.conversation_participants,

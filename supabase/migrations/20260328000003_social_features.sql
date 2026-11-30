@@ -1,15 +1,12 @@
--- Social Features: Follows and Blocking
 
--- 1. FOLLOWS
 CREATE TABLE public.follows (
   follower_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
   following_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
-  status TEXT DEFAULT 'accepted', -- 'pending', 'accepted'
+  status TEXT DEFAULT 'accepted',
   created_at TIMESTAMPTZ DEFAULT NOW(),
   PRIMARY KEY (follower_id, following_id)
 );
 
--- 2. BLOCKS
 CREATE TABLE public.blocks (
   blocker_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
   blocked_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
@@ -17,7 +14,6 @@ CREATE TABLE public.blocks (
   PRIMARY KEY (blocker_id, blocked_id)
 );
 
--- 3. RLS
 ALTER TABLE public.follows ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.blocks ENABLE ROW LEVEL SECURITY;
 

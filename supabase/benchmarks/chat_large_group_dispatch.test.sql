@@ -2,7 +2,6 @@ BEGIN;
 SET LOCAL search_path=public,extensions,pg_temp;
 SELECT plan(3);
 
--- pg_net only sends on commit. All fixture accounts, requests and messages roll back.
 INSERT INTO outing_chat_private.live_delivery_config(singleton,endpoint,secret)
 VALUES(true,'https://worker.example.invalid/deliver',repeat('test-key-',5))
 ON CONFLICT(singleton) DO NOTHING;

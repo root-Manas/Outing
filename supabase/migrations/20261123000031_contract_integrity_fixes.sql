@@ -1,6 +1,3 @@
--- Contract integrity fixes discovered during app-flow review.
--- Keep the feed identity tied to the authenticated user and prevent cross-thread
--- references in comments and chat replies.
 
 CREATE OR REPLACE FUNCTION public.get_feed(
   p_user_id UUID,

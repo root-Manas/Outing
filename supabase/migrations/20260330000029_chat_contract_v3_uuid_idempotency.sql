@@ -1,8 +1,3 @@
--- Chat contract v3:
--- - add idempotent send RPC keyed by client_request_id
--- - keep existing v1/v2 RPCs intact
--- - harden edit/delete/reaction RPCs with participant checks
--- - reload PostgREST schema cache at the end
 
 ALTER TABLE public.messages
   ADD COLUMN IF NOT EXISTS client_request_id UUID;

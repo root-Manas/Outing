@@ -1,4 +1,3 @@
-// Public link crawlers receive branded metadata only. Data is loaded after native sign-in.
 const previews = {
   post: ['A post on Outing', 'Sign in to read the shared post and join the conversation.', 'A post for you.'],
   outing: ['An outing to explore', 'Sign in to see the shared outing and its details.', 'See the plan.'],

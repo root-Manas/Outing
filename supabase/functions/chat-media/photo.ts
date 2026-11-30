@@ -3,8 +3,6 @@ import jpeg from 'npm:jpeg-js@0.4.4';
 export const maxPhotoBytes = 8 * 1024 * 1024;
 const maxPixels = 1600 * 1600;
 
-// Inspect the baseline frame before allocating decoder buffers. Both native
-// clients export baseline JPEGs with a maximum long edge of 1,600 pixels.
 function checkFrame(bytes: Uint8Array) {
   const n = bytes.length;
   if (n < 12 || n > maxPhotoBytes || bytes[0] !== 255 || bytes[1] !== 216 ||

@@ -12,7 +12,6 @@ SELECT throws_ok($$SELECT public.create_outing_v2('Schedule window','coffee','Fr
 SELECT throws_ok($$SELECT public.create_outing_v2('Schedule window','coffee','Friends','Venue','',
   (current_date + interval '6 months 1 day')::timestamptz,3,false,'instant','{}','{}','too-late','Pacific/Kiritimati')$$,
   '22023','Choose a date from tomorrow through six months ahead.','past the last calendar day is rejected');
--- Seed legacy private rows that predate the premium creation gate.
 ALTER TABLE public.outings DISABLE TRIGGER guard_private_outing;
 CREATE TEMP TABLE link_outings AS SELECT
   (public.create_outing_v2('Public shared outing','coffee','Open crew','Park','',current_date+interval '1 day',

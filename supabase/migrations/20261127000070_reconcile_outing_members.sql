@@ -1,5 +1,3 @@
--- Only reconcile groups owned exclusively by the outing creation flow.
--- Admin membership is independently granted; preserve it even without a seat.
 CREATE FUNCTION outing_access_private.reconcile_outing_members() RETURNS void
 LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
 WITH managed AS MATERIALIZED (

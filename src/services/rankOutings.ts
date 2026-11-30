@@ -14,7 +14,6 @@ interface RankingContext {
   weights: Readonly<Record<string, number>>;
 }
 
-// A broad local-time bucket travels with the device time zone and avoids logging a schedule.
 function timeBucket(date: Date) {
   return (date.getDay() === 0 || date.getDay() === 6 ? 'weekend' : 'weekday') + Math.floor(date.getHours() / 6);
 }
@@ -33,7 +32,6 @@ export function rankOutings(outings: Outing[], personal: boolean, context: Ranki
     const start = new Date(outing.date + 'T' + outing.time).getTime();
     const days = Math.max(0, (start - context.now) / 86_400_000);
     const local = outingLocationScore(context.city, outing.location, context.distances.get(outing.id), context.radius);
-    // Normalize capacity so a two-person walk can compete with a stadium event.
     const available = outing.attendees < outing.max;
     const score = local * 0.6 + 24 / (1 + days / 7) + (available ? 18 : -15)
       + (personal ? (context.weights[outing.activity] || 0) * 40
@@ -44,7 +42,6 @@ export function rankOutings(outings: Outing[], personal: boolean, context: Ranki
         + (context.invitations.has(outing.id) ? 18 : 0) : 0);
     return { outing, score, start };
   }).sort((a, b) => b.score - a.score || a.start - b.start || a.outing.id - b.outing.id);
-  // Diversify the first screenfuls without repeatedly sorting the entire list.
   const output: Outing[] = [];
   const candidates = ranked.slice(0, 36);
   while (candidates.length && output.length < 24) {

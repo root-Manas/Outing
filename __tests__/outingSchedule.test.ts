@@ -1,4 +1,4 @@
-import { outingVenue, venueError, venueMapsUrl, venueWithPin } from '../src/services/outingVenue';
+import { confirmedVenue, searchVenue, outingVenue, venueError, venueMapsUrl, venueWithPin } from '../src/services/outingVenue';
 import { bookingMonths, daysToOutingLabel, outingScheduleWindow, validNewOutingDate } from '../src/services/outingSchedule';
 
 test('days to an outing counts local date boundaries', () => {
@@ -44,4 +44,17 @@ test('Maps opens shared short links and place links directly, while addresses op
   expect(venueMapsUrl('10 Main St')).toBe('https://www.google.com/maps/search/?api=1&query=10%20Main%20St');
   expect(venueError('https://maps.app.goo.gl.example.com/place')).toBeTruthy();
   expect(venueError('javascript:alert(1)')).toBeTruthy();
+});
+
+it('stores place and search target pins without using a Maps viewport', () => {
+  expect(confirmedVenue('https://www.google.com/maps/search/18.51%2C+73.81/')).toBe('Google Maps location @ 18.51000, 73.81000');
+  expect(confirmedVenue('https://www.google.com/maps/place/Park/@18,74,12z')).toBeUndefined();
+  expect(confirmedVenue('River Park')).toBeUndefined();
+});
+
+it('resolves a shared Google Maps short link to its actual place pin', async () => {
+  const request = jest.spyOn(globalThis, 'fetch').mockResolvedValue({ url: 'https://www.google.com/maps/place/River+Park/data=!3d18.51!4d73.81' } as Response);
+  try {
+    await expect(searchVenue('https://maps.app.goo.gl/abc')).resolves.toEqual([{ label: 'River Park', latitude: 18.51, longitude: 73.81 }]);
+  } finally { request.mockRestore(); }
 });

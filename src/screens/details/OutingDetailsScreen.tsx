@@ -2,11 +2,11 @@ import { PlaceLink } from '../../components/PlaceLink';
 import { OutingCalendar } from '../../components/OutingCalendar';
 import { useOutingViewInterest } from '../../services/useOutingViewInterest';
 import { OutingVenueInput } from '../../components/OutingVenueInput';
-import { venueError } from '../../services/outingVenue';
+import { confirmedVenue, venueError } from '../../services/outingVenue';
 import { daysToOutingLabel, validNewOutingDate } from '../../services/outingSchedule';
 import { shareContent } from '../../services/shareContent';
 import React, { useEffect, useState } from 'react';
-import { View, ScrollView, Pressable, Modal, TextInput, Linking, Image } from 'react-native';
+import { View, ScrollView, Pressable, Modal, TextInput, Image } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { Header } from '../../components/Header';
 import { BackArrow } from '../../components/BackArrow';
@@ -38,7 +38,7 @@ function OrganizerIdentity({ lookupUid, name, ownPhoto, onPress }: {
         const { data, error } = await supabase.rpc('get_user_profile_public_v1', { p_user_id: lookupUid });
         const row = data?.[0];
         if (active && !error && row) setOrganizer({ name: row.name || row.username, photo: normalizeMediaUrl(row.avatar_url) });
-      } catch { /* The outing still carries the organizer's display name. */ }
+      } catch {  }
     })();
     return () => { active = false; };
   }, [lookupUid]);
@@ -91,9 +91,6 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const [loadingRequests, setLoadingRequests] = useState(false);
   const [hostActionBusyId, setHostActionBusyId] = useState<string | number | null>(null);
 
-  const [reportVisible, setReportVisible] = useState(false);
-  const [reportReason, setReportReason] = useState<string | null>(null);
-  const [reportInput, setReportInput] = useState('');
   const [editVisible, setEditVisible] = useState(false);
   const [editBusy, setEditBusy] = useState(false);
   const [loadingChat, setLoadingChat] = useState(false);
@@ -114,7 +111,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const [requestsError, setRequestsError] = useState(false);
   const focused = useIsFocused();
   useOutingViewInterest(sessionUid, outing?.id, outing?.activity,
-    focused && !!access && access.kind !== 'private' && !isHost && !hasStarted && !editVisible && !reportVisible && !withdrawVisible);
+    focused && !!access && access.kind !== 'private' && !isHost && !hasStarted && !editVisible && !withdrawVisible);
   useEffect(() => {
     if (!focused) return;
     let active = true;
@@ -288,19 +285,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
 
   const onShare = () => void shareContent('outing', outing.id, outing.title);
 
-  const submitReport = async () => {
-    if (!reportReason) return;
-    const subject = encodeURIComponent(`Outing report #${outing.id}: ${reportReason}`);
-    const body = encodeURIComponent([outing.title, reportReason, reportInput].join('\n\n'));
-    try {
-      await Linking.openURL(`mailto:support@outing.app?subject=${subject}&body=${body}`);
-      setReportVisible(false);
-      setNotice('Send the report from your email app.');
-    } catch {
-      setReportVisible(false);
-      setNotice('Could not open email. Contact support@outing.app.');
-    }
-  };
+
 
   const onOrganizerPress = () => {
     if (!outing) return;
@@ -318,7 +303,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const onSaveEdit = async () => {
     if (!outing || !isHost || editBusy) return;
     const title = editTitle.trim();
-    const location = editLocation.trim();
+    const location = confirmedVenue(editLocation) ?? editLocation.trim();
     const details = editDetails.trim();
     const max = Number(editMax);
     if (!title || !editDate || !editTime || !location) {
@@ -327,6 +312,10 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     }
     const invalidVenue = venueError(location);
     if (invalidVenue) { setNotice(invalidVenue); return; }
+    if (location !== outing.location && !confirmedVenue(location)) {
+      setNotice('Select a pin for the new venue.');
+      return;
+    }
     const invalidField = [Validation.outingTitle(title), Validation.outingDate(editDate, editTime), Validation.maxAttendees(max)].find(result => !result.isValid);
     if (invalidField?.error) {
       setNotice(invalidField.error);
@@ -423,7 +412,6 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           </View>
         </View>
 
-        {/* Organizer Section */}
         <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
           <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>Organizer</Syne>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: t.surfaceHigh, padding: sp.md, borderRadius: 12, borderWidth: 1, borderColor: t.border }}>
@@ -520,7 +508,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
             </Pressable>
           )}
           {!isHost && (
-            <Pressable accessibilityRole="button" onPress={() => setReportVisible(true)} style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}>
+            <Pressable accessibilityRole="button" onPress={() => navigation.navigate('Report', { kind: 'outing', target: String(outing.id), label: outing.title })} style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}>
               <Sans size={12} color={t.textMute}>Report this outing</Sans>
             </Pressable>
           )}
@@ -557,39 +545,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
         </View>
       </Modal>
 
-      {/* Report Modal */}
-      <Modal visible={reportVisible} transparent animationType="fade" onRequestClose={() => setReportVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: sp.lg }}>
-          <View style={{ backgroundColor: t.bg, borderRadius: 12, padding: sp.lg }}>
-            <Syne size={20} style={{ color: t.text, marginBottom: sp.md }}>Report Outing</Syne>
-            
-            <View style={{ gap: sp.sm, marginBottom: sp.lg }}>
-              {['Spam or Scam', 'Inappropriate Content', 'Safety Concern', 'Other'].map(r => (
-                <Pressable key={r} onPress={() => setReportReason(r)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 }}>
-                  <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: reportReason === r ? t.text : t.border, alignItems: 'center', justifyContent: 'center' }}>
-                    {reportReason === r && <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: t.text }} />}
-                  </View>
-                  <Sans size={15} color={t.text}>{r}</Sans>
-                </Pressable>
-              ))}
-            </View>
 
-            <TextInput
-              style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, borderRadius: 8, padding: 12, height: 80, color: t.text, textAlignVertical: 'top', marginBottom: sp.lg }}
-              placeholder="Additional feedback (optional)..."
-              placeholderTextColor={t.textDim}
-              multiline
-              value={reportInput}
-              onChangeText={setReportInput}
-            />
-
-            <View style={{ flexDirection: 'row', gap: sp.sm }}>
-              <NeoBtn full small onPress={() => setReportVisible(false)} style={{ flex: 1 }}>Cancel</NeoBtn>
-              <NeoBtn full small invert onPress={submitReport} disabled={!reportReason} style={{ flex: 1 }}>Open email</NeoBtn>
-            </View>
-          </View>
-        </View>
-      </Modal>
 
       <Modal visible={isHost && editVisible} transparent animationType="slide" onRequestClose={() => setEditVisible(false)}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>

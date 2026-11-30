@@ -139,7 +139,6 @@ export function OnboardingScreen() {
     if (step === 4 && form.latitude == null) void locate(false);
   }, [step, form.latitude, locate]);
 
-  /* ── Auth handlers ─────────────────────────────── */
   const handleSignUp = async () => {
     const vEmail = Validation.email(form.email);
     const vPass = Validation.password(form.password);
@@ -267,7 +266,6 @@ export function OnboardingScreen() {
     if (saveError) setError(saveError);
     else {
       next();
-      // A city name can arrive after Continue, especially on a slow connection.
       if (!form.city && lookup) void lookup.then(fix => {
         const { profile, session } = useAppStore.getState();
         if (fix.city && session?.user.id === owner && profile.latitude === fix.latitude && profile.longitude === fix.longitude) {
@@ -287,14 +285,12 @@ export function OnboardingScreen() {
     else setOnboardingComplete(true);
   };
 
-  /* ── Error banner ──────────────────────────────── */
   const errorBanner = error ? (
     <View style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.danger, padding: 12, marginBottom: 16 }}>
       <Sans size={12} weight="600" color={t.danger}>{error}</Sans>
     </View>
   ) : null;
 
-  /* ── Progress bar (signup only, steps 1+) ─────── */
   const TOTAL = 5;
   const progressBar = (
     <View style={{ paddingHorizontal: 18, paddingVertical: 12, backgroundColor: t.bg, borderBottomWidth: 2, borderBottomColor: t.border, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -308,9 +304,6 @@ export function OnboardingScreen() {
     </View>
   );
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  STEP 0: Splash                                                */
-  /* ═══════════════════════════════════════════════════════════════ */
   const renderSplash = () => (
     <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 48 }}>
       <Syne size={64} style={{ color: t.text, marginBottom: 16 }}>Outing.</Syne>
@@ -329,9 +322,6 @@ export function OnboardingScreen() {
     </View>
   );
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  LOGIN SCREEN (step 99)                                        */
-  /* ═══════════════════════════════════════════════════════════════ */
   const renderLogin = () => {
     const vEmail = Validation.email(form.email);
     return (
@@ -368,9 +358,6 @@ export function OnboardingScreen() {
     );
   };
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  STEP 1: Name                                                  */
-  /* ═══════════════════════════════════════════════════════════════ */
   const renderName = () => {
     const vFirst = Validation.name(form.firstName);
     const vLast = Validation.name(form.lastName);
@@ -394,9 +381,6 @@ export function OnboardingScreen() {
     );
   };
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  STEP 2: Account (Signup)                                      */
-  /* ═══════════════════════════════════════════════════════════════ */
   const renderAccount = () => {
     const vEmail = Validation.email(form.email);
     const vPass = Validation.password(form.password);
@@ -466,9 +450,6 @@ export function OnboardingScreen() {
     );
   };
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  STEP 3: Identity (Username/Age/Gender)                        */
-  /* ═══════════════════════════════════════════════════════════════ */
   const renderIdentity = () => {
     const vAge = Validation.age(form.age);
     const feedback = usernameFeedback?.value === form.username ? usernameFeedback : null;
@@ -520,9 +501,6 @@ export function OnboardingScreen() {
     );
   };
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  STEP 4: Contact & Location                                    */
-  /* ═══════════════════════════════════════════════════════════════ */
   const renderContactLoc = () => {
     const hasCurrentLocation = typeof form.latitude === 'number' && typeof form.longitude === 'number';
     return (
@@ -541,9 +519,6 @@ export function OnboardingScreen() {
     );
   };
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  STEP 5: Activities                                            */
-  /* ═══════════════════════════════════════════════════════════════ */
   const renderActivities = () => (
     <View style={{ flex: 1 }}>
       <ActivityBubblePicker selected={form.activities} onToggle={(id) => toggleAct(id)} title="What moves you?" />
@@ -556,10 +531,6 @@ export function OnboardingScreen() {
     </View>
   );
 
-  /* ═══════════════════════════════════════════════════════════════ */
-  /*  Router                                                        */
-  /* ═══════════════════════════════════════════════════════════════ */
-  // Login is a separate flow at step 99
   if (step === 99 && recoveringPassword) {
     return <PasswordRecoveryScreen initialEmail={form.email} onClose={email => {
       set('email', email);

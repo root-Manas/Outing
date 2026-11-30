@@ -7,7 +7,7 @@ export function Wordmark({ size = 28 }: { size?: number }) {
   return (
     <Text
       style={{
-        fontFamily: 'Syne_0', // Syne-ExtraBold
+        fontFamily: 'Syne_0',
         fontWeight: '800',
         fontSize: size,
         letterSpacing: -size * 0.04,

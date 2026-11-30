@@ -1,5 +1,3 @@
--- Keep the phone submitted during email signup when confirmation and onboarding
--- occur in separate sessions. This is contact data, not a verified auth factor.
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
 AS $$
@@ -13,7 +11,6 @@ BEGIN
 END;
 $$;
 
--- Keep the owner-only settings copy current for both old and new clients.
 CREATE FUNCTION public.sync_profile_contact_v1() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
@@ -34,8 +31,6 @@ INSERT INTO public.user_settings(user_id, phone)
 ON CONFLICT (user_id) DO UPDATE SET phone = EXCLUDED.phone
   WHERE user_settings.phone IS DISTINCT FROM EXCLUDED.phone;
 
--- Profiles have owner-only SELECT policies. Expose the availability of one
--- valid handle without disclosing IDs or profile records.
 CREATE FUNCTION public.is_username_available_v1(p_username text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT auth.uid() IS NOT NULL AND lower(btrim(p_username)) ~ '^[a-z0-9_]{3,20}$'

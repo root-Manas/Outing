@@ -1,4 +1,3 @@
--- Server-side product totals. No event stream, identifiers, payloads or coordinates.
 CREATE SCHEMA IF NOT EXISTS outing_metrics;
 REVOKE ALL ON SCHEMA outing_metrics FROM PUBLIC, anon, authenticated;
 CREATE TABLE outing_metrics.daily_activity (

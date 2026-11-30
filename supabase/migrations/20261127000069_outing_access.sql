@@ -1,5 +1,3 @@
--- A row trigger covers both create RPC versions, direct writes and the edit RPC.
--- Previously created private outings retain their existing visibility and invitations.
 CREATE FUNCTION outing_access_private.guard_private_outing() RETURNS trigger
 LANGUAGE plpgsql SET search_path='' AS $$
 BEGIN
@@ -109,8 +107,6 @@ BEGIN
 END;
 $$;
 
--- The create RPC inserts an outing, its own group and its original group
--- conversation in one transaction. Match all three before changing membership.
 CREATE VIEW outing_access_private.managed_outing_groups AS
 SELECT o.id outing_id,o.group_id,o.host_id,c.id conversation_id
 FROM public.outings o
@@ -121,8 +117,6 @@ WHERE o.create_request_id IS NOT NULL
   AND NOT EXISTS (SELECT FROM public.conversations other WHERE other.group_id=g.id AND other.type='group' AND other.id<>c.id);
 REVOKE ALL ON outing_access_private.managed_outing_groups FROM PUBLIC,anon,authenticated;
 
--- create_outing creates a group exclusively for this event. Derive its guest
--- list from confirmed seats, including older clients that write attendance directly.
 CREATE FUNCTION outing_access_private.sync_outing_group_seat() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE
@@ -162,8 +156,6 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
   ));
 $$;
 
--- Outing SELECT policies already read attendance. Keep this ownership lookup
--- outside those policies to avoid a recursive attendance -> outing -> attendance scan.
 CREATE FUNCTION outing_access_private.can_leave_outing(p_outing bigint) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
   SELECT EXISTS (SELECT FROM public.outings WHERE id=p_outing AND host_id<>(SELECT auth.uid())
@@ -173,8 +165,6 @@ REVOKE ALL ON FUNCTION outing_access_private.can_leave_outing(bigint) FROM PUBLI
 GRANT EXECUTE ON FUNCTION outing_access_private.can_leave_outing(bigint) TO authenticated;
 ALTER POLICY "Users can leave own attendance." ON public.outing_attendees TO authenticated
   USING (user_id=(SELECT auth.uid()) AND outing_access_private.can_leave_outing(outing_id));
--- Legacy upserts include both key columns even on a conflict. Permit those
--- assignments while preventing an attendance row moving between people or events.
 CREATE FUNCTION outing_access_private.keep_attendance_identity() RETURNS trigger
 LANGUAGE plpgsql SET search_path='' AS $$
 BEGIN
@@ -237,7 +227,6 @@ BEGIN
     OR p_private IS NULL OR p_join_mode IS NULL OR p_join_mode NOT IN ('instant', 'host_review')
   THEN RAISE EXCEPTION 'Invalid outing details'; END IF;
 
-  -- Expand only groups the caller belongs to and omit the host from invitations.
   SELECT ARRAY(
     SELECT uid FROM (
       SELECT unnest(p_people) AS uid
@@ -289,8 +278,6 @@ $$;
 REVOKE ALL ON FUNCTION public.get_group_outing_v1(bigint) FROM PUBLIC,anon;
 GRANT EXECUTE ON FUNCTION public.get_group_outing_v1(bigint) TO authenticated;
 
--- A single transaction returns the committed seat decision and count; retries
--- never require the device to infer a count by adding or subtracting a seat.
 CREATE FUNCTION public.set_my_outing_attendance_v2(p_outing bigint,p_leave boolean) RETURNS jsonb
 LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE

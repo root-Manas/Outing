@@ -1,4 +1,3 @@
--- User discovery APIs (safe public profile fields only).
 
 CREATE OR REPLACE FUNCTION public.search_users_v1(
   p_query TEXT,

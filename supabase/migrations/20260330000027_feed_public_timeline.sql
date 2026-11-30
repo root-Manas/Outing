@@ -1,5 +1,3 @@
--- Make feed globally visible to authenticated users.
--- This removes dependence on follows/location for baseline post visibility.
 
 DROP FUNCTION IF EXISTS public.get_feed_v1(UUID, FLOAT, FLOAT, FLOAT, INTEGER, INTEGER);
 DROP FUNCTION IF EXISTS public.get_feed(UUID, FLOAT, FLOAT, FLOAT, INTEGER, INTEGER);

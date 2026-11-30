@@ -9,7 +9,6 @@ export type PermissionType = 'location' | 'media' | 'camera' | 'notifications' |
 interface PermissionGateProps {
   visible: boolean;
   type: PermissionType;
-  /** When true, shows "Open Settings" instead of "Continue" (for NEVER_ASK_AGAIN case) */
   settingsMode?: boolean;
   onAllow: () => void;
   onDeny: () => void;

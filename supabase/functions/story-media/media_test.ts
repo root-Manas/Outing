@@ -1,6 +1,5 @@
 import { inspectStoryMedia } from './media.ts';
 
-// Construct ISO BMFF boxes with an mdat before or after the movie header.
 function box(name: string, payload: Uint8Array) {
   const bytes = new Uint8Array(payload.length + 8);
   new DataView(bytes.buffer).setUint32(0, bytes.length);

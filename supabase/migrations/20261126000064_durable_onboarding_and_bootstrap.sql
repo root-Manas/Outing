@@ -1,4 +1,3 @@
--- Activities are editable preferences. A completed onboarding survives later edits.
 CREATE TABLE outing_access_private.onboarding_completions (
   user_id uuid PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
   completed_at timestamptz NOT NULL DEFAULT now()
@@ -9,7 +8,6 @@ GRANT SELECT ON outing_access_private.onboarding_completions TO authenticated;
 CREATE POLICY read_own_completion ON outing_access_private.onboarding_completions
   FOR SELECT TO authenticated USING (user_id = (SELECT auth.uid()));
 
--- The same qualification applies to the backfill and to old and new client writes.
 CREATE VIEW outing_access_private.ready_onboarding WITH (security_invoker=true) AS
 SELECT p.id FROM public.profiles p
 WHERE nullif(btrim(p.phone),'') IS NOT NULL AND nullif(btrim(p.username),'') IS NOT NULL
@@ -41,8 +39,6 @@ CREATE TRIGGER record_onboarding_after_profile AFTER UPDATE ON public.profiles
     OR OLD.location IS DISTINCT FROM NEW.location)
   EXECUTE FUNCTION outing_access_private.record_onboarding_completion();
 
--- Session routing reads only the owner's profile and interests. No groups,
--- outings or attendance counts are required to decide which screen to open.
 CREATE FUNCTION public.get_my_onboarding_state_v1() RETURNS jsonb
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $$
   SELECT jsonb_build_object('profile',coalesce((SELECT to_jsonb(s) FROM (
@@ -153,8 +149,6 @@ BEGIN
   IF (p_after IS NULL) <> (p_after_id IS NULL) OR p_after_id<=0 THEN
     RAISE EXCEPTION 'Invalid discovery cursor' USING ERRCODE='22023';
   END IF;
-  -- Round the signed-in profile's saved point to a tenth of a degree. The
-  -- extra 10 km around the 100 km area covers users near a cell edge.
   SELECT public.st_setsrid(public.st_makepoint(
       round(public.st_x(p.location::public.geometry)::numeric,1)::float8,
       round(public.st_y(p.location::public.geometry)::numeric,1)::float8),4326)::public.geography
@@ -175,15 +169,11 @@ BEGIN
           ON CONFLICT(cell) DO UPDATE SET expires_at=excluded.expires_at,candidates=excluded.candidates;
       END IF;
     ELSIF packed IS NULL THEN
-      -- Another transaction is warming this area. Serve this viewer's page
-      -- immediately without waiting for an unrelated request to commit.
       from_cache := false;
     END IF;
   END IF;
   LOOP
     IF NOT from_cache THEN packed := outing_discovery_private.candidates(origin,p_after,p_after_id,viewer,25); END IF;
-    -- Titles, venues and permissions always come from current rows, including
-    -- after an edit to private, a cancellation, or a block in either direction.
     SELECT coalesce(jsonb_agg(to_jsonb(card) ORDER BY card.start_time,card.id),'[]'::jsonb) INTO rows_json
       FROM (SELECT o.id,o.title,o.activity_id,o.group_id,o.start_time,o.max_attendees,o.location_name,
           o.join_mode,o.is_private,o.description,o.host_id,o.created_at,p.n AS attendance_count,
@@ -195,7 +185,6 @@ BEGIN
             (b.blocker_id,b.blocked_id) IN ((viewer,o.host_id),(o.host_id,viewer)))
         ORDER BY o.start_time,o.id LIMIT 25) card;
     EXIT WHEN NOT from_cache OR jsonb_array_length(packed)<65 OR jsonb_array_length(rows_json)=25;
-    -- A viewer who blocked many hosts must still reach later eligible rows.
     from_cache := false;
   END LOOP;
   RETURN rows_json;

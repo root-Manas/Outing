@@ -1,5 +1,3 @@
-// Row-major RGB transforms with offsets in 8-bit channel units. Both native
-// renderers consume these same coefficients for thumbnails and final exports.
 const photoFilterMatrices = {
   Original: [1,0,0,0, 0,1,0,0, 0,0,1,0],
   Vivid: [1.43,-.39,-.04,0, -.12,1.16,-.04,0, -.12,-.39,1.51,0],
@@ -18,7 +16,6 @@ export function photoFilterMatrix(filter: keyof typeof photoFilterMatrices) {
 export type PostPhotoFilter = (typeof postPhotoFilters)[number];
 export type PostArea = { latitude: number; longitude: number; label?: string };
 
-// PostgREST can return geography as GeoJSON or a hex-encoded WKB point.
 export function readPostPoint(value: unknown): PostArea | undefined {
   if (value && typeof value === 'object' && 'type' in value && value.type === 'Point'
     && 'coordinates' in value && Array.isArray(value.coordinates)) {

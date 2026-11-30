@@ -59,16 +59,12 @@ const formatCommentTime = (ts: number) => {
   return `${Math.floor(hours / 24)}d`;
 };
 
-/* ═══════════════════════════════════════════════════════════════════════ */
-/*  Outing feed                                                */
-/* ═══════════════════════════════════════════════════════════════════════ */
 export function FeedScreen({ route, navigation }: any) {
   const activityCatalog = useActivityCatalog();
   const { t } = useTheme();
 
   const isFocused = useIsFocused();
 
-  /* ── Store ─────────────────────────────────────────── */
   const posts = useAppStore((s) => s.posts);
   const likePost = useAppStore((s) => s.likePost);
   const createPost = useAppStore((s) => s.createPost);
@@ -92,7 +88,6 @@ export function FeedScreen({ route, navigation }: any) {
   const toggleSavedPost = useAppStore((s) => s.toggleSavedPost);
   const savedPosts = useAppStore((s) => s.savedPosts);
 
-  /* ── Local state ───────────────────────────────────── */
   const [storyOpen, setStoryOpen] = useState(false);
   const [composeVisible, setComposeVisible] = useState(false);
   const [area, setArea] = useState<PostArea>();
@@ -132,7 +127,6 @@ export function FeedScreen({ route, navigation }: any) {
 
   const isBackendReady = true;
 
-  /* ── Effects ───────────────────────────────────────── */
   useEffect(() => {
     if (isBackendReady) fetchFeed();
   }, [fetchFeed, isBackendReady]);
@@ -149,7 +143,6 @@ export function FeedScreen({ route, navigation }: any) {
     if (route?.params?.openStory) feedRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [route?.params?.openStory]);
 
-  /* ── Helpers ───────────────────────────────────────── */
   const pushNotice = useCallback((text: string) => {
     setNotice(text);
     setTimeout(() => setNotice(null), 2200);
@@ -171,7 +164,6 @@ export function FeedScreen({ route, navigation }: any) {
 
   const profile = useAppStore((s) => s.profile);
 
-  // get_feed_v1 orders by interest, proximity, engagement and freshness.
   const [savedLimit, setSavedLimit] = useState(50);
   const savedItems = useSavedPostList(session?.user?.id, savedPosts, posts, feedFilter === 'Saved' ? savedLimit : 0);
   const visiblePosts = useMemo(() => feedFilter === 'Saved' ? savedItems : posts.filter(post => {
@@ -193,7 +185,6 @@ export function FeedScreen({ route, navigation }: any) {
     }
   }, [fetchFeed, syncBackendData]);
 
-  /* ── Composer logic ────────────────────────────────── */
   useEffect(() => {
     const uri = selectedMedia?.uri;
     return () => { if (uri) NativeModules.OutingPostMedia.discard(uri); };
@@ -313,7 +304,6 @@ export function FeedScreen({ route, navigation }: any) {
     finally { busy.current = false; setIsPickingMedia(false); }
   };
 
-  /* ── Comment logic ─────────────────────────────────── */
   const openComments = (postId: number) => {
     if (isSubmittingComment) return;
     const request = ++threadRequest.current;
@@ -359,7 +349,6 @@ export function FeedScreen({ route, navigation }: any) {
     }
   };
 
-  /* ── Consent ───────────────────────────────────────── */
   const openConsent = (outingId: number) => { setPendingOutingId(outingId); setConsentChecked(false); setConsentVisible(true); };
   const [joining, setJoining] = useState(false);
   const confirmAction = async () => {
@@ -408,7 +397,6 @@ export function FeedScreen({ route, navigation }: any) {
     },
   ).current;
 
-  /* ── Comment tree ──────────────────────────────────── */
   const activeComments = useMemo(() => (activePostId ? commentsByPost[activePostId] || [] : []), [activePostId, commentsByPost]);
   const sortedActiveComments = useMemo(() => {
     const list = [...activeComments];
@@ -526,6 +514,10 @@ export function FeedScreen({ route, navigation }: any) {
             <FeedGlyph name="share" color={t.text} />
           </Pressable>
           <View style={{ flex: 1 }} />
+          {!isOwnPost && <Pressable accessibilityRole="button" accessibilityLabel="Report post" style={actionStyle}
+            onPress={() => navigation.navigate('Report', { kind: 'post', target: String(post.id), label: post.user })}>
+            <Sans size={12} color={t.textSub}>Report</Sans>
+          </Pressable>}
           <Pressable accessibilityRole="button" accessibilityLabel="Save post" accessibilityState={{ selected: saved }}
             onPress={() => toggleSavedPost(post.id)} style={actionStyle}>
             <FeedGlyph name="bookmark" color={saved ? t.accent : t.text} filled={saved} />
@@ -567,9 +559,6 @@ export function FeedScreen({ route, navigation }: any) {
     );
   };
 
-  /* ═════════════════════════════════════════════════════════════════════ */
-  /*  Feed and composer       */
-  /* ═════════════════════════════════════════════════════════════════════ */
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header wordmark />
@@ -611,9 +600,6 @@ export function FeedScreen({ route, navigation }: any) {
         )}
       />
 
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      {/*  COMPOSER MODAL — Premium Compose Experience                   */}
-      {/* ═══════════════════════════════════════════════════════════════ */}
       <Modal visible={composeVisible} animationType="slide" onRequestClose={closeComposer}>
         <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
           <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -894,9 +880,6 @@ export function FeedScreen({ route, navigation }: any) {
         </SafeAreaView>
       </Modal>
 
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      {/*  CONSENT MODAL                                                 */}
-      {/* ═══════════════════════════════════════════════════════════════ */}
       <Modal visible={consentVisible} transparent animationType="fade" onRequestClose={() => { if (!joining) setConsentVisible(false); }}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'center', padding: 20 }}>
           <View style={{ backgroundColor: t.bg, borderWidth: 2, borderColor: t.border }}>
@@ -920,7 +903,6 @@ export function FeedScreen({ route, navigation }: any) {
         </View>
       </Modal>
 
-      {/* ── Toast ────────────────────────────────────── */}
       {notice ? (
         <View style={{ position: 'absolute', left: 20, right: 20, bottom: 90, backgroundColor: t.text, borderWidth: 2, borderColor: t.text, padding: 12 }}>
           <Sans size={12} weight="600" color={t.bg}>{notice}</Sans>

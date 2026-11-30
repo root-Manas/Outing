@@ -16,7 +16,6 @@ SELECT is((SELECT name FROM public.profiles WHERE id=(SELECT owner_id FROM profi
 SELECT is((SELECT array_agg(activity_id ORDER BY activity_id) FROM public.user_activities WHERE user_id=(SELECT owner_id FROM profile_fixture)),
   ARRAY['coffee']::text[], 'selected activities persist with the same patch');
 
--- The foreign-key failure must undo the earlier profile update and activity deletion.
 DO $$ BEGIN
   PERFORM public.update_my_profile_v1((SELECT owner_id FROM profile_fixture),
     '{"name":"Discard This Name","activities":["missing-activity-rollback-test"]}');

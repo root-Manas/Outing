@@ -8,7 +8,6 @@ SELECT ok(NOT (SELECT prosecdef FROM pg_proc WHERE oid='public.get_nearby_outing
 SELECT ok(NOT (SELECT prosecdef FROM pg_proc WHERE oid='public.get_nearby_outings_v1(float8,float8,float8)'::regprocedure),'compatibility reader uses caller permissions');
 CREATE TEMP TABLE fixture AS SELECT gen_random_uuid() host,gen_random_uuid() member,gen_random_uuid() outsider;
 INSERT INTO auth.users(id,raw_user_meta_data) SELECT unnest(ARRAY[host,member,outsider]),'{}'::jsonb FROM fixture;
--- Seed legacy private rows that predate the premium creation gate.
 ALTER TABLE public.outings DISABLE TRIGGER guard_private_outing;
 CREATE TEMP TABLE created AS WITH new_outing AS (
   INSERT INTO public.outings(title,host_id,start_time,max_attendees,location_name,is_private)

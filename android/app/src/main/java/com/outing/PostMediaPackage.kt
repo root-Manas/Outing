@@ -121,9 +121,7 @@ class PostMedia(private val context: ReactApplicationContext) : ReactContextBase
         } finally { source.recycle() }
     }
 
-    // Copy only audio/video tracks. Camera location tags and timed metadata are omitted.
     private fun poster(uri: Uri, output: File, dimension: Int) {
-        // Older devices fall back to the original video without allocating a full-resolution frame.
         require(Build.VERSION.SDK_INT >= 27)
         val retriever = MediaMetadataRetriever()
         try {

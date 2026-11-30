@@ -64,7 +64,6 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
   ORDER BY (s.author=auth.uid()) DESC,s.published_at DESC,s.id DESC LIMIT 100;
 $$;
 
--- Dismiss immediately; bytes are deleted through the Storage API.
 CREATE FUNCTION public.retire_story_v1(p_id uuid,p_draft_only boolean DEFAULT false) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 BEGIN

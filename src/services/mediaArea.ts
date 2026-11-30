@@ -3,7 +3,6 @@ import { checkLocationPermissionSilent, getResolvedCurrentLocation } from './loc
 import { approximatePostArea } from './postMedia';
 
 export async function readMediaArea() {
-  // The native picker can resolve just before the application returns to the foreground.
   for (let attempt = 0; AppState.currentState !== 'active' && attempt < 8; attempt++) {
     await new Promise<void>(resolve => setTimeout(resolve, 100));
   }

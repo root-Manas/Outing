@@ -307,7 +307,6 @@ interface AppState {
   noteRequests: number[];
   blockedUsers: number[];
   mutedUsers: number[];
-  reportedUsers: number[];
   savedPosts: number[];
   localPreferencesByOwner: Record<string, Pick<AppState, 'mutedUsers' | 'commentVotes' | 'savedPosts'>>;
   notifications: NotificationItem[];
@@ -416,10 +415,8 @@ interface AppState {
   addComment: (postId: number, text: string, replyToCommentId: number | null) => Promise<boolean>;
   fetchPostComments: (postId: number) => Promise<void>;
   toggleCommentVote: (commentId: number, direction: 1 | -1) => void;
-  reportPost: (postId: number) => void;
   blockUser: (targetId: number) => 'blocked' | 'already';
   muteUser: (targetId: number) => 'muted' | 'already';
-  reportUser: (targetId: number) => 'reported';
   isBlocked: (targetId: number) => boolean;
   isMuted: (targetId: number) => boolean;
   acceptChatRequest: (requestId: number) => void;
@@ -480,7 +477,7 @@ const nextId = () => {
   return idCounter;
 };
 
-const generateClientRequestId = () => {
+export const generateClientRequestId = () => {
   const crypto = (globalThis as typeof globalThis & { crypto?: { randomUUID?: () => string } }).crypto;
   if (crypto?.randomUUID) return crypto.randomUUID();
   const segment = () => Math.floor((1 + Math.random()) * 0x10000).toString(16).slice(1);
@@ -586,8 +583,6 @@ const mapRemoteChatMessage = (row: any, sessionUserId: string, currentUserId: nu
     text: String(row?.text || ''),
     time: row?.created_at ? new Date(row.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) : timeLabel(),
     syncStatus: 'sent',
-    // Server fetches do not currently include recipient read receipts. Never
-    // infer "Seen" merely because the current user sent the message.
     read: false,
     clientRequestId: normalizeClientRequestId(row?.client_request_id),
   };
@@ -869,7 +864,6 @@ let chatFallbackTimer: ReturnType<typeof setInterval> | null = null;
 let chatRealtimeSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let chatMessagesRpcVersion: 3 | 2 | 1 | 0 | null = null;
 
-// Metro's dotenv plugin inlines the optional public origin at build time.
 declare const process: { env: { FEED_MEDIA_ORIGIN?: string } };
 const feedMediaOrigin = process.env.FEED_MEDIA_ORIGIN?.trim();
 const originalMediaEndpoint = SUPABASE_URL + '/functions/v1/generate-upload-url';
@@ -912,7 +906,6 @@ export const parseOutingDescription = (description?: string | null): { location:
       }
     }
   } catch {
-    // Keep backward compatibility for legacy plain-text descriptions.
   }
   return { location: '', details: value };
 };
@@ -1049,7 +1042,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   noteRequests: [],
   blockedUsers: [],
   mutedUsers: [],
-  reportedUsers: [],
   localPreferencesByOwner: {},
   savedPosts: [],
   notifications: [],
@@ -1081,7 +1073,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   },
 
   setPermissionDenied: (_type) => {
-    // No-op: we don't persist denials, so the gate shows again next time
   },
 
   shouldShowPermissionPrompt: (type) => {
@@ -1108,7 +1099,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     const lng = typeof data.longitude === 'number' ? data.longitude : null;
     const city = data.city?.trim() || '';
 
-    // Try to sync to Supabase if we have a session
     if (sessionUserId) {
       const fullName = `${data.firstName} ${data.lastName}`.trim();
       try {
@@ -1169,7 +1159,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       }
     }
 
-    // Always update local state — this is what actually matters
     const fullName = `${data.firstName} ${data.lastName}`.trim();
     set((state) => ({
       onboardingComplete: true,
@@ -1433,6 +1422,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
     const nextOuting: Outing = {
       ...outing,
+      venuePoint: payload.location.trim() === outing.location ? outing.venuePoint : undefined,
       title: payload.title.trim(),
       activity: payload.activity,
       date: payload.date,
@@ -1856,7 +1846,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       conversation.userId === targetUid || (!!targetUserUid && conversation.targetUserUid === targetUserUid),
     );
     if (existing) return existing.id;
-    return -1; // P0-013 Fix: Do not auto-create empty threads
+    return -1;
   },
 
   createDirectConversation: (targetId, userId, targetUserUid) => {
@@ -2126,8 +2116,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
       const content = message.text.trim();
       if (!content) return 'not_retryable';
-      // Keep the original idempotency key: the first request may have reached
-      // the server even if its response was lost.
       const clientRequestId = message.clientRequestId || generateClientRequestId();
       const optimisticMessageId = message.id;
       const sendOptions = getChatMessageSendOptions(message);
@@ -2217,8 +2205,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
     const content = message.text.trim();
     if (!content) return 'not_retryable';
-    // Keep the original idempotency key: the first request may have reached
-    // the server even if its response was lost.
     const clientRequestId = message.clientRequestId || generateClientRequestId();
     const optimisticMessageId = message.id;
     const sendOptions = getChatMessageSendOptions(message);
@@ -2513,7 +2499,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     let alreadyJoined = false;
     if (owner) {
       try {
-        // Only groups created alongside an outing delegate their admission to it.
         const { data: outingId, error: lookupError } = await supabase.rpc('get_group_outing_v1', { p_group: groupId });
         if (lookupError || get().session?.user?.id !== owner) return 'blocked';
         if (outingId !== null) return Number.isSafeInteger(outingId) && outingId > 0 ? { outingId } : 'blocked';
@@ -2827,22 +2812,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     });
   },
 
-  reportPost: (postId) => {
-    const state = get();
-    set({
-      notifications: [
-        {
-          id: nextId(),
-          type: 'safety',
-          message: `Post ${postId} was reported and queued for moderation.`,
-          createdAt: dateLabel(),
-          read: false,
-        },
-        ...state.notifications,
-      ],
-    });
-  },
-
   blockUser: (targetId) => {
     const state = get();
     if (state.blockedUsers.includes(targetId)) return 'already';
@@ -2883,26 +2852,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       ],
     });
     return 'muted';
-  },
-
-  reportUser: (targetId) => {
-    const state = get();
-    const reportedUsers = state.reportedUsers.includes(targetId) ? state.reportedUsers : [...state.reportedUsers, targetId];
-    set({
-      reportedUsers,
-      notifications: [
-        {
-          id: nextId(),
-          type: 'safety',
-          message: 'User has been reported.',
-          createdAt: dateLabel(),
-          read: false,
-          userId: targetId,
-        },
-        ...state.notifications,
-      ],
-    });
-    return 'reported';
   },
 
   isBlocked: (targetId) => get().blockedUsers.includes(targetId),
@@ -3143,7 +3092,9 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
               && typeof o.venue_longitude === 'number' && Number.isFinite(o.venue_longitude)
               && Math.abs(o.venue_latitude) <= 90 && Math.abs(o.venue_longitude) <= 180
               ? { latitude: o.venue_latitude, longitude: o.venue_longitude }
-              : existing?.venuePoint,
+              : o.venue_latitude === undefined && o.venue_longitude === undefined
+                && existing?.location === ((typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || 'TBD')
+                ? existing?.venuePoint : undefined,
             location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || 'TBD',
             attendees: typeof o.attendance_count === 'number' ? o.attendance_count : existing?.attendees ?? 0,
             max: o.max_attendees,
@@ -3454,7 +3405,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         }
 
         if (revision !== accountRevision || get().session?.user?.id !== sessionUserId) return;
-        // Optimistic sends and read receipts may have changed while the requests were in flight.
         const state = get();
         const displayNames = new Map<string, string>();
         const groupNames = new Map<number, string>();
@@ -3882,7 +3832,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             outingParticipants[Number(outingId)] = { [state.currentUserId]: status };
           });
 
-          // The area request can finish before this private snapshot.
           const personalIds = new Set(mappedOutings.map(o => o.id));
           const areaCards = get().outings.filter(o => o.discoveryOnly && o.visibility === 'public' && !personalIds.has(o.id));
           set({
@@ -3924,8 +3873,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           }
         }
 
-        // Keep previously confirmed data when the server is unavailable. A failed
-        // snapshot is not evidence that groups, attendance or interests are empty.
       } catch (error) {
         console.warn('syncBackendData failed:', error);
       }
@@ -4063,7 +4010,6 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       noteRequests: [],
       blockedUsers: [],
       mutedUsers: [],
-      reportedUsers: [],
       savedPosts: [],
       notifications: [],
       directConversations: [],

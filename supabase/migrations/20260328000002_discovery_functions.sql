@@ -1,8 +1,4 @@
--- Discovery Functions for PostGIS-powered Feed
 
--- get_feed returns a mixed list of posts:
--- 1. Posts from users the current user follows.
--- 2. Public posts within a certain radius of the user's location.
 
 CREATE OR REPLACE FUNCTION public.get_feed(
   p_user_id UUID,
@@ -45,10 +41,8 @@ BEGIN
   JOIN public.profiles pr ON p.user_id = pr.id
   LEFT JOIN public.follows f ON p.user_id = f.following_id AND f.follower_id = p_user_id
   WHERE 
-    -- 1. Followed users OR current user's own posts
     (p.user_id = p_user_id OR f.status = 'accepted')
     OR
-    -- 2. Nearby discovery (only if lat/lng are provided)
     (p_lat IS NOT NULL AND p_lng IS NOT NULL AND 
      ST_DWithin(p.location, ST_SetSRID(ST_MakePoint(p_lng, p_lat), 4326)::geography, p_radius_m))
   ORDER BY p.created_at DESC

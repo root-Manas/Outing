@@ -1,4 +1,3 @@
--- Token lifetimes follow the authenticated session that registered the installation.
 ALTER TABLE public.user_devices
   ADD COLUMN auth_session_id uuid REFERENCES auth.sessions(id) ON DELETE CASCADE,
   ADD COLUMN push_environment text CHECK (push_environment IN ('fcm','apns','apns-sandbox'));

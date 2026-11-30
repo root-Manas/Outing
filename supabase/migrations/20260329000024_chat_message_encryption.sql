@@ -1,5 +1,3 @@
--- Encrypt chat messages at rest in public.messages.text.
--- App reads decrypted content via RPC (get_messages_for_conversations_v1).
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
@@ -10,7 +8,6 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-  -- NOTE: rotate in a follow-up migration if needed.
   v_key CONSTANT TEXT := 'outing-chat-v1-2026-03-29-rotate-me';
 BEGIN
   IF p_plaintext IS NULL THEN
@@ -82,7 +79,6 @@ BEFORE INSERT OR UPDATE OF text ON public.messages
 FOR EACH ROW
 EXECUTE FUNCTION public.encrypt_message_text_v1();
 
--- Backfill legacy plaintext rows.
 UPDATE public.messages
 SET text = public.chat_encrypt_text_v1(text)
 WHERE text IS NOT NULL

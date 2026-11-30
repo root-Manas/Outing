@@ -1,7 +1,8 @@
-import { parseShareUrl, type ShareTarget } from './src/services/shareTarget';
+import { watchIncomingNavigation, type IncomingTarget } from './src/services/incomingNavigation';
+import { refreshNotifications } from './src/services/notificationService';
 import 'react-native-url-polyfill/auto';
 import React, { useEffect, useRef, useState } from 'react';
-import { Linking, StatusBar, View, ActivityIndicator, Text, Button } from 'react-native';
+import { StatusBar, View, ActivityIndicator, Text, Button } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
@@ -36,29 +37,25 @@ function AppContent() {
   const sessionUserId = useAppStore((s) => s.session?.user?.id || null);
   const ready = onboardingComplete;
   const prevRoute = useRef('');
-  const [pendingShare, setPendingShare] = useState<ShareTarget | null>(null);
+  const [pendingTarget, setPendingTarget] = useState<IncomingTarget | null>(null);
   const [navReady, setNavReady] = useState(false);
-  useEffect(() => {
-    let active = true;
-    let receivedLink = false;
-    const receive = (url: string | null) => {
-      const target = url && parseShareUrl(url);
-      if (active && target) setPendingShare(target);
-    };
-    const subscription = Linking.addEventListener('url', event => { receivedLink = true; receive(event.url); });
-    void Linking.getInitialURL().then(url => { if (!receivedLink) receive(url); }).catch(() => {});
-    return () => { active = false; subscription.remove(); };
-  }, []);
+  useEffect(() => watchIncomingNavigation(setPendingTarget), []);
   useEffect(() => {
     if (!ready || restoreStatus !== 'signedIn') { setNavReady(false); return; }
-    if (!sessionUserId || !pendingShare || !navReady || !navigationRef.isReady()) return;
-    const { kind, id } = pendingShare;
+    if (!sessionUserId || !pendingTarget || !navReady || !navigationRef.isReady()) return;
+    if (pendingTarget.kind === 'inbox') {
+      refreshNotifications(sessionUserId);
+      navigationRef.dispatch({ type: 'NAVIGATE', payload: { name: 'Notifications' } });
+      setPendingTarget(null);
+      return;
+    }
+    const { kind, id } = pendingTarget;
     if (kind === 'post' || kind === 'outing' || kind === 'group') {
       navigationRef.dispatch({ type: 'NAVIGATE', payload: { name: 'SharedItem', params: { kind, id: Number(id) } } });
     }
     if (kind === 'profile') navigationRef.dispatch({ type: 'NAVIGATE', payload: { name: 'UserDetails', params: { userUid: id } } });
-    setPendingShare(null);
-  }, [pendingShare, navReady, ready, restoreStatus, sessionUserId]);
+    setPendingTarget(null);
+  }, [pendingTarget, navReady, ready, restoreStatus, sessionUserId]);
 
 
   const [hydrated, setHydrated] = useState(false);

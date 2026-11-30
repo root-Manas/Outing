@@ -1,4 +1,3 @@
--- The daily set survives eviction of an affinity row and is erased on opt-out.
 ALTER TABLE outing_access_private.recommendation_members
   ADD COLUMN view_day date,
   ADD COLUMN viewed_activities text[] NOT NULL DEFAULT '{}' CHECK (cardinality(viewed_activities)<=64);

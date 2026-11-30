@@ -2,6 +2,7 @@ package com.outing
 
 import android.app.NotificationManager
 import android.content.Context
+import android.os.Build
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.NativeModule
@@ -38,8 +39,11 @@ class PushRegistrationModule(private val context: ReactApplicationContext) :
 
     @ReactMethod
     fun getRegistration(prompt: Boolean, promise: Promise) {
+        OutingMessagingService.createChannel(context)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (!manager.areNotificationsEnabled()) {
+        val channelDisabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            manager.getNotificationChannel(OutingMessagingService.channelId)?.importance == NotificationManager.IMPORTANCE_NONE
+        if (!manager.areNotificationsEnabled() || channelDisabled) {
             promise.resolve(null)
             return
         }

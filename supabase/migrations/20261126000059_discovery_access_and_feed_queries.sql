@@ -1,4 +1,3 @@
--- Keep policy-only helpers outside the Data API. Policies track the function OID.
 CREATE SCHEMA outing_access_private;
 REVOKE ALL ON SCHEMA outing_access_private FROM PUBLIC, anon, authenticated;
 GRANT USAGE ON SCHEMA outing_access_private TO authenticated;
@@ -6,7 +5,6 @@ ALTER FUNCTION public.can_upload_story_v1(text) SET SCHEMA outing_access_private
 ALTER FUNCTION public.can_read_group_photo_v1(text) SET SCHEMA outing_access_private;
 ALTER FUNCTION public.can_write_own_attendance_v1(bigint,uuid,public.attendance_status) SET SCHEMA outing_access_private;
 
--- Author and outing access match the checks used to open a shared post.
 CREATE FUNCTION outing_access_private.can_open_post(p_post bigint, p_parent bigint DEFAULT NULL) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
   SELECT (SELECT auth.uid()) IS NOT NULL AND EXISTS (

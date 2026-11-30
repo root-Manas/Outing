@@ -74,3 +74,12 @@ it('provides a usable GPS fix before a slow city lookup completes', async () => 
   await Promise.resolve();
   finishGeocoding({ ok: true, json: async () => ({ address: { city: 'Pune' } }) } as Response);
 });
+
+it('uses a recent precise Android network fix when satellite positioning times out', async () => {
+  jest.spyOn(PermissionsAndroid, 'check').mockResolvedValue(true);
+  const timestamp = Date.now() - 500;
+  mockRead.mockImplementationOnce((_success, fail) => fail({ code: 3 }))
+    .mockImplementationOnce(success => success({ coords: { ...fix.coords, accuracy: 25 }, timestamp }));
+  await expect(readHomeLocationFix()).resolves.toEqual({ ...fix.coords, timestamp });
+  expect(mockRead.mock.calls.map(call => call[2].enableHighAccuracy)).toEqual([true, false]);
+});

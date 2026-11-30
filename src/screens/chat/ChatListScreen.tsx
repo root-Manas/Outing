@@ -50,7 +50,6 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
     return { id, num, name: 'Member', avatar: 'M' };
   }, [currentUserId, getNumericUserId]);
 
-  // Direct conversation rows
   const directRows = useMemo(() => directConversations.map((conv) => {
     const person = getPerson(conv.userId);
     const lastMsg = conv.messages[conv.messages.length - 1];
@@ -69,7 +68,6 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
     };
   }), [directConversations, account, preferences, getPerson]);
 
-  // Group conversation rows
   const groupRows = useMemo(() => chatGroups
     .filter((g) => g.memberIds.some((id) => String(id) === String(currentUserId)))
     .map((group) => {
@@ -118,7 +116,6 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header title="Messages" showNotification={false} />
-      {/* Tab bar with badges */}
       <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: t.border }}>
         {tabs.map((item) => {
           const active = tab === item.key;
@@ -141,7 +138,6 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
         })}
       </View>
 
-      {/* Search bar */}
         <View style={{ paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
           <TextInput
             value={search}

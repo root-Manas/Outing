@@ -5,6 +5,15 @@ import UserNotifications
 
 @objc(OutingPush)
 final class OutingPush: NSObject {
+  static var pendingOpen = false
+
+  @objc(consumeNotificationOpen:rejecter:)
+  func consumeNotificationOpen(_ resolve: RCTPromiseResolveBlock, rejecter: RCTPromiseRejectBlock) {
+    let opened = Self.pendingOpen
+    Self.pendingOpen = false
+    resolve(opened)
+  }
+
   private static var pending: ((Result<Data, Error>) -> Void)?
   private static var timeout: DispatchWorkItem?
 

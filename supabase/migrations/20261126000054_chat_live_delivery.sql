@@ -6,8 +6,6 @@ BEGIN
 END;
 $$;
 
--- Postgres Changes publishes the encrypted row. Decrypt only the requested
--- messages, after verifying current membership under the caller's JWT.
 CREATE FUNCTION public.read_live_chat_messages_v1(p_message_ids bigint[])
 RETURNS TABLE(id bigint,conversation_id bigint,sender_id uuid,text text,created_at timestamptz,
   updated_at timestamptz,parent_id bigint,attachments jsonb,reactions jsonb,is_edited boolean,

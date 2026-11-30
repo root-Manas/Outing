@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-/**
- * Safe, configurable load-test runner for Outing read/search RPCs.
- *
- * Based on docs/LOAD_TEST_PLAN.md and docs/API_REFERENCE.md.
- * Uses native Node 22+ fetch() and performance.now() with zero npm dependencies.
- *
- * Default mode is --dry-run (prints plan, targets, and concurrency matrix).
- * Pass --execute with required environment variables to run against a target.
- */
 
 import { performance } from 'node:perf_hooks';
 
@@ -19,9 +10,6 @@ const DEFAULT_COORDINATES = {
   radius_m: 10000,
 };
 
-/**
- * RPC definitions aligned with docs/LOAD_TEST_PLAN.md and supabase/migrations/.
- */
 const RPC_SPECS = [
   {
     name: 'get_bootstrap_state_v1',
@@ -431,7 +419,6 @@ async function callRpc(config, jwt, rpcName, payload, timeoutMs) {
       };
     }
 
-    // Consume response body so socket reuse and timing include payload transfer
     await response.arrayBuffer();
     return {
       ok: true,
@@ -470,7 +457,6 @@ async function runSpec(spec, config, authCtx, opts) {
     radiusM: DEFAULT_COORDINATES.radius_m,
   };
 
-  // Warm-up pass (1 request, not included in measured stats per LOAD_TEST_PLAN.md)
   let activeRpcName = spec.name;
   const warmupPayload = spec.buildPayload(ctx, 0);
   const warmupRes = await callRpc(config, authCtx.jwt, activeRpcName, warmupPayload, opts.timeoutMs);

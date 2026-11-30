@@ -1,5 +1,3 @@
--- Create or fetch a direct conversation between the authenticated user and target user.
--- This function is SECURITY DEFINER to safely bypass participant-insert RLS for the pair.
 
 CREATE OR REPLACE FUNCTION public.get_or_create_direct_conversation_v1(p_target_user_id UUID)
 RETURNS BIGINT

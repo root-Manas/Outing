@@ -1,6 +1,3 @@
-/**
- * Core Validation Service for Outing App
- */
 
 export interface ValidationResult {
   isValid: boolean;
@@ -44,7 +41,7 @@ export const Validation = {
   },
 
   phone: (val: string): ValidationResult => {
-    if (!val) return { isValid: true, error: null }; // Optional
+    if (!val) return { isValid: true, error: null };
     const clean = val.replace(/\D/g, '');
     if (clean.length > 0 && clean.length < 10) return { isValid: false, error: "Phone number must be 10 digits." };
     return { isValid: true, error: null };

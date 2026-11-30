@@ -1,5 +1,3 @@
--- Persisted aggregates for feed/discovery payloads.
--- Adds likes/comments/liked_by_me to feed RPC and attendance_count to nearby outings RPC.
 
 DROP FUNCTION IF EXISTS public.get_feed_v1(UUID, FLOAT, FLOAT, FLOAT, INTEGER, INTEGER);
 DROP FUNCTION IF EXISTS public.get_feed(UUID, FLOAT, FLOAT, FLOAT, INTEGER, INTEGER);

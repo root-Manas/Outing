@@ -1,10 +1,4 @@
--- RPC performance optimization & covering indexes.
--- Preserves all existing function signatures, return types, auth.uid() checks,
--- SECURITY INVOKER/DEFINER attributes, grants, and RLS guarantees.
 
--- ---------------------------------------------------------------------------
--- 1. EXTENSIONS & COVERING INDEXES
--- ---------------------------------------------------------------------------
 CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA extensions;
 
 CREATE INDEX IF NOT EXISTS posts_created_at_id_desc_idx
@@ -37,9 +31,6 @@ CREATE INDEX IF NOT EXISTS profiles_search_trgm_idx
     ) extensions.gin_trgm_ops
   );
 
--- ---------------------------------------------------------------------------
--- 2. HELPER FUNCTIONS: WRAP auth.uid() IN (SELECT auth.uid()) & GROUP COUNTS
--- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.profile_visible_to_me_v1(target uuid)
 RETURNS boolean
 LANGUAGE sql
@@ -118,9 +109,6 @@ AS $$
   LEFT JOIN counts c ON c.outing_id = v.id;
 $$;
 
--- ---------------------------------------------------------------------------
--- 3. P0: get_feed
--- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.get_feed(
   p_user_id uuid,
   p_lat float8,
@@ -318,7 +306,6 @@ BEGIN
     RETURN;
   END IF;
 
-  -- Only scan chronological tail when the ranked candidate pool didn't fill the page.
   RETURN QUERY
   WITH affinity AS (
     SELECT a.activity_id, outing_access_private.decayed_affinity(a.points, a.updated_at) / 16 AS weight
@@ -434,9 +421,6 @@ BEGIN
 END;
 $$;
 
--- ---------------------------------------------------------------------------
--- 4. P0: search_users_v1 & P2: get_user_profile_public_v1
--- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.search_users_v1(
   p_query TEXT,
   p_limit INTEGER DEFAULT 20
@@ -596,9 +580,6 @@ BEGIN
 END;
 $$;
 
--- ---------------------------------------------------------------------------
--- 5. P0: search_outings_v1
--- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.search_outings_v1(
   p_query text,
   p_activity text,
@@ -692,9 +673,6 @@ BEGIN
 END;
 $$;
 
--- ---------------------------------------------------------------------------
--- 6. P1: get_messages_for_conversations_v3 & chat_decrypt_text_v1
--- ---------------------------------------------------------------------------
 ALTER FUNCTION public.chat_decrypt_text_v1(text) STABLE;
 
 CREATE OR REPLACE FUNCTION public.get_messages_for_conversations_v3(
@@ -764,9 +742,6 @@ AS $$
   ORDER BY p.updated_at ASC, p.id ASC;
 $$;
 
--- ---------------------------------------------------------------------------
--- 7. P1: get_day_outings_v1, get_public_outings_v2, outing_discovery_private.candidates
--- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.get_day_outings_v1(
   p_start timestamptz,
   p_end timestamptz,
@@ -968,9 +943,6 @@ AS $$
   LEFT JOIN counts c ON c.outing_id = p.id;
 $$;
 
--- ---------------------------------------------------------------------------
--- 8. P2: get_nearby_outings & get_bootstrap_state_v1 & search_path cleanup
--- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.get_nearby_outings(
   lat float,
   lng float,

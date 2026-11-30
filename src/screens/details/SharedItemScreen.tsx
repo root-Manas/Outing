@@ -36,7 +36,6 @@ export function SharedItemScreen({ route, navigation }: any) {
         useAppStore.setState(state => ({ posts: replaceItem(state.posts, post), likedPosts: { ...state.likedPosts, [id]: data.liked_by_me } }));
         navigation.replace('PostDetails', { postId: id, sharedPost: post, sharedFor: uid });
       } else if (kind === 'outing') {
-        // Shared links can open before the account snapshot has loaded.
         const membership = data.host_id === uid ? { data: { status: 'going' }, error: null }
           : await supabase.from('outing_attendees').select('status').eq('outing_id', id).eq('user_id', uid).maybeSingle();
         if (!active || useAppStore.getState().session?.user.id !== uid) return;

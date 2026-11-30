@@ -17,7 +17,6 @@ import { stableUserIdFromUuid, useAppStore } from '../store/appStore';
 import { CustomPrompt } from '../components/CustomPrompt';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 
-/* ─── Section Title ───────────────────────────────────────────────────────── */
 function SectionTitle({ label, right, t }: { label: string; right?: React.ReactNode; t: any }) {
   return (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
@@ -27,7 +26,6 @@ function SectionTitle({ label, right, t }: { label: string; right?: React.ReactN
   );
 }
 
-/* ─── Settings Row ────────────────────────────────────────────────────────── */
 function SettingsRow({ icon, label, onPress, right, danger, t }: { icon: string; label: string; onPress: () => void; right?: React.ReactNode; danger?: boolean; t: any }) {
   return (
     <Pressable accessibilityRole="button" onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
@@ -71,12 +69,10 @@ export function MeScreen() {
 
   const [prompt, setPrompt] = useState<{ visible: boolean; title: string; message: string }>({ visible: false, title: '', message: '' });
 
-  // Gamification
   const cur = useMemo(() => skillInfo(profile.skill), [profile.skill]);
   const nextLevel = 700;
   const progressPct = Math.min(100, Math.round(((profile.points - cur.min) / (nextLevel - cur.min)) * 100));
 
-  // Counts
   const [privacy, setPrivacy] = useState<{ hidden: boolean } | null>(null);
   const [privacyBusy, setPrivacyBusy] = useState(false);
   const [recommendationChoice, setRecommendationChoice] = useState<boolean | null>(null);
@@ -168,7 +164,6 @@ export function MeScreen() {
     [posts, sessionUserId],
   );
 
-  // My outings = created + participating
   const myOutings = useMemo(() => outings.filter((o) => {
     if (o.createdBy === currentUserId) return true;
     const participants = outingParticipants[o.id] || {};
@@ -177,7 +172,6 @@ export function MeScreen() {
 
   const mySavedPosts = useSavedPostList(sessionUserId, savedPosts, posts, 2);
 
-  // Activities
   const activityCatalog = useActivityCatalog([...profile.activities, ...outings.map(outing => outing.activity)]);
   const profileActivities = useMemo(() => {
     return profile.activities.slice(0, 6).map((id) => {
@@ -186,7 +180,6 @@ export function MeScreen() {
     });
   }, [profile.activities, activityCatalog]);
 
-  // Navigation helpers (MeScreen is inside tab, stack screens need parent navigator)
   const go = (screen: string, params?: any) => {
     nav.getParent()?.navigate(screen, params);
   };
@@ -206,11 +199,9 @@ export function MeScreen() {
         contentContainerStyle={{ paddingBottom: 100, paddingHorizontal: 16 }}
       >
 
-        {/* ── Identity Card ──────────────────────────────── */}
         <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, overflow: 'hidden', marginTop: 12 }}>
           <View style={{ padding: 20 }}>
             <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 16 }}>
-              {/* Avatar */}
               <View style={{ width: 72, height: 72, backgroundColor: t.bg, borderWidth: 3, borderColor: t.text, alignItems: 'center', justifyContent: 'center' }}>
                 {profile.avatarUrl ? (
                   <Image source={{ uri: profile.avatarUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
@@ -222,20 +213,17 @@ export function MeScreen() {
                 <Syne size={20} style={{ color: t.text, marginBottom: 2 }}>{profile.name}</Syne>
                 <Sans size={12} color={t.textDim}>{profile.city} · Since {profile.memberSince}</Sans>
 
-                {/* Skill badge */}
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 }}>
                   <SkillTag level={profile.skill} />
                 </View>
               </View>
             </View>
 
-            {/* Bio */}
             {profile.bio ? (
               <Sans size={13} color={t.textSub} style={{ marginTop: 12, lineHeight: 19 }}>{profile.bio}</Sans>
             ) : null}
           </View>
 
-          {/* Followers / Following / Outings */}
           <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.border }}>
             <Pressable style={{ flex: 1, alignItems: 'center', paddingVertical: 12, borderRightWidth: 1, borderRightColor: t.border }}>
               <Syne size={17} style={{ color: t.text }}>{followerCount}</Syne>
@@ -251,7 +239,6 @@ export function MeScreen() {
             </Pressable>
           </View>
 
-          {/* CTA row */}
           <View style={{ flexDirection: 'row', padding: 12, gap: 8, borderTopWidth: 1, borderTopColor: t.border }}>
             <Pressable onPress={() => go('EditProfile')} style={{ flex: 1, backgroundColor: t.text, paddingVertical: 10, alignItems: 'center' }}>
               <Sans size={13} weight="700" color={t.bg}>Edit Profile</Sans>
@@ -262,7 +249,6 @@ export function MeScreen() {
           </View>
         </View>
 
-        {/* ── What I'm Into ──────────────────────────────── */}
         {profileActivities.length > 0 ? (
           <View style={{ marginTop: 20 }}>
             <SectionTitle label="What I'm Into" right={
@@ -286,9 +272,7 @@ export function MeScreen() {
           </View>
         ) : null}
 
-        {/* ── Gamification Card ───────────────────────────── */}
         <View style={{ marginTop: 20, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, overflow: 'hidden' }}>
-          {/* XP Header */}
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <SkillTag level={profile.skill} />
@@ -296,13 +280,11 @@ export function MeScreen() {
             </View>
             <Sans size={11} color={t.textDim}>{nextLevel - profile.points} XP to {cur.label === 'Explorer' ? 'Connector' : 'next'}</Sans>
           </View>
-          {/* Progress bar */}
           <View style={{ paddingHorizontal: 14, paddingVertical: 10 }}>
             <View style={{ height: 6, backgroundColor: t.bg, overflow: 'hidden' }}>
               <View style={{ width: `${progressPct}%`, height: '100%', backgroundColor: t.text }} />
             </View>
           </View>
-          {/* Stats row */}
           <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.border }}>
             <View style={{ flex: 1, alignItems: 'center', paddingVertical: 12, borderRightWidth: 1, borderRightColor: t.border }}>
               <Syne size={18} style={{ color: t.text }}>{profile.sessions}</Syne>
@@ -319,7 +301,6 @@ export function MeScreen() {
           </View>
         </View>
 
-        {/* ── My Outings ─────────────────────────────────── */}
         <View style={{ marginTop: 20 }}>
           <SectionTitle label="My Outings" right={
             <Pressable accessibilityRole="button" accessibilityLabel="See all my outings" onPress={() => go('MyOutings')} style={{ minHeight: 48, justifyContent: 'center', paddingHorizontal: 8 }}>
@@ -371,7 +352,6 @@ export function MeScreen() {
           )}
         </View>
 
-        {/* ── My Posts ────────────────────────────────────── */}
         <View style={{ marginTop: 20 }}>
           <SectionTitle label={`Posts (${myPosts.length})`} t={t} />
           {myPosts.length > 0 ? myPosts.slice(0, 3).map((post) => (
@@ -394,7 +374,6 @@ export function MeScreen() {
           )}
         </View>
 
-        {/* ── Saved ──────────────────────────────────────── */}
         <View style={{ marginTop: 20 }}>
           <SectionTitle label={`Saved (${savedPosts.length})`} t={t} />
           {mySavedPosts.length > 0 ? mySavedPosts.slice(0, 2).map((post) => (
@@ -410,7 +389,6 @@ export function MeScreen() {
           )}
         </View>
 
-        {/* ── Activity Log ───────────────────────────────── */}
         {profile.recent.length > 0 ? (
           <View style={{ marginTop: 20 }}>
             <SectionTitle label="Activity Log" t={t} />
@@ -430,18 +408,15 @@ export function MeScreen() {
           </View>
         ) : null}
 
-        {/* ── Settings ───────────────────────────────────── */}
         <View onLayout={event => { settingsY.current = event.nativeEvent.layout.y; }} style={{ marginTop: 24 }}>
           <SectionTitle label="Settings" t={t} />
           <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, overflow: 'hidden' }}>
-            {/* Appearance */}
             <SettingsRow icon={theme === 'dark' ? '☀️' : '🌙'} label={theme === 'dark' ? 'Light Mode' : 'Dark Mode'} onPress={toggle} right={
               <View style={{ width: 42, height: 24, borderRadius: 12, backgroundColor: theme === 'dark' ? t.text : t.bg, borderWidth: 1, borderColor: t.border, justifyContent: 'center', paddingHorizontal: 2 }}>
                 <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: theme === 'dark' ? t.bg : t.textDim, alignSelf: theme === 'dark' ? 'flex-end' : 'flex-start' }} />
               </View>
             } t={t} />
 
-            {/* Account */}
             <SettingsRow icon="👤" label="Edit Profile" onPress={() => go('EditProfile')} t={t} />
             <SettingsRow icon="📋" label="My Outings" onPress={() => go('MyOutings')} t={t} />
             <SettingsRow icon="🔔" label="Notifications" onPress={() => go('Notifications')} t={t} />
@@ -452,23 +427,17 @@ export function MeScreen() {
             <SettingsRow icon="✦" label="Personalized discovery" onPress={openRecommendations} t={t} />
             <SettingsRow icon="🛡️" label="Blocked Users" onPress={showBlocked} t={t} />
 
-            {/* Social */}
             <SettingsRow icon="📨" label="Invite Friends" onPress={async () => {
               void shareContent('invite');
             }} t={t} />
 
-            <SettingsRow icon="✉" label="Contact support" t={t} onPress={() => {
-              void Linking.openURL('mailto:support@outing.app?subject=Outing%20support').catch(() =>
-                setPrompt({ visible: true, title: 'Contact support', message: 'Email support@outing.app from your preferred mail app.' }));
-            }} />
+            <SettingsRow icon="!" label="Report an issue" t={t} onPress={() => go('Report', { kind: 'issue' })} />
             <SettingsRow icon="⚙" label="System permissions" t={t} onPress={() => {
               void Linking.openSettings().catch(() => setPrompt({ visible: true, title: 'System permissions', message: 'Open Outing in your phone’s app settings to manage permissions.' }));
             }} />
-            {/* Danger zone */}
             <SettingsRow icon="🚪" label="Sign Out" danger onPress={() => setPrompt({ visible: true, title: 'Sign out?', message: 'Sign out of Outing on this device?' })} t={t} />
           </View>
 
-          {/* App version */}
           <Sans size={10} color={t.textDim} style={{ textAlign: 'center', marginTop: 16 }}>
             Outing v1.0.0 · Made with ❤️
           </Sans>
@@ -520,7 +489,6 @@ export function MeScreen() {
         secondaryAction={prompt.title === 'Sign out?' ? 'Cancel' : undefined}
         onPrimary={async () => {
           if (prompt.title === 'Sign out?') {
-            // Supabase also removes session-linked registrations when sign-out revokes the session.
             if (sessionUserId && await pushEnabled(sessionUserId).catch(() => false)) {
               await setPushEnabled(sessionUserId, false).catch(() => {});
             }

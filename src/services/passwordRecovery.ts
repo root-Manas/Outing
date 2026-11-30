@@ -2,8 +2,6 @@ import { AuthClient } from '@supabase/supabase-js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '@env';
 
 export function createPasswordRecovery() {
-  // A recovery OTP creates a session. Keep it outside the app's persisted
-  // login client so PASSWORD_RECOVERY cannot open another account's home.
   const auth = new AuthClient({
     url: SUPABASE_URL + '/auth/v1',
     headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + SUPABASE_ANON_KEY },
@@ -18,7 +16,6 @@ export function createPasswordRecovery() {
     async request(email: string) {
       const { error } = await auth.resetPasswordForEmail(email);
       if (!error) return;
-      // Recipient-specific responses must not reveal which email addresses have accounts.
       if (['user_not_found', 'user_banned', 'email_not_confirmed', 'over_email_send_rate_limit'].includes(error.code || '')) return;
       if (error.code === 'over_request_rate_limit') throw new Error('Too many requests. Wait a while before trying again.');
       throw new Error('Couldn’t request a code. Try again shortly.');

@@ -1,6 +1,4 @@
--- Profile contract cleanup + secure location setter + missing activity write policies
 
--- 1) Remove duplicate contact_number column after backfilling to phone
 DO $$
 BEGIN
   IF EXISTS (
@@ -20,7 +18,6 @@ BEGIN
 END;
 $$;
 
--- 2) Allow users to maintain their own activity selections
 DROP POLICY IF EXISTS "Users can add own activities." ON public.user_activities;
 CREATE POLICY "Users can add own activities." ON public.user_activities
   FOR INSERT WITH CHECK (auth.uid() = user_id);
@@ -29,7 +26,6 @@ DROP POLICY IF EXISTS "Users can delete own activities." ON public.user_activiti
 CREATE POLICY "Users can delete own activities." ON public.user_activities
   FOR DELETE USING (auth.uid() = user_id);
 
--- 3) Secure helper to persist precise GPS coordinates into geography column
 CREATE OR REPLACE FUNCTION public.set_my_location(
   p_lat DOUBLE PRECISION,
   p_lng DOUBLE PRECISION,

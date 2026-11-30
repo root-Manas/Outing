@@ -34,7 +34,6 @@ Deno.serve(async req => {
       });
       return reply(uploadError ? 409 : 201);
     }
-    // Storage RLS allows only rebuilt photos, including group avatars the viewer can see.
     const storageUrl = url + '/storage/v1/object/authenticated/' + bucket + '/' + path;
     const result = await fetch(storageUrl,{headers:{apikey:anon,Authorization:auth}});
     if (result.ok && result.body) return jpg(result.body);

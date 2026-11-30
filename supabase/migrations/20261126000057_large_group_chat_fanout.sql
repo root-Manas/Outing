@@ -19,7 +19,6 @@ BEGIN
   SELECT array_agg(id), jsonb_agg(jsonb_build_object('user', recipient, 'id', message_id::text))
   INTO row_ids, payload FROM batch;
   IF row_ids IS NULL THEN RETURN false; END IF;
-  -- pg_net starts the HTTP request only after the enclosing transaction commits.
   sent_epoch := floor(extract(epoch from clock_timestamp()))::bigint::text;
   SELECT net.http_post(url:=cfg.endpoint, body:=payload,
     headers:=jsonb_build_object('Content-Type','application/json','X-Outing-Time',sent_epoch,
@@ -40,8 +39,6 @@ BEGIN
   INSERT INTO outing_chat_private.live_delivery_queue(message_id,recipient)
     SELECT NEW.id, p.user_id FROM public.conversation_participants p WHERE p.conversation_id=NEW.conversation_id;
   GET DIAGNOSTICS recipients = ROW_COUNT;
-  -- Up to 1024 recipients get an immediate hint. Larger groups continue through
-  -- the existing durable retry queue. Scope these four batches to this message.
   BEGIN
     FOR i IN 1..least(4,(recipients+255)/256) LOOP
       EXIT WHEN NOT outing_chat_private.dispatch_live_batch(NEW.id);
@@ -54,7 +51,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION outing_chat_private.dispatch_live_batch(bigint) FROM PUBLIC,anon,authenticated;
 
--- Preserve the existing unscoped retry interface and its privileges.
 CREATE OR REPLACE FUNCTION outing_chat_private.dispatch_live_batch() RETURNS boolean
 LANGUAGE sql SECURITY DEFINER SET search_path='' AS $$
   SELECT outing_chat_private.dispatch_live_batch(NULL::bigint);

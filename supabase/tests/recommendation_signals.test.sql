@@ -39,7 +39,6 @@ SELECT public.change_outing_attendance_v1((SELECT id FROM event));
 SELECT public.leave_outing_v1((SELECT id FROM event));
 SELECT is((public.get_my_recommendations_v1()#>>'{weights,rank-run}')::float8,0::float8,'retry and leave restore the previous preference');
 
--- Create enough newer unrelated candidates to push the preferred post off a recent-only list.
 INSERT INTO public.posts(user_id,activity_id,text,created_at)
   SELECT author,'rank-run','Recent run',now()-n*interval '1 second' FROM people,generate_series(1,190) n;
 SELECT ok(EXISTS(SELECT FROM public.get_feed_v1((SELECT viewer FROM people),NULL,NULL,20000,20,0) f JOIN target USING(id)),

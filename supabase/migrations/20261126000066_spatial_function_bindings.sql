@@ -1,6 +1,3 @@
--- Bind PostGIS calls through the two supported extension locations. Routine and
--- column types already reference Postgres OIDs, which survive an in-place move.
--- Only known application bodies are rewritten; ownership, grants and OIDs stay intact.
 DO $$
 DECLARE
   routine regprocedure;
@@ -38,11 +35,8 @@ BEGIN
 END;
 $$;
 
--- The same caller's RLS governs which outing and membership rows are visible.
--- Its existing explicit status and radius checks narrow the result further.
 ALTER FUNCTION public.get_nearby_outings(float8,float8,float8) SECURITY INVOKER;
 
--- Use the existing permission-checked aggregate for all participants' counts.
 CREATE OR REPLACE FUNCTION public.get_nearby_outings_v1(
   lat float8, lng float8, radius_m float8 DEFAULT 10000
 ) RETURNS TABLE(id bigint,title text,description text,activity_id text,group_id bigint,

@@ -77,8 +77,7 @@ export function OutingsScreen({ navigation }: any) {
     && canBrowseOuting(o, currentUserId, outingParticipants[o.id]?.[currentUserId] ?? extraById.get(o.id)?.viewerStatus, owner, invitations.has(o.id))),
     [candidates, now, invitations, currentUserId, outingParticipants, owner, extraById]);
   const deviceCoordinates = useHomeCoordinates();
-  const latitude = deviceCoordinates?.latitude ?? profile.latitude;
-  const longitude = deviceCoordinates?.longitude ?? profile.longitude;
+  const { latitude, longitude } = deviceCoordinates ?? profile;
   const distances = useMemo(() => {
     const result = new Map<number, number>();
     for (const outing of upcoming) {
@@ -201,9 +200,6 @@ export function OutingsScreen({ navigation }: any) {
             const spots = Math.max(0, outing.max - outing.attendees);
             const isFull = spots === 0;
             const isUrgent = spots > 0 && spots <= 5;
-            // `distances` is already calculated from the fresh GPS fix when
-            // available, then the member's saved home coordinates. Do not
-            // discard the latter while the GPS hook is refreshing.
             const distance = distances.get(outing.id);
             const busy = joiningId === outing.id;
             const disabled = access.canJoin && joiningId !== null;
@@ -246,7 +242,8 @@ export function OutingsScreen({ navigation }: any) {
                     <View style={{ flex: 1 }}>
                       <Sans size={9} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.6 }}>Venue</Sans>
                       <PlaceLink value={outing.location} size={13} color={t.text} />
-                      <Sans size={11} color={t.textMute}>{formatOutingDistance(distance)}</Sans>
+                      <Sans size={11} color={t.textMute}>{distance !== undefined ? formatOutingDistance(distance, !deviceCoordinates)
+                        : latitude == null || longitude == null ? 'Your location is needed for distance' : 'Venue pin needed'}</Sans>
                     </View>
                     <View style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: t.surfaceHigh, borderWidth: 1, borderColor: isFull ? t.danger : isUrgent ? t.accent : t.border }}>
                       <Sans size={11} weight="700" color={isFull ? t.danger : isUrgent ? t.accent : t.textSub}>

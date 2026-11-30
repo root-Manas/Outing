@@ -1,4 +1,3 @@
--- Cached IDs and counts never leave the database until the caller's visibility checks pass.
 CREATE SCHEMA IF NOT EXISTS outing_discovery_private;
 REVOKE ALL ON SCHEMA outing_discovery_private FROM PUBLIC, anon, authenticated;
 CREATE UNLOGGED TABLE outing_discovery_private.area_pages (
@@ -9,8 +8,6 @@ CREATE INDEX ON outing_discovery_private.area_pages(expires_at);
 CREATE INDEX IF NOT EXISTS outings_discovery_schedule_idx ON public.outings(start_time,id)
   WHERE status='upcoming' AND is_private IS FALSE;
 
--- Count only the scheduled candidates in this page. An unpinned venue remains
--- discoverable when its host supplied a street address or a short Maps URL.
 CREATE FUNCTION outing_discovery_private.candidates(p_origin public.geography, p_after timestamptz,
   p_after_id bigint, p_viewer uuid, p_take integer)
 RETURNS jsonb LANGUAGE sql STABLE SET search_path='' AS $$
@@ -42,8 +39,6 @@ BEGIN
   IF (p_after IS NULL) <> (p_after_id IS NULL) OR p_after_id<=0 THEN
     RAISE EXCEPTION 'Invalid discovery cursor' USING ERRCODE='22023';
   END IF;
-  -- Round the signed-in profile's saved point to a tenth of a degree. The
-  -- extra 10 km around the 100 km area covers users near a cell edge.
   SELECT public.st_setsrid(public.st_makepoint(
       round(public.st_x(p.location::public.geometry)::numeric,1)::float8,
       round(public.st_y(p.location::public.geometry)::numeric,1)::float8),4326)::public.geography
@@ -65,8 +60,6 @@ BEGIN
   END IF;
   LOOP
     IF NOT from_cache THEN packed := outing_discovery_private.candidates(origin,p_after,p_after_id,viewer,25); END IF;
-    -- Titles, venues and permissions always come from current rows, including
-    -- after an edit to private, a cancellation, or a block in either direction.
     SELECT coalesce(jsonb_agg(to_jsonb(card) ORDER BY card.start_time,card.id),'[]'::jsonb) INTO rows_json
       FROM (SELECT o.id,o.title,o.activity_id,o.group_id,o.start_time,o.max_attendees,o.location_name,
           o.join_mode,o.is_private,o.description,o.host_id,o.created_at,p.n AS attendance_count,
@@ -78,7 +71,6 @@ BEGIN
             (b.blocker_id,b.blocked_id) IN ((viewer,o.host_id),(o.host_id,viewer)))
         ORDER BY o.start_time,o.id LIMIT 25) card;
     EXIT WHEN NOT from_cache OR jsonb_array_length(packed)<65 OR jsonb_array_length(rows_json)=25;
-    -- A viewer who blocked many hosts must still reach later eligible rows.
     from_cache := false;
   END LOOP;
   RETURN rows_json;
@@ -86,7 +78,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.get_area_outings_v1(timestamptz,bigint) FROM PUBLIC,anon;
 GRANT EXECUTE ON FUNCTION public.get_area_outings_v1(timestamptz,bigint) TO authenticated;
--- Keep personal outings separate and supply the viewer's own saved point on new devices.
 CREATE OR REPLACE FUNCTION public.get_bootstrap_state_v1()
 RETURNS JSONB
 LANGUAGE plpgsql

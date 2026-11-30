@@ -45,7 +45,6 @@ const loadPendingUploads = async (): Promise<PendingUploadItem[]> => {
 const savePendingUploads = (items: PendingUploadItem[]) =>
   AsyncStorage.setItem(PENDING_UPLOADS_KEY, JSON.stringify(items));
 
-// Serialize short storage mutations while allowing uploads to run outside the queue.
 let queueWrite: Promise<void> = Promise.resolve();
 function mutateQueue(change: (items: PendingUploadItem[]) => PendingUploadItem[] | Promise<PendingUploadItem[]>) {
   const write = queueWrite.then(async () => savePendingUploads(await change(await loadPendingUploads())));
@@ -88,8 +87,6 @@ export const flushPendingUploads = async (handlers: {
         const result = await uploadMedia(item.uri, undefined, 'avatars', item);
         if (!result.success || !result.url) break;
         url = result.url;
-        // Persist the successful transfer before the separate profile write. A retry
-        // can now finish the write even when the original picker file has expired.
         await mutateQueue(current => current.map(candidate =>
           candidate.id === item.id ? { ...candidate, uploadedUrl: result.url } : candidate));
       }
@@ -105,7 +102,6 @@ export const flushPendingUploads = async (handlers: {
   try {
     await pendingUploadFlushInFlight;
   } catch {
-    // Storage failures are retried on the next flush.
   } finally {
     pendingUploadFlushInFlight = null;
   }
@@ -177,14 +173,11 @@ interface FileUploadRequest {
   onProgress?: (progress: UploadProgress) => void;
 }
 
-// React Native's networking layer accepts {uri} as a binary request body on both
-// platforms. Android streams directly from the file/content provider.
 export async function uploadFileRequest({ url, uri, contentType, method = 'PUT', headers, onProgress }: FileUploadRequest): Promise<void> {
   const localUri = uri.startsWith('/') ? `file://${uri}` : uri;
   let blob: (Blob & { close?: () => void }) | undefined;
   try {
     if (!/^(file|content):\/\//i.test(localUri)) {
-      // Keep compatibility with data/blob and other picker URI representations.
       blob = await (await fetch(localUri)).blob();
     }
     await new Promise<void>((resolve, reject) => {
@@ -200,7 +193,6 @@ export async function uploadFileRequest({ url, uri, contentType, method = 'PUT',
       xhr.onload = () => xhr.status >= 200 && xhr.status < 300
         ? resolve() : reject(new Error(`upload_status_${xhr.status}`));
       xhr.onerror = xhr.ontimeout = xhr.onabort = () => reject(new Error('upload_network_error'));
-      // DOM typings omit React Native's native file URI body.
       xhr.send(blob ?? { uri: localUri } as unknown as Parameters<XMLHttpRequest['send']>[0]);
     });
   } finally {
@@ -208,10 +200,6 @@ export async function uploadFileRequest({ url, uri, contentType, method = 'PUT',
   }
 }
 
-/**
- * Uploads media using the Supabase generate-upload-url Edge Function.
- * Returns the public CDN URL after a successful PUT to Cloudflare R2.
- */
 export async function uploadMedia(
   uri: string,
   onProgress?: (progress: UploadProgress) => void,
@@ -232,7 +220,6 @@ export async function uploadMedia(
       try {
         previewUri = await NativeModules.OutingPostMedia.preview(uri, fileType === 'video/mp4' ? 'video' : 'image');
       } catch {
-        // Some platform codecs cannot extract a poster. Keep the original playable.
       }
     }
     const { data, error, status } = await createSignedUploadUrl({ fileName, fileType, folder, ...(previewUri ? { preview: true } : {}) });

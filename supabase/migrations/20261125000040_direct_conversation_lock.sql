@@ -1,4 +1,3 @@
--- hashtext returns int4. The two-key advisory-lock overload requires (int4, int4).
 CREATE OR REPLACE FUNCTION public.get_or_create_direct_conversation_v2(
   p_target_user_id UUID
 )
@@ -23,7 +22,6 @@ BEGIN
     RAISE EXCEPTION 'target_cannot_be_self';
   END IF;
 
-  -- lock pair deterministically to avoid duplicate direct conversations
   v_lock_a := LEAST(hashtext(v_uid::text), hashtext(p_target_user_id::text));
   v_lock_b := GREATEST(hashtext(v_uid::text), hashtext(p_target_user_id::text));
   PERFORM pg_advisory_xact_lock(v_lock_a, v_lock_b);

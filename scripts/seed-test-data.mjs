@@ -70,7 +70,6 @@ const POST_CAPTIONS = [
   'Focused session today. Great discipline from everyone.',
 ];
 
-// Web-hosted media sources for UI-population testing.
 const IMAGE_URLS = Array.from({ length: 40 }, (_, i) => `https://picsum.photos/seed/outing-seed-${i + 1}/1280/960`);
 const VIDEO_URLS = [
   'https://samplelib.com/lib/preview/mp4/sample-5s.mp4',

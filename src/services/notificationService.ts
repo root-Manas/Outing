@@ -27,8 +27,6 @@ async function readInbox(owner: string) {
   const retained = new Map(state.notifications.filter(item => item.id < 0).map(item => [-item.id, item]));
   const current = () => start === revision && useAppStore.getState().session?.user?.id === owner;
   try {
-    // Always reconcile the newest 100 IDs and their read flags. Cross-device reads,
-    // deletes and late commits are visible even when their ID predates our last visit.
     const table = supabase.from('user_notifications');
     const query = retained.size ? table.select('id,read_at') : table.select(columns);
     const { data, error } = await query.eq('recipient_user_id', owner)
@@ -64,7 +62,6 @@ async function readInbox(owner: string) {
       return notifications.length === state.notifications.length && notifications.every((item,i) => item === state.notifications[i]) ? state : { notifications };
     });
   } catch {
-    // Retain the last successful inbox until the next focus or resume.
   }
 }
 

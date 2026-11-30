@@ -89,7 +89,6 @@ export function MyOutingsScreen({ navigation }: any) {
   const { t } = useTheme();
   const [activeTab, setActiveTab] = useState<Tab>('Upcoming');
 
-  // Pull raw data and compute in-component to avoid selector crash
   const outingsRaw = useAppStore((s) => s.outings);
   useActivityCatalog(outingsRaw.map(item => item.activity));
   const participants = useAppStore((s) => s.outingParticipants);
@@ -133,7 +132,6 @@ export function MyOutingsScreen({ navigation }: any) {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header back onBack={() => navigation.goBack()} title="My Outings" showNotification={false} />
 
-      {/* Tab Switcher */}
       <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: t.border }}>
         {TABS.map((tab) => {
           const isActive = tab === activeTab;
@@ -152,7 +150,6 @@ export function MyOutingsScreen({ navigation }: any) {
         })}
       </View>
 
-      {/* Content */}
       <ScrollView contentContainerStyle={{ paddingBottom: 100 }}>
         {list.length === 0 ? (
           <EmptyState tab={activeTab} t={t} />

@@ -1,5 +1,3 @@
--- Preserve the enc:v1: envelope prefix used by released clients to detect
--- encrypted Realtime rows. The k2 tag selects this installation's key.
 CREATE SCHEMA outing_chat_private;
 REVOKE ALL ON SCHEMA outing_chat_private FROM PUBLIC, anon, authenticated, service_role;
 CREATE TABLE outing_chat_private.message_key (
@@ -9,7 +7,6 @@ CREATE TABLE outing_chat_private.message_key (
 REVOKE ALL ON outing_chat_private.message_key FROM PUBLIC, anon, authenticated, service_role;
 INSERT INTO outing_chat_private.message_key VALUES (true, encode(extensions.gen_random_bytes(32), 'hex'));
 
--- Keep the original decryptor only for pre-migration data. No messages are rewritten.
 ALTER FUNCTION public.chat_decrypt_text_v1(text) SET SCHEMA outing_chat_private;
 ALTER FUNCTION outing_chat_private.chat_decrypt_text_v1(text) SET search_path = '';
 
@@ -36,7 +33,6 @@ BEGIN
     BEGIN
       RETURN extensions.pgp_sym_decrypt(decode(substr(p_ciphertext, 11), 'base64'), v_key);
     EXCEPTION WHEN data_exception OR external_routine_invocation_exception THEN
-      -- Before this migration any literal enc:v1: input could bypass encryption.
       RETURN p_ciphertext;
     END;
   END IF;
@@ -58,9 +54,6 @@ BEGIN
 END;
 $$;
 
--- Send and edit RPCs return their authorized plaintext result. Realtime and
--- direct table reads retain ciphertext. Keep each RPC's existing authorization,
--- mutation and idempotency behavior in its original implementation.
 
 ALTER FUNCTION public.send_chat_message_v1(bigint, text, bigint, jsonb) SET SCHEMA outing_chat_private;
 REVOKE ALL ON FUNCTION outing_chat_private.send_chat_message_v1(bigint, text, bigint, jsonb) FROM PUBLIC, anon, authenticated, service_role;
@@ -75,7 +68,6 @@ REVOKE ALL ON FUNCTION public.send_chat_message_v1(bigint, text, bigint, jsonb) 
 GRANT EXECUTE ON FUNCTION public.send_chat_message_v1(bigint, text, bigint, jsonb) TO authenticated;
 
 ALTER FUNCTION public.send_chat_message_v3(bigint, text, uuid, bigint, jsonb) SET SCHEMA outing_chat_private;
--- Its ON CONFLICT index columns share names with RETURNS TABLE variables.
 CREATE OR REPLACE FUNCTION outing_chat_private.send_chat_message_v3(
   p_conversation_id BIGINT,
   p_text TEXT,

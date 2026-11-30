@@ -15,14 +15,10 @@ export interface ResolvedLocation extends Coordinates {
   city: string;
 }
 
-// ── Location cache ──────────────────────────────────
 let cachedLocation: ResolvedLocation | null = null;
 let cachedAt = 0;
-const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const CACHE_TTL_MS = 10 * 60 * 1000;
 
-/**
- * Returns the cached location if it's still fresh, or null.
- */
 export function getCachedLocation(): ResolvedLocation | null {
   if (cachedLocation && (Date.now() - cachedAt) < CACHE_TTL_MS) {
     return cachedLocation;
@@ -30,15 +26,11 @@ export function getCachedLocation(): ResolvedLocation | null {
   return null;
 }
 
-/**
- * Clears the location cache (useful after logout or profile reset).
- */
 export function clearLocationCache(): void {
   cachedLocation = null;
   cachedAt = 0;
 }
 
-// ── GPS ─────────────────────────────────────────────
 function readPosition(highAccuracy: boolean, timeout: number, maximumAge: number, silent = false): Promise<GeolocationResponse> {
   const { default: geolocation } = require('@react-native-community/geolocation') as typeof import('@react-native-community/geolocation');
   geolocation.setRNConfiguration({
@@ -71,7 +63,13 @@ export const HOME_FIX_MAX_AGE_MS = 60_000;
 export async function readHomeLocationFix(): Promise<(Coordinates & { timestamp: number }) | null> {
   try {
     if (Platform.OS === 'android' && !await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION)) return null;
-    const position = await readPosition(true, 12_000, 10_000, true);
+    let position: GeolocationResponse;
+    try {
+      position = await readPosition(true, 6500, 10_000, true);
+    } catch (error) {
+      if (Platform.OS !== 'android' || (error as { code?: number }).code === 1) return null;
+      position = await readPosition(false, 3000, 10_000, true);
+    }
     if ('mocked' in position && position.mocked === true) return null;
     const { coords: { latitude, longitude, accuracy }, timestamp } = position;
     const age = Date.now() - timestamp;
@@ -86,8 +84,9 @@ export async function readHomeLocationFix(): Promise<(Coordinates & { timestamp:
 }
 
 export async function getCurrentCoordinates(): Promise<Coordinates> {
-  const { coords } = await getCurrentPosition();
-  return { latitude: coords.latitude, longitude: coords.longitude };
+  const fix = await readHomeLocationFix();
+  if (!fix) throw new Error('Move into a clearer area or select the venue address.');
+  return { latitude: fix.latitude, longitude: fix.longitude };
 }
 
 async function reverseGeocode(latitude: number, longitude: number): Promise<string> {
@@ -107,18 +106,8 @@ async function reverseGeocode(latitude: number, longitude: number): Promise<stri
   }
 }
 
-// ── Public API ──────────────────────────────────────
 
-/**
- * Gets the current location using GPS + reverse geocoding.
- * Uses a 10-minute cache to avoid redundant GPS/network calls.
- * Falls back to `fallbackCity` from the profile if reverse-geocode fails.
- *
- * IMPORTANT: This function assumes the OS permission is already granted.
- * The PermissionGate UI flow should be handled before calling this.
- */
 export async function getResolvedCurrentLocation(fallbackCity?: string, onCoordinates?: (fix: Coordinates) => void): Promise<ResolvedLocation> {
-  // Return cache if fresh
   const cached = getCachedLocation();
   if (cached) {
     onCoordinates?.(cached);
@@ -134,7 +123,6 @@ export async function getResolvedCurrentLocation(fallbackCity?: string, onCoordi
   try {
     city = await reverseGeocode(latitude, longitude);
   } catch {
-    // Use the profile's saved city as fallback
     city = fallbackCity || '';
   }
 
@@ -144,9 +132,5 @@ export async function getResolvedCurrentLocation(fallbackCity?: string, onCoordi
   return resolved;
 }
 
-/**
- * Checks the OS location permission silently without any UI.
- * Re-exported for convenient use alongside the location service.
- */
 export { checkLocationPermissionSilent, requestLocationPermissionOS };
 export type { PermissionCheckResult };

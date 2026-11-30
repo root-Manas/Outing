@@ -96,7 +96,6 @@ export async function publishStory(
     });
     await invoke('publish', id, area);
   } catch (failure) {
-    // A lost response after publication must not turn into a duplicate story.
     const { data: visible } = await supabase.rpc('get_stories_v1', {
       p_id: id,
     });

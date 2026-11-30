@@ -1,4 +1,3 @@
--- Identity is constant within a request. An InitPlan evaluates it once per statement.
 ALTER POLICY "Activities are viewable by authenticated users." ON public.activities
   USING (((SELECT auth.uid()) IS NOT NULL));
 ALTER POLICY "Users can block others." ON public.blocks
@@ -137,7 +136,6 @@ ALTER POLICY "Users can update own settings." ON public.user_settings
 ALTER POLICY "Users can view own settings." ON public.user_settings
   USING (((SELECT auth.uid()) = user_id));
 
--- Index child keys used for joins and for checks when a referenced row changes.
 CREATE INDEX user_activities_activity_id_idx ON public.user_activities (activity_id);
 CREATE INDEX groups_activity_id_idx ON public.groups (activity_id);
 CREATE INDEX groups_host_id_idx ON public.groups (host_id);
@@ -154,8 +152,6 @@ CREATE INDEX push_deliveries_device_id_idx ON outing_chat_private.push_deliverie
 CREATE INDEX push_deliveries_auth_session_id_idx ON outing_chat_private.push_deliveries (auth_session_id);
 CREATE INDEX live_delivery_queue_recipient_idx ON outing_chat_private.live_delivery_queue (recipient);
 
--- These triggers are invoked by PostgreSQL. App roles do not call them directly.
--- Hosted projects may include the dashboard's automatic RLS trigger helper.
 DO $$
 BEGIN
   IF to_regprocedure('public.rls_auto_enable()') IS NOT NULL THEN
@@ -166,7 +162,6 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.set_updated_at_v1() FROM PUBLIC, anon, authenticated;
 ALTER FUNCTION public.set_updated_at_v1() SECURITY INVOKER;
 
--- Compatibility aliases only delegate to the authenticated entry point.
 ALTER FUNCTION public.get_feed_v1(uuid,float8,float8,float8,integer,integer) SECURITY INVOKER;
 ALTER FUNCTION public.get_or_create_direct_conversation_v1(uuid) SECURITY INVOKER;
 ALTER FUNCTION public.get_or_create_direct_conversation_v3(uuid) SECURITY INVOKER;

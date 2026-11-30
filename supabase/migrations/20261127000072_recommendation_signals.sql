@@ -1,4 +1,3 @@
--- Each opted-in member has at most 64 decaying activity totals. No event log.
 CREATE TABLE outing_access_private.recommendation_members (
   owner_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE
 );

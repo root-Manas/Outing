@@ -1,4 +1,3 @@
--- Save the editable profile and its selected activities as one transaction.
 CREATE FUNCTION public.update_my_profile_v1(p_owner uuid, p_patch jsonb)
 RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path = public
 AS $$

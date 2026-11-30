@@ -17,7 +17,6 @@ export interface ThemeTokens {
   overlay: string;
 }
 
-/** Consistent spacing scale used across all screens */
 export const sp = {
   xs: 4,
   sm: 8,
@@ -38,12 +37,10 @@ export const themes = {
     textSub: '#3f3f46',
     textMute: '#71717a',
     textDim: '#a1a1aa',
-    inv: '#ffffff', // Inverted text (white on black button)
-    invBg: '#18181b', // Inverted background (black button)
+    inv: '#ffffff',
+    invBg: '#18181b',
     danger: '#ef4444',
     success: '#22c55e',
-    // One warm brand accent across themes keeps selection and status cues
-    // recognisable when the device appearance changes.
     accent: '#D98543',
     shadow: 'rgba(0,0,0,0.06)',
     overlay: 'rgba(0,0,0,0.4)',

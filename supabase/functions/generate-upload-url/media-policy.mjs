@@ -1,8 +1,6 @@
 const images = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/heic', 'image/heif']);
 const videos = new Set(['video/mp4', 'video/webm', 'video/quicktime', 'video/3gpp', 'video/x-m4v']);
 
-// The private bucket also contains verification material. Only accept literal
-// object keys from the same namespaces the old public read endpoint exposed.
 export function isFeedMediaKey(key) {
   if (typeof key !== 'string' || key.length > 1024 || !/^(posts|avatars)\//.test(key)) return false;
   return key.split('/').every(segment => segment !== '.' && segment !== '..' && /^[a-zA-Z0-9._-]+$/.test(segment));

@@ -1,5 +1,3 @@
--- Private, user-scoped contact payload for account/edit screens.
--- Keep contact fields out of broad bootstrap payloads.
 
 CREATE OR REPLACE FUNCTION public.get_my_private_profile_v1()
 RETURNS JSONB

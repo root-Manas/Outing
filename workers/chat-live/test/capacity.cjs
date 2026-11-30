@@ -1,4 +1,3 @@
-// Local-only load probe. All HTTP and WebSocket traffic uses loopback.
 const assert = require('node:assert/strict');
 const {createHmac,randomUUID}=require('node:crypto');
 const {readFileSync}=require('node:fs');
