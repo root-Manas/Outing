@@ -10,7 +10,7 @@ import { skillInfo } from '../data/catalog';
 import { Header } from '../components/Header';
 import { Syne, Sans } from '../components/Wordmark';
 import { SkillTag } from '../components/Tags';
-import { pushEnabled, setPushEnabled } from '../services/pushRegistration';
+import { checkDeviceEnrollment, pushEnabled, setPushEnabled } from '../services/pushRegistration';
 import { supabase } from '../services/supabaseClient';
 import { applySocialAction, refreshRelationships } from '../services/socialService';
 import { stableUserIdFromUuid, useAppStore } from '../store/appStore';
@@ -124,21 +124,26 @@ export function MeScreen() {
   };
   const blocked = useAppStore(s => s.blockedUsers);
   const [blockedList, setBlockedList] = useState<{ targets: string[] } | null>(null);
-  const [pushPreference, setPushPreference] = useState<boolean | null>(null);
+  const [pushPreference, setPushPreference] = useState<'on' | 'off' | 'blocked' | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
   const openPushSettings = async () => {
     if (!sessionUserId || pushBusy) return;
     setPushBusy(true);
-    try { const enabled = await pushEnabled(sessionUserId); if (sessionUserId === useAppStore.getState().session?.user?.id) setPushPreference(enabled); }
-    catch { setPrompt({ visible: true, title: 'Device notifications', message: 'Could not read your device settings.' }); }
+    try {
+      const enabled = await checkDeviceEnrollment(sessionUserId);
+      if (sessionUserId === useAppStore.getState().session?.user?.id) setPushPreference(enabled);
+    } catch (error) {
+      setPrompt({ visible: true, title: 'Device notifications', message: error instanceof Error ? error.message : 'Could not check this phone. Try again.' });
+    }
     finally { setPushBusy(false); }
   };
   const changePush = async () => {
     if (!sessionUserId || pushPreference === null || pushBusy) return;
     setPushBusy(true);
     try {
-      await setPushEnabled(sessionUserId, !pushPreference);
-      setPushPreference(!pushPreference);
+      const enable = pushPreference === 'off';
+      await setPushEnabled(sessionUserId, enable);
+      setPushPreference(enable ? 'on' : 'off');
     } catch (error) {
       setPushPreference(null);
       setPrompt({ visible: true, title: 'Device notifications', message: error instanceof Error ? error.message : 'Registration failed. Please try again.' });
@@ -468,9 +473,14 @@ export function MeScreen() {
       </Modal>
 
       <CustomPrompt visible={pushPreference !== null} title="Device notifications"
-        message={pushPreference ? 'This account is enrolled for push notifications on this device.' : 'Enable alerts on this device. You can change Android or iOS notification permissions in System permissions.'}
-        primaryAction={pushBusy ? 'Saving...' : pushPreference ? 'Disable' : 'Enable'} secondaryAction="Close"
-        onPrimary={changePush} onSecondary={() => setPushPreference(null)} onClose={() => setPushPreference(null)} />
+        message={pushPreference === 'blocked' ? 'Your phone is blocking Outing alerts. Open system settings to allow them.' : pushPreference === 'on' ? 'Alerts are on for this account on this phone.' : 'Turn on alerts for messages, invitations, and activity on your posts.'}
+        primaryAction={pushBusy ? 'Saving...' : pushPreference === 'blocked' ? 'Open settings' : pushPreference === 'on' ? 'Disable' : 'Enable'}
+        secondaryAction={pushPreference === 'blocked' ? 'Disable alerts' : 'Close'}
+        onPrimary={pushPreference === 'blocked' ? () => {
+          setPushPreference(null);
+          void Linking.openSettings().catch(() => setPrompt({ visible: true, title: 'Device notifications', message: 'Open Outing in your phone settings to allow notifications.' }));
+        } : changePush}
+        onSecondary={pushPreference === 'blocked' ? changePush : () => setPushPreference(null)} onClose={() => setPushPreference(null)} />
 
       <CustomPrompt visible={recommendationChoice !== null} title="Personalized discovery"
         message={recommendationChoice ? 'Turning this off deletes your learned activity preferences.' : 'Use your likes, comments, saves, shares, outing views and RSVPs to learn which activities you prefer. If your location is missing, discovery can use your approximate city from your internet connection.'}

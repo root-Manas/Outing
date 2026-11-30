@@ -1,1 +1,4 @@
-<resources><color name="outing_icon_background">#F2F0E3</color></resources>
+<resources>
+    <color name="outing_icon_background">#F2F0E3</color>
+    <color name="outing_notification_accent">#D98543</color>
+</resources>

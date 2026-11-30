@@ -9,7 +9,7 @@ Deno.serve(async request => {
   if (!environments.length) return new Response('No push provider configured', { status: 503 });
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
     { auth: { persistSession: false, autoRefreshToken: false } });
-  const { data, error } = await db.rpc('claim_push_deliveries_v1', { p_environments: environments });
+  const { data, error } = await db.rpc('claim_push_deliveries_v2', { p_environments: environments });
   if (error) return new Response('Queue unavailable', { status: 503 });
   let delivered = 0;
   let retrying = 0;

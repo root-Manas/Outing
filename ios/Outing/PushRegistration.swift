@@ -5,12 +5,12 @@ import UserNotifications
 
 @objc(OutingPush)
 final class OutingPush: NSObject {
-  static var pendingOpen = false
+  static var pendingOpen: String?
 
   @objc(consumeNotificationOpen:rejecter:)
   func consumeNotificationOpen(_ resolve: RCTPromiseResolveBlock, rejecter: RCTPromiseRejectBlock) {
     let opened = Self.pendingOpen
-    Self.pendingOpen = false
+    Self.pendingOpen = nil
     resolve(opened)
   }
 

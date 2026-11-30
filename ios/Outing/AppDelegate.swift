@@ -21,8 +21,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     DispatchQueue.main.async {
       if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
          response.notification.request.content.userInfo["notification_id"] != nil {
-        OutingPush.pendingOpen = true
-        if let url = URL(string: "outing://notifications") {
+        let raw = response.notification.request.content.userInfo["notification_id"]
+        let identifier = (raw as? String) ?? (raw as? NSNumber)?.stringValue ?? ""
+        let path = (Int64(identifier) ?? 0) > 0 && String(Int64(identifier) ?? 0) == identifier
+          ? "outing://notifications/" + identifier : "outing://notifications"
+        OutingPush.pendingOpen = path
+        if let url = URL(string: path) {
           _ = RCTLinkingManager.application(UIApplication.shared, open: url, options: [:])
         }
       }

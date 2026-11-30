@@ -1,11 +1,13 @@
 type Environment = 'fcm' | 'apns' | 'apns-sandbox';
 export interface Delivery {
-  notification_id: number;
+  notification_id: string | number;
   device_id: number;
   attempt: number;
   token: string;
   environment: Environment;
   kind: string;
+  event?: string | null;
+  actor_label?: string | null;
 }
 
 const enc = new TextEncoder();
@@ -64,17 +66,80 @@ export function configuredEnvironments(): Environment[] {
   return env;
 }
 
-export async function sendNotification(row: Delivery): Promise<'sent' | 'expired' | 'retry'> {
+export function pushContent(row: Pick<Delivery, 'notification_id' | 'kind' | 'event' | 'actor_label'>) {
   const id = String(row.notification_id);
-  const title = 'Outing';
-  const body = row.kind === 'chat' ? 'You have a new message.' : 'You have new activity.';
+  if (!/^[1-9]\d{0,18}$/.test(id)) throw new Error('Invalid notification id');
+  const actor = row.actor_label?.trim() || 'Someone';
+  let kind = row.kind;
+  let title: string;
+  let body: string;
+  switch (kind) {
+    case 'like':
+      title = 'Your post got a like';
+      body = actor + ' liked your post.';
+      break;
+    case 'comment':
+      title = row.event === 'comment_reply' ? 'A reply to your comment' : 'A new comment';
+      body = actor + (row.event === 'comment_reply' ? ' replied to your comment.' : ' commented on your post.');
+      break;
+    case 'follow':
+      title = 'A new follower';
+      body = actor + ' started following you.';
+      break;
+    case 'follow_request':
+      title = 'A follow request';
+      body = 'Open Outing to review the request.';
+      break;
+    case 'chat':
+      title = 'New message';
+      body = 'Open your chat on Outing to reply.';
+      break;
+    case 'outing_request':
+      if (row.event === 'outing_joined') {
+        title = 'Someone joined your outing';
+        body = 'See who’s going on Outing.';
+      } else if (row.event === 'outing_left') {
+        title = 'Someone left your outing';
+        body = 'Your guest list has been updated.';
+      } else if (row.event === 'outing_join_request') {
+        title = 'Someone wants to join';
+        body = 'Review the request in your outing.';
+      } else {
+        title = 'Your outing has an update';
+        body = 'Open Outing to see the guest list.';
+      }
+      break;
+    case 'outing_approved':
+      title = 'You’re on the guest list';
+      body = 'Your host approved your request. See the plan on Outing.';
+      break;
+    case 'outing_declined':
+      title = 'An update on your request';
+      body = 'Open Outing to see the host’s decision.';
+      break;
+    default:
+      kind = 'system';
+      if (row.kind === 'system' && row.event === 'outing_invite') {
+        title = 'An outing invitation';
+        body = 'Take a look at the plan and decide if you’re in.';
+      } else {
+        title = 'Outing';
+        body = 'You have an update in your inbox.';
+      }
+  }
+  return { notification: { title, body }, data: { notification_id: id, kind } };
+}
+
+export async function sendNotification(row: Delivery): Promise<'sent' | 'expired' | 'retry'> {
+  const { notification, data } = pushContent(row);
+  const id = data.notification_id;
   if (row.environment === 'fcm') {
     const project = JSON.parse(Deno.env.get('FCM_SERVICE_ACCOUNT_JSON')!).project_id;
     const response = await fetch('https://fcm.googleapis.com/v1/projects/' + encodeURIComponent(project) + '/messages:send', {
       method: 'POST', signal: AbortSignal.timeout(10000),
       headers: { Authorization: 'Bearer ' + await accessToken(false), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: { token: row.token, notification: { title, body },
-        android: { priority: 'high', ttl: '86400s', notification: { channel_id: 'outing_activity', tag: 'outing-' + id } }, data: { notification_id: id } } }),
+      body: JSON.stringify({ message: { token: row.token, notification,
+        android: { priority: 'high', ttl: '86400s', notification: { channel_id: 'outing_activity', tag: 'outing-' + id } }, data } }),
     });
     if (response.ok) return 'sent';
     const error = await response.json().catch(() => ({}));
@@ -85,7 +150,7 @@ export async function sendNotification(row: Delivery): Promise<'sent' | 'expired
     method: 'POST', signal: AbortSignal.timeout(10000),
     headers: { authorization: 'bearer ' + await accessToken(true), 'apns-topic': Deno.env.get('APNS_BUNDLE_ID')!,
       'apns-push-type': 'alert', 'apns-expiration': String(Math.floor(Date.now() / 1000) + 86400), 'apns-collapse-id': 'outing-' + id, 'content-type': 'application/json' },
-    body: JSON.stringify({ aps: { alert: { title, body }, sound: 'default' }, notification_id: id }),
+    body: JSON.stringify({ aps: { alert: notification, sound: 'default' }, ...data }),
   });
   return response.ok ? 'sent' : response.status === 410 ? 'expired' : 'retry';
 }

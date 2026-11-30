@@ -1,5 +1,5 @@
 import { watchIncomingNavigation, type IncomingTarget } from './src/services/incomingNavigation';
-import { refreshNotifications } from './src/services/notificationService';
+import { notificationDestination } from './src/services/notificationService';
 import 'react-native-url-polyfill/auto';
 import React, { useEffect, useRef, useState } from 'react';
 import { StatusBar, View, ActivityIndicator, Text, Button } from 'react-native';
@@ -44,10 +44,15 @@ function AppContent() {
     if (!ready || restoreStatus !== 'signedIn') { setNavReady(false); return; }
     if (!sessionUserId || !pendingTarget || !navReady || !navigationRef.isReady()) return;
     if (pendingTarget.kind === 'inbox') {
-      refreshNotifications(sessionUserId);
-      navigationRef.dispatch({ type: 'NAVIGATE', payload: { name: 'Notifications' } });
-      setPendingTarget(null);
-      return;
+      let active = true;
+      const open = async () => {
+        const destination = pendingTarget.id ? await notificationDestination(sessionUserId, pendingTarget.id) : null;
+        if (!active || useAppStore.getState().session?.user.id !== sessionUserId || !navigationRef.isReady()) return;
+        navigationRef.dispatch({ type: 'NAVIGATE', payload: destination || { name: 'Notifications' } });
+        setPendingTarget(null);
+      };
+      void open();
+      return () => { active = false; };
     }
     const { kind, id } = pendingTarget;
     if (kind === 'post' || kind === 'outing' || kind === 'group') {

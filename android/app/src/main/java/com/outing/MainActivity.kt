@@ -15,11 +15,13 @@ import com.facebook.react.defaults.DefaultReactActivityDelegate
 class MainActivity : ReactActivity() {
 
   private fun routePush(intent: Intent?) {
-    if (intent?.getStringExtra("notification_id")?.toLongOrNull() != null) {
-      intent.action = Intent.ACTION_VIEW
-      intent.data = Uri.parse("outing://notifications")
-      intent.removeExtra("notification_id")
-    }
+    if (intent == null || !(intent.hasExtra("notification_id") || intent.hasExtra("kind")
+        || intent.action == OutingMessagingService.openNotification)) return
+    val id = intent.getStringExtra("notification_id")?.toLongOrNull()?.takeIf { it > 0 }
+    val route = Uri.Builder().scheme("outing").authority("notifications")
+    if (id != null) route.appendPath(id.toString())
+    intent.action = Intent.ACTION_VIEW
+    intent.data = route.build()
   }
 
   override fun onNewIntent(intent: Intent) {

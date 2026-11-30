@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NativeModules } from 'react-native';
 import { supabase } from '../src/services/supabaseClient';
 import { useAppStore } from '../src/store/appStore';
-import { refreshPushRegistration, setPushEnabled } from '../src/services/pushRegistration';
+import { checkDeviceEnrollment, refreshPushRegistration, setPushEnabled } from '../src/services/pushRegistration';
 
 jest.mock('react-native', () => ({
   Platform: { OS: 'android' }, NativeModules: { OutingPush: { getInstallId: jest.fn(), getRegistration: jest.fn() } },
@@ -18,6 +18,16 @@ beforeEach(() => {
   NativeModules.OutingPush.getInstallId.mockResolvedValue('install');
   NativeModules.OutingPush.getRegistration.mockResolvedValue({ token: 'token-a', environment: 'fcm' });
   (supabase.rpc as jest.Mock).mockResolvedValue({ error: null });
+});
+
+it('verifies an opted-in phone against the server before showing alerts as enabled', async () => {
+  (AsyncStorage.getItem as jest.Mock).mockResolvedValue('true');
+  await setPushEnabled('owner', true);
+  await expect(checkDeviceEnrollment('owner')).resolves.toBe('on');
+  expect(supabase.rpc).toHaveBeenCalledTimes(2);
+  NativeModules.OutingPush.getRegistration.mockResolvedValue(null);
+  await expect(checkDeviceEnrollment('owner')).resolves.toBe('blocked');
+  expect(supabase.rpc).toHaveBeenLastCalledWith('register_my_push_installation_v1', expect.objectContaining({ p_token: null }));
 });
 
 it('keeps opted-out installations silent on startup', async () => {

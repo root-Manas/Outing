@@ -14,7 +14,7 @@ function replaceItem<T extends { id: number }>(items: T[], item: T) {
 
 export function SharedItemScreen({ route, navigation }: any) {
   const { t } = useTheme();
-  const { kind, id } = route.params;
+  const { kind, id, fromNotification } = route.params;
   const uid = useAppStore(state => state.session?.user.id);
   const [status, setStatus] = useState<'loading' | 'missing' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -25,6 +25,7 @@ export function SharedItemScreen({ route, navigation }: any) {
       if (!uid) return;
       const { data, error } = await supabase.rpc('get_shared_item_v1', { p_kind: kind, p_id: id });
       if (!active || useAppStore.getState().session?.user.id !== uid) return;
+      if ((error || !data) && fromNotification) { navigation.replace('Notifications'); return; }
       if (error) { setStatus('error'); return; }
       if (!data) { setStatus('missing'); return; }
       if (kind === 'post') {
@@ -39,7 +40,7 @@ export function SharedItemScreen({ route, navigation }: any) {
         const membership = data.host_id === uid ? { data: { status: 'going' }, error: null }
           : await supabase.from('outing_attendees').select('status').eq('outing_id', id).eq('user_id', uid).maybeSingle();
         if (!active || useAppStore.getState().session?.user.id !== uid) return;
-        if (membership.error) { setStatus('error'); return; }
+        if (membership.error) { if (fromNotification) navigation.replace('Notifications'); else setStatus('error'); return; }
         const member = useAppStore.getState().currentUserId;
         const attendance = membership.data ? mapAttendanceStatus(membership.data.status) : null;
         const description = parseOutingDescription(data.description);
@@ -64,9 +65,9 @@ export function SharedItemScreen({ route, navigation }: any) {
         navigation.replace('GroupDetails', { groupId: id, sharedGroup: group, sharedFor: uid });
       }
     }
-    void load().catch(() => { if (active) setStatus('error'); });
+    void load().catch(() => { if (active && useAppStore.getState().session?.user.id === uid) { if (fromNotification) navigation.replace('Notifications'); else setStatus('error'); } });
     return () => { active = false; };
-  }, [kind, id, uid, navigation, attempt]);
+  }, [kind, id, uid, navigation, attempt, fromNotification]);
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header back onBack={() => navigation.goBack()} title="Shared link" showNotification={false} />

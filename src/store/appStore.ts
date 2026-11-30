@@ -195,7 +195,7 @@ export interface MockIncomingRequest {
 }
 
 export interface NotificationItem {
-  id: number;
+  id: number | string;
   type: NotificationType;
   message: string;
   createdAt: string;
@@ -422,7 +422,7 @@ interface AppState {
   acceptChatRequest: (requestId: number) => void;
   declineChatRequest: (requestId: number) => void;
   markConversationRead: (id: number, type: 'direct' | 'group') => void;
-  markNotificationRead: (id: number) => void;
+  markNotificationRead: (id: NotificationItem['id']) => void;
   markAllNotificationsRead: () => void;
   getMyUpcomingOutings: () => Outing[];
   getMyPendingOutings: () => Outing[];

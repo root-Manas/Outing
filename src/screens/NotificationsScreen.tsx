@@ -1,99 +1,74 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
+import { FlatList, Pressable, RefreshControl, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { InboxNotification, refreshNotifications, markInboxRead } from '../services/notificationService';
-import { View, ScrollView, RefreshControl, Pressable, Alert } from 'react-native';
 import { Header } from '../components/Header';
-import { useTheme } from '../theme/ThemeContext';
-import { sp } from '../theme/tokens';
-import { Syne, Sans } from '../components/Wordmark';
+import { Sans } from '../components/Wordmark';
+import { markInboxRead, notificationDestination, refreshNotifications, type InboxNotification } from '../services/notificationService';
 import { useAppStore } from '../store/appStore';
+import { useTheme } from '../theme/ThemeContext';
+
+const labels: Record<InboxNotification['type'], string> = {
+  chat: 'Message', chat_request: 'Message request', note: 'Note', like: 'Like', comment: 'Comment',
+  follow: 'Follower', follow_request: 'Follow request', outing_request: 'Guest list',
+  outing_approved: 'Outing update', outing_declined: 'Outing update', safety: 'Safety', system: 'Activity',
+};
+function timeLabel(value: string) {
+  const stamp = new Date(value);
+  if (Number.isNaN(stamp.getTime())) return value;
+  const minutes = Math.max(0, Math.floor((Date.now() - stamp.getTime()) / 60000));
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return minutes + 'm ago';
+  if (minutes < 1440) return Math.floor(minutes / 60) + 'h ago';
+  return stamp.toLocaleDateString(undefined, { month: 'short', day: 'numeric',
+    ...(stamp.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' as const } : {}) });
+}
 
 export function NotificationsScreen({ navigation }: any) {
   const { t } = useTheme();
-  const notifications = useAppStore((s) => s.notifications);
+  const notifications = useAppStore(s => s.notifications);
   const owner = useAppStore(s => s.session?.user?.id);
   const [refreshing, setRefreshing] = useState(false);
-  const onRefresh = async () => {
+  const [notice, setNotice] = useState('');
+  const latest = useRef(0);
+  useFocusEffect(useCallback(() => {
+    if (owner) void refreshNotifications(owner);
+    return () => { latest.current++; };
+  }, [owner]));
+  const refresh = async () => {
     if (!owner) return;
     setRefreshing(true);
     try { await refreshNotifications(owner); } finally { setRefreshing(false); }
   };
-  useFocusEffect(useCallback(() => {
-    if (owner) void refreshNotifications(owner);
-  }, [owner]));
-
-  return (
-    <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <Header
-        back
-        showNotification={false}
-        onBack={() => navigation.goBack()}
-        title="Notifications"
-        right={
-          <Pressable onPress={() => { void markInboxRead(); }} style={{ paddingHorizontal: 8, paddingVertical: 6 }}>
-            <Sans size={11} weight="700" color={t.text}>Mark all read</Sans>
-          </Pressable>
-        }
-      />
-
-      <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.text} />}
-        contentContainerStyle={{ padding: sp.lg, paddingBottom: 100 }}>
-        {notifications.length === 0 ? (
-          <View style={{ paddingVertical: 24, alignItems: 'center' }}>
-            <Sans size={13} color={t.textDim}>No notifications yet.</Sans>
+  const open = async (item: InboxNotification) => {
+    if (!owner) return;
+    const version = ++latest.current;
+    setNotice('');
+    const route = await notificationDestination(owner, item);
+    if (latest.current !== version || useAppStore.getState().session?.user?.id !== owner || !navigation.isFocused()) return;
+    if (route) navigation.navigate(route.name, route.params);
+    else if (item.actorUid || item.chatId || item.outingId || item.groupId || item.postId) setNotice('This activity is no longer available.');
+  };
+  return <View style={{ flex: 1, backgroundColor: t.bg }}>
+    <Header back showNotification={false} onBack={() => navigation.goBack()} title="Notifications"
+      right={notifications.some(item => !item.read) && <Pressable accessibilityRole="button" accessibilityLabel="Mark all notifications as read"
+        onPress={() => void markInboxRead()} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 }}>
+        <Sans size={12} weight="700" color={t.accent}>Read all</Sans>
+      </Pressable>} />
+    {!!notice && <Sans accessibilityRole="alert" color={t.textSub} style={{ padding: 16 }}>{notice}</Sans>}
+    <FlatList data={notifications} keyExtractor={item => typeof item.id === 'number' && item.id >= 0 ? 'local-' + item.id : 'remote-' + String(item.id).replace('-', '')} contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 40 }}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={t.text} />}
+      ListEmptyComponent={<View style={{ paddingVertical: 40 }}><Sans size={16} weight="700" color={t.text}>No notifications yet</Sans></View>}
+      renderItem={({ item }) => <Pressable accessibilityRole="button" accessibilityLabel={(item.read ? '' : 'Unread. ') + item.message}
+        onPress={() => void open(item)} style={({ pressed }) => ({ paddingVertical: 14, borderBottomWidth: 1,
+          borderColor: t.border, opacity: pressed ? 0.7 : 1, flexDirection: 'row', gap: 10, alignItems: 'flex-start' })}>
+        <View style={{ width: 7, height: 7, marginTop: 6, borderRadius: 4, backgroundColor: item.read ? 'transparent' : t.accent }} />
+        <View style={{ flex: 1, gap: 4 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <Sans size={12} weight="700" color={t.textSub}>{labels[item.type] || 'Activity'}</Sans>
+            <Sans size={11} color={t.textDim}>{timeLabel(item.createdAt)}</Sans>
           </View>
-        ) : null}
-
-        {notifications.map((notification: InboxNotification) => (
-          <Pressable
-            key={notification.id}
-            onPress={async () => {
-              void markInboxRead(notification.id);
-              if (notification.postId) {
-                navigation.navigate('PostDetails', { postId: notification.postId });
-              } else if (notification.outingId) {
-                navigation.navigate('OutingDetails', { outingId: notification.outingId });
-              } else if (notification.groupId) {
-                navigation.navigate('GroupDetails', { groupId: notification.groupId });
-              } else if (notification.type === 'chat_request' || notification.type === 'note' || notification.chatId) {
-                if (notification.id < 0 && notification.chatId) {
-                  const lookup = useAppStore.getState();
-                  if (!lookup.chatGroups.some(item => item.backendConversationId === notification.chatId)
-                    && !lookup.directConversations.some(item => item.backendConversationId === notification.chatId)) {
-                    await lookup.syncChatData({ force: true });
-                    if (useAppStore.getState().session?.user?.id !== owner || !navigation.isFocused()) return;
-                  }
-                }
-                const state = useAppStore.getState();
-                const group = state.chatGroups.find(item => notification.chatId && item.backendConversationId === notification.chatId);
-                const direct = state.directConversations.find(item => notification.chatId
-                  ? (notification.id < 0 ? item.backendConversationId : item.id) === notification.chatId
-                  : item.userId === notification.userId);
-                if (notification.chatId && notification.id < 0 && !group && !direct) {
-                  Alert.alert('Conversation unavailable', 'Refresh your inbox and try again.');
-                  return;
-                }
-                const params = group ? { groupId: group.id } : direct ? { directId: direct.id } : { userUid: notification.actorUid };
-                navigation.navigate('ChatThread', params);
-              } else if (notification.actorUid) {
-                navigation.navigate('UserDetails', { userUid: notification.actorUid });
-              } else if (notification.userId) {
-                navigation.navigate('UserDetails', { userId: notification.userId });
-              }
-            }}
-            style={{
-              borderWidth: 2,
-              borderColor: notification.read ? t.border : t.text,
-              backgroundColor: notification.read ? t.surface : t.surfaceHigh,
-              padding: sp.md,
-              marginBottom: 10,
-            }}
-          >
-            <Syne size={13} style={{ color: t.text, marginBottom: 4 }}>{notification.message}</Syne>
-            <Sans size={11} color={t.textDim}>{notification.createdAt}</Sans>
-          </Pressable>
-        ))}
-      </ScrollView>
-    </View>
-  );
+          <Sans size={15} weight={item.read ? '400' : '700'} color={t.text}>{item.message}</Sans>
+        </View>
+      </Pressable>} />
+  </View>;
 }

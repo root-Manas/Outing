@@ -1,4 +1,4 @@
-import { configuredEnvironments, sendNotification, type Delivery } from './providers.ts';
+import { configuredEnvironments, pushContent, sendNotification, type Delivery } from './providers.ts';
 
 Deno.test('Google and Apple accept separate credentials, payloads omit private content, and expired tokens are distinguished from retries', async () => {
   const fixture: Delivery = {notification_id: 91, device_id: 1, attempt: 1, token: 'fixture', environment: 'fcm', kind: 'chat'};
@@ -29,9 +29,10 @@ Deno.test('Google and Apple accept separate credentials, payloads omit private c
       return new Response(null,{status:appleStatus});
     };
     assert(await sendNotification(fixture) === 'sent','FCM success');
-    assert(JSON.stringify(sent[0].body).includes('You have a new message.'),'Generic lock-screen content');
+    assert(JSON.stringify(sent[0].body).includes('Open your chat on Outing to reply.'),'Generic lock-screen content');
     const android = (sent[0].body.message as {android:{notification:{channel_id:string}},data:{notification_id:string}});
     assert(android.android.notification.channel_id === 'outing_activity' && android.data.notification_id === '91','Android channel and tap payload');
+    assert(JSON.stringify(android.data) === JSON.stringify({notification_id:'91',kind:'chat'}),'Client routing uses only the notification ID and kind');
     googleStatus=404;
     assert(await sendNotification(fixture) === 'expired','Revoked FCM token');
     appleStatus=503;
@@ -44,4 +45,27 @@ Deno.test('Google and Apple accept separate credentials, payloads omit private c
     globalThis.fetch = realFetch;
     env.forEach((name,i) => { if (original[i] === undefined) Deno.env.delete(name); else Deno.env.set(name, original[i]!); });
   }
+});
+
+Deno.test('copy respects social, private and unknown events and preserves 64-bit notification IDs', () => {
+  const seed = {notification_id:'9223372036854775807',actor_label:'Mira'};
+  for (const kind of ['like','comment','follow']) {
+    const {notification,data} = pushContent({...seed,kind});
+    if (!notification.body.includes('Mira') || data.notification_id !== seed.notification_id) throw new Error(kind);
+    if (!pushContent({...seed,kind,actor_label:null}).notification.body.includes('Someone')) throw new Error('Anonymous '+kind);
+  }
+  const variants = [
+    ['chat','', 'New message'], ['follow_request','','A follow request'],
+    ['outing_request','outing_join_request','Someone wants to join'], ['outing_request','outing_joined','Someone joined your outing'],
+    ['outing_request','outing_left','Someone left your outing'], ['outing_request','','Your outing has an update'],
+    ['outing_approved','','You’re on the guest list'], ['outing_declined','','An update on your request'],
+    ['system','outing_invite','An outing invitation'], ['unknown','outing_invite','Outing'],
+  ];
+  for (const [kind,event,title] of variants) {
+    const result = pushContent({...seed,kind,event});
+    if (result.notification.title !== title || JSON.stringify(result).includes(seed.actor_label)) throw new Error(kind);
+    if (kind === 'unknown' && result.data.kind !== 'system') throw new Error('Unknown route');
+  }
+  const reply = pushContent({...seed,kind:'comment',event:'comment_reply'});
+  if (reply.notification.body !== 'Mira replied to your comment.') throw new Error('Reply copy');
 });
