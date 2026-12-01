@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+enable_free_tier: true
+reviews:
+  disable_cache: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "**/*"
+      instructions: >-
+        Review the proof for each claimed behavior. Look for a reproducible check
+        that would fail before the correction and pass afterward. When evidence
+        is missing, identify the specific case and the smallest check that proves it.
