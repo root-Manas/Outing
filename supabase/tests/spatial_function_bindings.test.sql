@@ -1,11 +1,14 @@
 BEGIN;
 SET LOCAL search_path=public,extensions,pg_temp;
-SELECT plan(8);
+SELECT plan(9);
 SELECT ok(NOT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-  WHERE p.proowner='postgres'::regrole AND n.nspname IN ('public','outing_discovery_private','outing_access_private')
+  WHERE p.proowner='postgres'::regrole AND n.nspname IN ('public','outing_discovery_private','outing_access_private','outing_places_private')
     AND p.prosrc ~* '\mpublic\.(st_[[:alnum:]_]+|geometry|geography)\M'),'application bodies resolve spatial functions and types across supported schemas');
 SELECT ok(NOT (SELECT prosecdef FROM pg_proc WHERE oid='public.get_nearby_outings(float8,float8,float8)'::regprocedure),'nearby reader uses caller permissions');
 SELECT ok(NOT (SELECT prosecdef FROM pg_proc WHERE oid='public.get_nearby_outings_v1(float8,float8,float8)'::regprocedure),'compatibility reader uses caller permissions');
+SELECT is((SELECT st_astext(exact_point::geometry) FROM outing_places_private.resolve_pin(
+  'Gate @ 18.5, 73.8', st_setsrid(st_makepoint(73.8,18.5),4326)::geography)),
+  'POINT(73.8 18.5)', 'a resolved venue keeps its exact point across spatial lookup schemas');
 CREATE TEMP TABLE fixture AS SELECT gen_random_uuid() host,gen_random_uuid() member,gen_random_uuid() outsider;
 INSERT INTO auth.users(id,raw_user_meta_data) SELECT unnest(ARRAY[host,member,outsider]),'{}'::jsonb FROM fixture;
 ALTER TABLE public.outings DISABLE TRIGGER guard_private_outing;

@@ -1,9 +1,10 @@
 import { LoadingPlaceholder } from '../LoadingPlaceholder.tsx';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
   Image,
   Modal,
+  NativeModules,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,13 +17,20 @@ import { pickComposerMedia, type MediaSource } from '../../features/media/captur
 import { MediaSourceOptions } from '../MediaSourceOptions.tsx';
 import type { Asset } from 'react-native-image-picker';
 import { BoundedVideo } from './BoundedVideo.tsx';
+import { PostPhotoEditor } from './PostPhotoEditor.tsx';
 import { useTheme } from '../../theme/ThemeContext.tsx';
 import { readMediaArea } from '../../features/media/mediaArea.ts';
-import { postAreaLabel } from '../../features/media/postMedia.ts';
+import {
+  photoFilterMatrix,
+  postAreaLabel,
+  type CropRegion,
+  type PostPhotoFilter,
+} from '../../features/media/postMedia.ts';
 import {
   deleteStory,
   listStories,
   publishStory,
+  useStoryViewers,
   validateStoryAsset,
   viewStory,
   type Story,
@@ -47,10 +55,37 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
   const [error, setError] = useState('');
   const [area, setArea] = useState('');
   const [loaded, setLoaded] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const [showViewers, setShowViewers] = useState(false);
+  const [editingPhoto, setEditingPhoto] = useState(false);
+  const [cropMode, setCropMode] = useState(false);
+  const [draftFilter, setDraftFilter] = useState<PostPhotoFilter>('Original');
+  const [draftCrop, setDraftCrop] = useState<CropRegion>({ x: 0, y: 0, width: 1, height: 1 });
+  const [draftPreview, setDraftPreview] = useState('');
+  const [editorBusy, setEditorBusy] = useState(false);
   const request = useRef(0);
   const activeViewRequest = useRef(0);
   const locking = useRef(false);
+  const longPressed = useRef(false);
+  const mounted = useRef(true);
+  const draftUriRef = useRef<string | undefined>(undefined);
+  const editorBusyRef = useRef(false);
+  draftUriRef.current = draft?.uri;
+  useEffect(() => () => {
+    mounted.current = false;
+  }, []);
   const overlayOpen = !!(active || draft);
+  const viewerReceiptsEnabled = false;
+  const {
+    viewers,
+    count: viewerCount,
+    error: viewerError,
+    reload: reloadViewers,
+  } = useStoryViewers(
+    active?.id,
+    viewerReceiptsEnabled && !draft && !!active && active.author_id === owner,
+  );
   useEffect(() => {
     onOverlayChange?.(overlayOpen);
     return () => onOverlayChange?.(false);
@@ -103,13 +138,15 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
   }, [draft]);
   useEffect(() => {
     if (!active) return;
+    const expiresMs = Date.parse(active.expires_at);
+    if (!Number.isFinite(expiresMs)) return;
     const timer = setTimeout(() => {
       setActive(undefined);
       void reload();
-    }, Math.max(0, Date.parse(active.expires_at) - Date.now()));
+    }, Math.max(0, expiresMs - Date.now()));
     return () => clearTimeout(timer);
   }, [active, reload]);
-  const close = () => {
+  const close = useCallback(() => {
     if (locking.current) return;
     ++activeViewRequest.current;
     setDraft(undefined);
@@ -118,22 +155,33 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
     setConfirm(false);
     setError('');
     setArea('');
-  };
-  const open = async (story: Story) => {
+    setProgress(0);
+    setImageLoaded(false);
+    setShowViewers(false);
+    setEditingPhoto(false);
+    setDraftFilter('Original');
+    setDraftCrop({ x: 0, y: 0, width: 1, height: 1 });
+    setDraftPreview('');
+  }, []);
+  const open = useCallback(async (story: Story) => {
     const seq = ++activeViewRequest.current;
     setError('');
     setConfirm(false);
     setUrl('');
     setPaused(false);
+    setProgress(0);
+    setImageLoaded(false);
+    setShowViewers(false);
     setActive(story);
     try {
       const result = await viewStory(story.id);
-      if (activeViewRequest.current === seq) setUrl(result.url);
+      if (mounted.current && activeViewRequest.current === seq)
+        setUrl(result.url);
     } catch {
-      if (activeViewRequest.current === seq)
+      if (mounted.current && activeViewRequest.current === seq)
         setError('This story is unavailable.');
     }
-  };
+  }, []);
   const pick = useCallback(async (source: MediaSource) => {
     if (locking.current) return;
     locking.current = true;
@@ -143,16 +191,21 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
       const selection = await pickComposerMedia(source, {
         maxWidth: 1600, maxHeight: 1600, quality: 0.8, videoQuality: 'medium', formatAsMp4: true,
       });
-      if (selection.didCancel) return;
+      if (!mounted.current || selection.didCancel) return;
       const asset = selection.assets?.[0];
       if (!asset || selection.errorCode)
         throw new Error('Could not open the media library.');
       validateStoryAsset(asset);
       setArea('');
       setPaused(false);
+      setEditingPhoto(false);
+      setDraftFilter('Original');
+      setDraftCrop({ x: 0, y: 0, width: 1, height: 1 });
+      setDraftPreview('');
       setDraft(asset);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not select media.');
+      if (mounted.current)
+        setError(e instanceof Error ? e.message : 'Could not select media.');
     } finally {
       locking.current = false;
     }
@@ -164,38 +217,108 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
     }
   }, [openPicker, onPickerOpened]);
   const save = async () => {
-    if (locking.current || (!draft && !active)) return;
+    if (locking.current || editorBusyRef.current || editorBusy || cropMode || (!draft && !active)) return;
     locking.current = true;
     setBusy(true);
     setError('');
     try {
       if (draft) {
         setPercent(null);
-        await publishStory(owner, draft, area || undefined, setPercent);
+        await publishStory(owner, draft, area || undefined, setPercent, {
+          filter: draftFilter,
+          crop: draftCrop,
+        });
       } else if (active?.author_id === owner && confirm)
         await deleteStory(active.id);
+      if (!mounted.current) return;
       setDraft(undefined);
       setActive(undefined);
       setConfirm(false);
       setArea('');
       await reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Please try again.');
+      if (mounted.current)
+        setError(e instanceof Error ? e.message : 'Please try again.');
     } finally {
       locking.current = false;
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   };
   const authors = new Map<string, Story>();
   for (const story of stories)
     if (!authors.has(story.author_id)) authors.set(story.author_id, story);
-  const next = active
-    ? stories[stories.findIndex(s => s.id === active.id) + 1]
-    : undefined;
-  const source = draft?.uri || url;
+  const authorStories = useMemo(
+    () => (active ? stories.filter(s => s.author_id === active.author_id) : []),
+    [active, stories],
+  );
+  const activeAuthorIndex = active
+    ? authorStories.findIndex(s => s.id === active.id)
+    : -1;
+  const prev = activeAuthorIndex > 0 ? authorStories[activeAuthorIndex - 1] : undefined;
+  const next = activeAuthorIndex >= 0 ? authorStories[activeAuthorIndex + 1] : undefined;
+  const source = draft ? draftPreview || draft.uri : url;
   const isVideo = draft
     ? draft.type?.startsWith('video/')
     : active?.kind === 'video';
+  const storyPaused = paused || busy || confirm || showViewers;
+
+  useEffect(() => {
+    if (draft || !active || !url || error || storyPaused || !focused) return;
+    if (!isVideo && !imageLoaded) return;
+    const durationMs = isVideo ? (active.duration_seconds ?? 15) * 1000 : 5000;
+    const stepMs = 50;
+    const timer = setInterval(() => {
+      setProgress(p => {
+        const nextProgress = p + stepMs / durationMs;
+        if (nextProgress >= 1) {
+          clearInterval(timer);
+          if (!isVideo && !locking.current) {
+            if (next) void open(next);
+            else close();
+          }
+          return 1;
+        }
+        return nextProgress;
+      });
+    }, stepMs);
+    return () => clearInterval(timer);
+  }, [active, close, draft, error, focused, imageLoaded, isVideo, next, open, storyPaused, url]);
+
+  const handleEditDraftPhoto = useCallback(
+    async (filter: PostPhotoFilter, crop: CropRegion): Promise<boolean> => {
+      const targetUri = draft?.uri;
+      if (!targetUri) return false;
+      editorBusyRef.current = true;
+      setEditorBusy(true);
+      try {
+        const uri: string = await NativeModules.OutingPostMedia.edit(
+          targetUri,
+          photoFilterMatrix(filter),
+          crop.x,
+          crop.y,
+          crop.width,
+          crop.height,
+          false,
+        );
+        if (!mounted.current || draftUriRef.current !== targetUri) {
+          NativeModules.OutingPostMedia.discard(uri);
+          return false;
+        }
+        setDraftFilter(filter);
+        setDraftCrop(crop);
+        setDraftPreview(uri);
+        return true;
+      } catch {
+        if (mounted.current && draftUriRef.current === targetUri)
+          setError('Could not edit this photo.');
+        return false;
+      } finally {
+        editorBusyRef.current = false;
+        if (mounted.current) setEditorBusy(false);
+      }
+    },
+    [draft?.uri],
+  );
   return (
     <View style={{ marginBottom: 18 }}>
       <Syne size={18} style={{ color: t.text, marginBottom: 10 }}>
@@ -279,10 +402,50 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
       >
         <SafeAreaProvider style={{ backgroundColor: t.bg }}>
           <SafeAreaView style={[styles.viewer, { backgroundColor: t.bg }]}>
+            {!draft && authorStories.length > 0 && (
+              <View style={styles.progressRow} accessibilityLabel="Story progress">
+                {authorStories.map((s, i) => {
+                  const pct =
+                    i < activeAuthorIndex
+                      ? 1
+                      : i === activeAuthorIndex
+                      ? progress
+                      : 0;
+                  return (
+                    <View
+                      key={s.id}
+                      style={[styles.progressTrack, { backgroundColor: t.border }]}
+                    >
+                      <View
+                        style={[
+                          styles.progressFill,
+                          {
+                            backgroundColor: t.text,
+                            width: `${Math.round(pct * 100)}%`,
+                          },
+                        ]}
+                      />
+                    </View>
+                  );
+                })}
+              </View>
+            )}
             <View style={styles.bar}>
               <Syne size={18} style={{ color: t.text, flex: 1 }}>
                 {draft ? 'New story' : active?.author_name}
               </Syne>
+              {draft && !isVideo && !!draft.uri && (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setEditingPhoto(v => !v)}
+                  disabled={busy || cropMode}
+                  style={styles.action}
+                >
+                  <Sans size={14} color={t.text}>
+                    {editingPhoto ? 'Done editing' : 'Edit'}
+                  </Sans>
+                </Pressable>
+              )}
               <Pressable
                 accessibilityRole="button"
                 onPress={close}
@@ -301,7 +464,22 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
                 backgroundColor: t.surface,
               }}
             >
-              {source && overlayOpen && focused ? (
+              {draft && !isVideo && editingPhoto && draft.uri ? (
+                <PostPhotoEditor
+                  source={draft.uri}
+                  preview={draftPreview || draft.uri}
+                  aspect={
+                    draft.width && draft.height
+                      ? draft.width / draft.height
+                      : 0.75
+                  }
+                  filter={draftFilter}
+                  crop={draftCrop}
+                  busy={editorBusy}
+                  onCropModeChange={setCropMode}
+                  onEdit={handleEditDraftPhoto}
+                />
+              ) : source && overlayOpen && focused ? (
                 isVideo ? (
                   <>
                     <BoundedVideo
@@ -310,7 +488,7 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
                       resizeMode="contain"
                       controls={false}
                       muted={muted}
-                      paused={paused || busy || confirm}
+                      paused={storyPaused}
                       repeat={!!draft}
                       onEnd={() => {
                         if (!draft && !locking.current && !confirm)
@@ -319,6 +497,47 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
                       style={StyleSheet.absoluteFill}
                       onError={() => setError('Could not play this video.')}
                     />
+                    {!draft && (
+                      <View pointerEvents="box-none" style={styles.tapZones}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Previous story"
+                          style={styles.tapLeft}
+                          onLongPress={() => {
+                            longPressed.current = true;
+                            setPaused(true);
+                          }}
+                          onPressOut={() => {
+                            if (longPressed.current) {
+                              longPressed.current = false;
+                              setPaused(false);
+                            }
+                          }}
+                          onPress={() => {
+                            if (prev) void open(prev);
+                          }}
+                        />
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Next story"
+                          style={styles.tapRight}
+                          onLongPress={() => {
+                            longPressed.current = true;
+                            setPaused(true);
+                          }}
+                          onPressOut={() => {
+                            if (longPressed.current) {
+                              longPressed.current = false;
+                              setPaused(false);
+                            }
+                          }}
+                          onPress={() => {
+                            if (next) void open(next);
+                            else close();
+                          }}
+                        />
+                      </View>
+                    )}
                     <View pointerEvents="box-none" style={styles.videoActions}>
                       <Pressable
                         accessibilityRole="button"
@@ -351,13 +570,57 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
                     </View>
                   </>
                 ) : (
-                  <Image
-                    resizeMethod="resize"
-                    source={{ uri: source }}
-                    resizeMode="contain"
-                    style={StyleSheet.absoluteFill}
-                    onError={() => setError('Could not open this photo.')}
-                  />
+                  <>
+                    <Image
+                      resizeMethod="resize"
+                      source={{ uri: source }}
+                      resizeMode="contain"
+                      style={StyleSheet.absoluteFill}
+                      onLoad={() => setImageLoaded(true)}
+                      onError={() => setError('Could not open this photo.')}
+                    />
+                    {!draft && (
+                      <View pointerEvents="box-none" style={styles.tapZones}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Previous story"
+                          style={styles.tapLeft}
+                          onLongPress={() => {
+                            longPressed.current = true;
+                            setPaused(true);
+                          }}
+                          onPressOut={() => {
+                            if (longPressed.current) {
+                              longPressed.current = false;
+                              setPaused(false);
+                            }
+                          }}
+                          onPress={() => {
+                            if (prev) void open(prev);
+                          }}
+                        />
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Next story"
+                          style={styles.tapRight}
+                          onLongPress={() => {
+                            longPressed.current = true;
+                            setPaused(true);
+                          }}
+                          onPressOut={() => {
+                            if (longPressed.current) {
+                              longPressed.current = false;
+                              setPaused(false);
+                            }
+                          }}
+                          onPress={() => {
+                            if (next) void open(next);
+                            else close();
+                          }}
+                        />
+                      </View>
+                    )}
+                  </>
                 )
               ) : (
                 !error && <LoadingPlaceholder compact label="Loading story" />
@@ -396,7 +659,7 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
                   <Pressable
                     accessibilityRole="button"
                     onPress={() => void save()}
-                    disabled={busy}
+                    disabled={busy || editorBusy || cropMode}
                     style={[styles.action, { backgroundColor: t.invBg }]}
                   >
                     <Sans size={14} color={t.inv}>
@@ -413,20 +676,34 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
               ) : (
                 <>
                   {active?.author_id === owner && (
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={busy}
-                      style={styles.action}
-                      onPress={() => (confirm ? void save() : setConfirm(true))}
-                    >
-                      <Sans size={14} color={t.danger}>
-                        {busy
-                          ? 'Deleting…'
-                          : confirm
-                          ? 'Confirm delete'
-                          : 'Delete'}
-                      </Sans>
-                    </Pressable>
+                    <>
+                      {viewerReceiptsEnabled && (
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={busy}
+                          style={styles.action}
+                          onPress={() => setShowViewers(v => !v)}
+                        >
+                          <Sans size={14} color={t.text}>
+                            {viewerCount} {viewerCount === 1 ? 'viewer' : 'viewers'}
+                          </Sans>
+                        </Pressable>
+                      )}
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={busy}
+                        style={styles.action}
+                        onPress={() => (confirm ? void save() : setConfirm(true))}
+                      >
+                        <Sans size={14} color={t.danger}>
+                          {busy
+                            ? 'Deleting…'
+                            : confirm
+                            ? 'Confirm delete'
+                            : 'Delete'}
+                        </Sans>
+                      </Pressable>
+                    </>
                   )}
                   <View style={{ flex: 1 }} />
                   <Pressable
@@ -442,6 +719,71 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
                 </>
               )}
             </View>
+            {viewerReceiptsEnabled && showViewers && !draft && active?.author_id === owner && (
+              <View style={[styles.viewerSheet, { backgroundColor: t.surface, borderTopColor: t.border }]}>
+                <View style={[styles.bar, { paddingHorizontal: 0, paddingTop: 0 }]}>
+                  <Syne size={16} style={{ color: t.text, flex: 1 }}>
+                    Viewers ({viewerCount})
+                  </Syne>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setShowViewers(false)}
+                    style={styles.action}
+                  >
+                    <Sans size={13} color={t.text}>
+                      Close
+                    </Sans>
+                  </Pressable>
+                </View>
+                <ScrollView style={{ maxHeight: 180 }}>
+                  {viewerError ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      <Sans size={13} color={t.danger} style={{ flex: 1 }}>
+                        {viewerError}
+                      </Sans>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => void reloadViewers()}
+                        style={styles.action}
+                      >
+                        <Sans size={13} color={t.text}>
+                          Retry
+                        </Sans>
+                      </Pressable>
+                    </View>
+                  ) : viewers.length === 0 ? (
+                    <Sans size={13} color={t.textMute}>
+                      No viewers yet.
+                    </Sans>
+                  ) : (
+                    viewers.map(v => (
+                      <View key={v.viewer_id} style={styles.viewerRow}>
+                        {v.avatar_url ? (
+                          <Image
+                            source={{ uri: v.avatar_url }}
+                            style={styles.viewerAvatar}
+                          />
+                        ) : (
+                          <View
+                            style={[
+                              styles.viewerAvatar,
+                              { backgroundColor: t.surfaceHigh, alignItems: 'center', justifyContent: 'center' },
+                            ]}
+                          >
+                            <Sans size={12} color={t.text}>
+                              {v.viewer_name.slice(0, 2).toUpperCase()}
+                            </Sans>
+                          </View>
+                        )}
+                        <Sans size={14} color={t.text} style={{ flex: 1 }}>
+                          {v.viewer_name}
+                        </Sans>
+                      </View>
+                    ))
+                  )}
+                </ScrollView>
+              </View>
+            )}
           </SafeAreaView>
         </SafeAreaProvider>
       </Modal>
@@ -461,6 +803,47 @@ const styles = StyleSheet.create({
   },
   avatar: { width: 48, height: 48, borderRadius: 24 },
   viewer: { flex: 1 },
+  progressRow: {
+    flexDirection: 'row',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+  },
+  progressTrack: {
+    flex: 1,
+    height: 3,
+    borderRadius: 1.5,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 1.5,
+  },
+  tapZones: {
+    ...StyleSheet.absoluteFillObject,
+    flexDirection: 'row',
+  },
+  tapLeft: {
+    flex: 0.35,
+  },
+  tapRight: {
+    flex: 0.65,
+  },
+  viewerSheet: {
+    borderTopWidth: 1,
+    padding: 12,
+  },
+  viewerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 6,
+  },
+  viewerAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+  },
   videoActions: {
     position: 'absolute',
     bottom: 12,

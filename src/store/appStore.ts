@@ -1,3 +1,4 @@
+import { updateCachedSavedPost } from '../features/feed/savedPosts.ts';
 import {
   sendChatMessageWithFallback,
   getOrCreateDirectConversationWithFallback,
@@ -422,9 +423,9 @@ interface AppState {
   toggleSavedPost: (postId: number) => boolean;
   isPostSaved: (postId: number) => boolean;
   createPost: (post: Post) => Promise<boolean>;
-  updatePost: (postId: number, text: string) => Promise<{ error: string | null }>;
-  deletePost: (postId: number) => Promise<boolean>;
-  likePost: (postId: number) => boolean;
+  updatePost: (postId: number, text: string, fallbackPost?: Post) => Promise<{ error: string | null }>;
+  deletePost: (postId: number, fallbackPost?: Post) => Promise<boolean>;
+  likePost: (postId: number, currentlyLiked?: boolean) => boolean;
   addComment: (postId: number, text: string, replyToCommentId: number | null) => Promise<boolean>;
   fetchPostComments: (postId: number) => Promise<void>;
   toggleCommentVote: (commentId: number, direction: 1 | -1) => void;
@@ -441,7 +442,7 @@ interface AppState {
   getMyPendingOutings: () => Outing[];
   getMyHostedOutings: () => Outing[];
   getMyPastOutings: () => Outing[];
-  fetchFeed: (lat?: number, lng?: number, options?: { force?: boolean }) => Promise<void>;
+  fetchFeed: (lat?: number, lng?: number, options?: { force?: boolean }) => Promise<boolean>;
   fetchNearbyOutings: (lat: number, lng: number, radius_m?: number, options?: { force?: boolean }) => Promise<void>;
   signUpWithEmailPassword: (payload: { firstName: string; lastName: string; email: string; password: string; mobile: string }) => Promise<AuthResult & { signedIn?: boolean }>;
   signInWithEmailPassword: (email: string, password: string) => Promise<AuthResult>;
@@ -744,7 +745,8 @@ let lastBackendSyncAt = 0;
 const MIN_SYNC_INTERVAL_MS = 8000;
 let backendSyncTrailingTimer: ReturnType<typeof setTimeout> | null = null;
 let backendSyncPending = false;
-let feedFetchInFlight: Promise<void> | null = null;
+let feedFetchInFlight: { key: string; result: Promise<boolean> } | null = null;
+let feedRequestSequence = 0;
 let lastFeedFetchAt = 0;
 let lastFeedFetchKey = '';
 const MIN_FEED_FETCH_INTERVAL_MS = 15000;
@@ -2506,24 +2508,53 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     }
   },
 
-  updatePost: async (postId, text) => {
+  updatePost: async (postId, text, fallbackPost) => {
     const state = get();
+    const revision = accountRevision;
     const trimmed = text.trim();
-    const post = state.posts.find((item) => item.id === postId);
-    if (!post) return { error: 'Post not found.' };
-    if (!trimmed && !post.mediaUrl) return { error: 'Post text cannot be empty.' };
-    if (trimmed.length > 500 && trimmed.length > post.text.length) return { error: 'Keep the caption under 500 characters.' };
-
     const sessionUserId = state.session?.user?.id as string | undefined;
+    const existingInStore = state.posts.find((item) => item.id === postId);
+    let postMeta: { id: number; authorUserId?: string; user?: string; text: string; mediaUrl?: string } | undefined =
+      existingInStore ?? (fallbackPost?.id === postId ? fallbackPost : undefined);
+
+    if (!postMeta && sessionUserId) {
+      try {
+        const { data, error } = await withAuthRetry(() => supabase
+          .from('posts')
+          .select('id, user_id, text, media_url')
+          .eq('id', postId)
+          .maybeSingle());
+        if (error) throw error;
+        if (data?.id) {
+          postMeta = {
+            id: data.id,
+            authorUserId: data.user_id,
+            text: data.text || '',
+            mediaUrl: normalizeMediaUrl(data.media_url),
+          };
+        }
+      } catch {
+        return { error: 'Could not load the post. Please retry.' };
+      }
+    }
+
+    if (revision !== accountRevision || get().session?.user?.id !== sessionUserId) return { error: 'Account changed.' };
+    if (!postMeta) return { error: 'Post not found.' };
+    if (!trimmed && !postMeta.mediaUrl) return { error: 'Post text cannot be empty.' };
+    if (trimmed.length > 500 && trimmed.length > postMeta.text.length) return { error: 'Keep the caption under 500 characters.' };
+
     const isOwner = sessionUserId
-      ? post.authorUserId === sessionUserId
-      : post.user === 'You';
+      ? postMeta.authorUserId === sessionUserId
+      : postMeta.user === 'You';
     if (!isOwner) return { error: 'Only the author can edit this post.' };
 
-    const previousText = post.text;
-    set({
-      posts: state.posts.map((item) => (item.id === postId ? { ...item, text: trimmed } : item)),
-    });
+    const previousText = postMeta.text;
+    if (existingInStore) {
+      set({
+        posts: state.posts.map((item) => (item.id === postId ? { ...item, text: trimmed } : item)),
+      });
+    }
+    updateCachedSavedPost(postId, trimmed);
     if (!sessionUserId) return { error: null };
 
     try {
@@ -2536,20 +2567,25 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         .maybeSingle());
       if (error) throw error;
       if (!data?.id) throw new Error('Post update did not persist on server.');
+      if (revision === accountRevision && get().session?.user?.id === sessionUserId) updateCachedSavedPost(postId, trimmed);
       return { error: null };
     } catch (error: any) {
+      if (revision !== accountRevision || get().session?.user?.id !== sessionUserId) return { error: 'Account changed.' };
       console.warn('updatePost backend sync failed:', error);
-      set((prev) => ({
-        posts: prev.posts.map((item) => (item.id === postId ? { ...item, text: previousText } : item)),
-      }));
+      if (existingInStore) {
+        set((prev) => ({
+          posts: prev.posts.map((item) => (item.id === postId ? { ...item, text: previousText } : item)),
+        }));
+      }
+      updateCachedSavedPost(postId, previousText);
       return { error: error?.message || 'Unable to save post right now.' };
     }
   },
 
-  deletePost: async (postId) => {
+  deletePost: async (postId, fallbackPost) => {
     const state = get();
     const uid = state.session?.user?.id;
-    const post = state.posts.find(item => item.id === postId);
+    const post = state.posts.find(item => item.id === postId) ?? (uid && fallbackPost?.id === postId ? fallbackPost : undefined);
     if (!Number.isSafeInteger(postId) || postId <= 0 || !post || (uid ? post.authorUserId !== uid : post.user !== 'You')) return false;
     if (uid) {
       try {
@@ -2568,10 +2604,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     return true;
   },
 
-  likePost: (postId) => {
+  likePost: (postId, currentlyLiked) => {
     const state = get();
     const sessionUserId = state.session?.user?.id as string | undefined;
-    const isLiked = !!state.likedPosts[postId];
+    const isLiked = state.likedPosts[postId] ?? currentlyLiked ?? state.posts.find(post => post.id === postId)?.likedByUser ?? false;
     if (sessionUserId) {
       if (!isLiked) {
         void (async () => {
@@ -2857,19 +2893,18 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       }
     }
     const sessionUserId = get().session?.user?.id;
-    if (!sessionUserId) return;
+    if (!sessionUserId) return false;
     const force = !!options?.force;
     const key = `${sessionUserId}:${lat ?? 'na'}:${lng ?? 'na'}`;
     const now = Date.now();
-    if (feedFetchInFlight) {
-      await feedFetchInFlight;
-      return;
-    }
-    if (!force && key === lastFeedFetchKey && now - lastFeedFetchAt < MIN_FEED_FETCH_INTERVAL_MS && get().posts.length > 0) {
-      return;
+    if (!force && feedFetchInFlight?.key === key) return feedFetchInFlight.result;
+    if (!feedFetchInFlight && !force && key === lastFeedFetchKey && now - lastFeedFetchAt < MIN_FEED_FETCH_INTERVAL_MS && get().posts.length > 0) {
+      return true;
     }
 
     const revision = accountRevision;
+    const sequence = ++feedRequestSequence;
+    const isCurrent = () => sequence === feedRequestSequence && revision === accountRevision && get().session?.user?.id === sessionUserId;
     const request = (async () => {
       let { data, error } = await withAuthRetry(() => supabase.rpc('get_feed_v1', {
         p_user_id: sessionUserId,
@@ -2877,6 +2912,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         p_lng: lng ?? null,
         p_radius_m: 20000,
       }));
+      if (!isCurrent()) return false;
       if (error && (error as any).code === 'PGRST202') {
         const fallback = await supabase.rpc('get_feed', {
           p_user_id: sessionUserId,
@@ -2888,10 +2924,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         error = fallback.error as any;
       }
 
-      if (revision !== accountRevision) return;
-      if (error) {
+      if (!isCurrent()) return false;
+      if (error || !Array.isArray(data)) {
         console.error('Error fetching feed:', error);
-        return;
+        return false;
       }
 
       if (data) {
@@ -2927,13 +2963,17 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       }
       lastFeedFetchKey = key;
       lastFeedFetchAt = Date.now();
-    })();
+      return true;
+    })().catch(error => {
+      console.error('Error fetching feed:', error);
+      return false;
+    });
 
-    feedFetchInFlight = request;
+    feedFetchInFlight = {key, result: request};
     try {
-      await request;
+      return await request;
     } finally {
-      if (feedFetchInFlight === request) feedFetchInFlight = null;
+      if (feedFetchInFlight?.result === request) feedFetchInFlight = null;
     }
   },
 

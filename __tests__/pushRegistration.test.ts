@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NativeModules } from 'react-native';
 import { supabase } from '../src/lib/supabaseClient.ts';
 import { useAppStore } from '../src/store/appStore.ts';
-import { checkDeviceEnrollment, refreshPushRegistration, setPushEnabled } from '../src/features/notifications/pushRegistration.ts';
+import { checkDeviceEnrollment, refreshPushRegistration, signOutDevice, setPushEnabled } from '../src/features/notifications/pushRegistration.ts';
 
 jest.mock('react-native', () => ({
   Platform: { OS: 'android' }, NativeModules: { OutingPush: { getInstallId: jest.fn(), getRegistration: jest.fn() } },
@@ -57,4 +57,32 @@ it('does not save enrollment on failure or after switching accounts', async () =
   (useAppStore.getState as jest.Mock).mockReturnValue({ session: { user: { id: 'someone-else' } } });
   await expect(setPushEnabled('owner', true)).rejects.toThrow('Sign in again');
   expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+});
+
+it('keeps the account signed in when detaching its push token fails', async () => {
+  const signOut = jest.fn();
+  (useAppStore.getState as jest.Mock).mockReturnValue({session:{user:{id:'owner'}}, signOut});
+  (AsyncStorage.getItem as jest.Mock).mockResolvedValue('true');
+  (supabase.rpc as jest.Mock).mockResolvedValueOnce({error: new Error('offline')});
+  await expect(signOutDevice('owner')).rejects.toThrow('device registration');
+  expect(signOut).not.toHaveBeenCalled();
+});
+
+it('restores the device token if logout fails and preserves the saved enrollment choice', async () => {
+  const signOut = jest.fn().mockResolvedValue({error:'could not sign out'});
+  (useAppStore.getState as jest.Mock).mockReturnValue({session:{user:{id:'owner'}}, signOut});
+  (AsyncStorage.getItem as jest.Mock).mockResolvedValue('true');
+  await expect(signOutDevice('owner')).rejects.toThrow('could not sign out');
+  expect((supabase.rpc as jest.Mock).mock.calls.map(c => c[1].p_token)).toEqual([null, 'token-a']);
+  expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+});
+
+it('keeps the sign-out error and retries registration on refresh if restoration fails', async () => {
+  const signOut = jest.fn().mockResolvedValue({error:'could not sign out'});
+  (useAppStore.getState as jest.Mock).mockReturnValue({session:{user:{id:'owner'}}, signOut});
+  (AsyncStorage.getItem as jest.Mock).mockResolvedValue('true');
+  (supabase.rpc as jest.Mock).mockResolvedValueOnce({error:null}).mockResolvedValueOnce({error:new Error('offline')});
+  await expect(signOutDevice('owner')).rejects.toThrow('could not sign out');
+  await refreshPushRegistration('owner');
+  expect((supabase.rpc as jest.Mock).mock.calls.map(c => c[1].p_token)).toEqual([null, 'token-a', 'token-a']);
 });

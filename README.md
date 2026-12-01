@@ -1,103 +1,54 @@
-# Outing (`outing-rn`)
+# Outing
 
-A social outings, community feed, and realtime chat mobile application built with **React Native**, **Supabase**, **Cloudflare R2**, and **Vercel** deep-link/binary distribution.
+Outing is a React Native app for finding nearby activities and organizing them with other people. Members can host or join outings, share posts and stories, and keep in touch through direct and group chat. [Download the Android app](https://getouting.vercel.app/download).
 
----
+## Run on Android
 
-## High-Level Architecture
+Use Node.js 22.11 or later, pnpm 10.25.0, and an Android development environment with a connected device or emulator. From the repository root, install the dependencies and start Metro.
 
-```mermaid
-flowchart TD
-  Client["React Native App (0.84.1 / React 19 / TS 5.8)"]
-  Store["Zustand Store + AsyncStorage (src/store/appStore.ts)"]
-  Nav["React Navigation (5 Tabs + Stack Screens)"]
-  SupaAuth["Supabase Auth (JWT / auth.uid)"]
-  SupaDB["Supabase Postgres 17 + PostGIS (RLS + *_v1/*_v2/*_v3 RPCs)"]
-  SupaEdge["Supabase Edge Functions (generate-upload-url, chat-media, story-media, dispatch-push, keepalive)"]
-  SupaRT["Supabase Realtime"]
-  R2["Cloudflare R2 (Media Storage)"]
-  Trigger["Trigger.dev (trigger/jobs.ts)"]
-  Vercel["Vercel Share Site (getouting.vercel.app)"]
-  Cinder["GitHub Releases (root-Manas/cinder-4821)"]
-
-  Client --> Nav
-  Client --> Store
-  Client --> SupaAuth
-  Client --> SupaDB
-  Client --> SupaRT
-  Client --> SupaEdge
-  SupaEdge --> R2
-  SupaDB --> Trigger
-  Vercel -->|"302 /download & /android-version.json"| Cinder
-  Vercel -->|"outing://share/* & .well-known/*"| Client
+```powershell
+pnpm install --frozen-lockfile
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
----
+For a new checkout, set the mobile Supabase URL and anonymous key in the local environment file. Keep signing credentials and server keys outside the mobile configuration. [.env.example](.env.example)
 
-## App Design & Core Flows
-
-### Navigation ([src/app/AppNavigator.tsx](src/app/AppNavigator.tsx))
-- **Startup & Auth Gate** ([App.tsx](App.tsx), [src/features/auth/appSession.ts](src/features/auth/appSession.ts)): Waits for Zustand `AsyncStorage` hydration (with `safeStorage` in-memory fallback), listens to Supabase `onAuthStateChange`, restores session, flushes pending uploads, and refreshes notifications/relationships.
-- **5 Bottom Tabs**:
-  - `OutingsTab` ([OutingsScreen.tsx](src/pages/outings/OutingsScreen.tsx)) — Discover nearby/public outings, filter by activity/date, and create outings.
-  - `FeedTab` ([FeedScreen.tsx](src/pages/feed/FeedScreen.tsx)) — Ranked/personalized community feed, likes, comments, saved posts, and media composer.
-  - `SearchTab` ([SearchOverlayScreen.tsx](src/pages/search/SearchOverlayScreen.tsx)) — People, group, and outing discovery respecting privacy settings.
-  - `ChatTab` ([ChatScreen.tsx](src/pages/chat/ChatScreen.tsx), [ChatListScreen.tsx](src/pages/chat/ChatListScreen.tsx)) — Direct and group conversations.
-  - `MeTab` ([MeScreen.tsx](src/pages/profile/MeScreen.tsx)) — Member profile, activities, and settings.
-- **Stack Routes**: `CreateOuting`, `CreateChatGroup`, `OutingDetails`, `GroupDetails`, `PostDetails`, `UserDetails`, `Notifications`, `MyOutings`, `EditProfile`, `SearchOverlay`.
-
-### UI/UX & Client State
-- **Theming** uses light and dark [tokens](src/theme/tokens.ts), a shared [theme context](src/theme/ThemeContext.tsx), and bundled [Syne and DM Sans fonts](assets/fonts).
-- **Primitives** ([src/components/](src/components/)): `NeoCard`, `NeoBtn`, `NeoInput`, `Header`, `Tags`, `SLabel`, `ErrorBoundary`, `ErrorToast`, `PermissionGate`.
-- **Request Efficiency** ([src/lib/supabaseRequest.ts](src/lib/supabaseRequest.ts)): Single-shot `get_bootstrap_state_v1` RPC on startup, optimistic Zustand updates with a throttled bootstrap refresh, and `withAuthRetry` / `ensureValidSession` token handling.
-
----
-
-## Backend & Database Architecture (Supabase)
-
-- **Postgres 17 + PostGIS** (`ap-south-1`, `ACTIVE_HEALTHY`):
-  - **`public` schema** (19 app tables, all with RLS enabled): `profiles`, `activities`, `user_activities`, `groups`, `group_members`, `outings`, `outing_attendees`, `posts`, `post_likes`, `post_comments`, `conversations`, `conversation_participants`, `messages`, `message_read_receipts`, `follows`, `blocks`, `user_notifications`, `user_devices`, `user_settings`.
-  - **`outing_access_private` schema**: `activity_affinity`, `onboarding_completions`, `recommendation_members`, `saved_posts` (RLS enabled).
-  - **`outing_chat_private` schema**: `group_photos`, `live_delivery_config`, `live_delivery_queue`, `message_key` (per-installation encryption keys), `push_deliveries`, `stories`.
-- **Security & Contracts** ([docs/API_REFERENCE.md](docs/API_REFERENCE.md)):
-  - All user-scoped tables enforce RLS; server-side authorization derives identity from `auth.uid()` rather than client-supplied IDs.
-  - PII (`email`, `phone`) is excluded from URL paths/queries and default bootstrap payloads.
-  - Versioned RPCs (`*_v1`, `*_v2`, `*_v3`) handle bootstrap, feed ranking, discovery, outing creation/attendance, encrypted chat messaging, and social actions.
-- **Edge Functions** (`supabase/functions/`):
-  - `generate-upload-url` — Issues pre-signed Cloudflare R2 PUT URLs (`posts`, `avatars`, `verification`).
-  - `chat-media` & `story-media` — Private media access for chat attachments and stories.
-  - `dispatch-push` — Push notification delivery.
-  - `keepalive` — Database keepalive check.
-
----
-
-## Media, Web Deep Links & Release Distribution
-
-- **Media Storage**: Direct client PUT uploads to **Cloudflare R2** via pre-signed URLs from `generate-upload-url` ([src/features/media/uploadService.ts](src/features/media/uploadService.ts)).
-- **Background Jobs**: Trigger.dev tasks in [trigger/jobs.ts](trigger/jobs.ts).
-- **Web & Deep Links** (`../outing-complete/share-site` on Vercel -> `https://getouting.vercel.app`):
-  - `/s/{post,outing,group,profile,invite}` serves OG/Twitter preview pages with `outing://share/...` deep links.
-  - `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` handle Android/iOS universal link verification.
-  - `/download` and `/android-version.json` resolve the latest stable `vX.Y.Z` release (`cinder-4821-X.Y.Z.apk`) from `https://github.com/root-Manas/cinder-4821`.
-- **Environments & CI/CD** ([docs/ENVIRONMENT_STRATEGY.md](docs/ENVIRONMENT_STRATEGY.md)):
-  - `dev` -> `staging` -> `main` (production) with isolated Supabase projects, R2 buckets, and EAS profiles (`eas.json`).
-  - Android production candidates use the manual [signing workflow](.github/workflows/sign-android.yml). See the [Android release guide](docs/ANDROID_RELEASE.md).
-
----
-
-## Local Development & Quality Gates
-
-```bash
-# Install dependencies
-pnpm install
-
-# Run TypeScript, ESLint, and Jest unit tests
-pnpm run typecheck && pnpm run lint && pnpm test -- --watchAll=false
-
-# Run Metro / Android / iOS
+```powershell
 pnpm start
-pnpm run android
-pnpm run ios
 ```
 
-> **Note**: Never run `pnpm run seed:test-data:flush`, `supabase db reset`, or remote `supabase db push` against staging/production without explicit confirmation. See [docs/README.md](docs/README.md) for the full documentation index.
+In a second terminal, run `pnpm run android:device` to build and launch the debug app for the connected device. The signed release includes its JavaScript bundle and runs independently of Metro.
+
+## Find the code
+
+| Area | Entry points |
+| --- | --- |
+| Outings | Discover by activity or date, create an outing, manage access and view the roster. [Outing screens](src/pages/outings) |
+| Feed | Browse the ranked feed, open comments, edit saved posts, and publish posts or stories. [Feed screens](src/pages/feed) · [Feed data](src/features/feed) |
+| Discovery and chat | Find people and activities, invite contacts, and exchange direct or group messages. [Search](src/pages/search) · [Chat](src/pages/chat) |
+| Profile | View posts and edit a profile. Account settings contain credential and privacy controls. Device preferences contain appearance and notification settings. [Profile screens](src/pages/profile) |
+| Backend and web | Supabase handles authentication, database functions and access policies. Edge Functions handle media access and push delivery. The Vercel site serves share links and the Android download. [Database migrations](supabase/migrations) · [Edge Functions](supabase/functions) · [Share site](share-site) |
+
+## Verify changes
+
+Run these from the repository root. Jest exercises the mobile code with mocked platform services. SQL regression tests run separately against a local Supabase database.
+
+```powershell
+pnpm run typecheck
+pnpm run lint
+pnpm exec jest --runInBand
+```
+
+With Docker running and the local Supabase stack configured, run `pnpm exec supabase start`, then `pnpm exec supabase test db --local`. [SQL tests](supabase/tests)
+
+### PostGIS status
+
+Production uses PostGIS geography columns for profiles, groups, outings and posts. The compatibility migration prepares feed, nearby-outing and venue-pin functions to work after moving PostGIS to the `extensions` schema. As of December 1, 2026, the extension remains in `public` and the `spatial_ref_sys` advisor finding is open. [Compatibility migration](supabase/migrations/20261201000006_postgis_move_compatibility.sql)
+
+## Publish an Android update
+
+1. Set the three-part version in `package.json`, verify the changes, and merge the reviewed release commit into `main`.
+2. Build the unsigned production APK from that commit with `APP_ENV=production` and `OUTING_UNSIGNED_APK=1`. Attach it as `candidate.apk` to the private `candidate-vX.Y.Z` prerelease at that exact commit.
+3. Run the manual signing workflow on `main` with the candidate's lowercase SHA-256. The workflow checks the commit, version, application ID and candidate digest before signing. [Signing workflow](.github/workflows/sign-android.yml)
+4. Download the `signed-apk` artifact, verify its signing certificate against the previous trusted release, and publish the signed bytes as `cinder-4821-X.Y.Z.apk` under the stable `vX.Y.Z` tag in the Cinder distribution repository. [Cinder releases](https://github.com/root-Manas/cinder-4821/releases)
+5. Download the APK through the landing site and compare its SHA-256 with the signed artifact. The site resolves the latest stable release by tag and asset name. [Download handler](share-site/api/download.js)

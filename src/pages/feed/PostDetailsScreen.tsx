@@ -62,7 +62,7 @@ export function PostDetailsScreen({ route, navigation }: any) {
   const liked = !!likedPosts[post.id];
   const sortedComments = [...comments].sort((a, b) => a.createdAt - b.createdAt);
   const isOwnPost =
-    (!!session?.user?.id && post.authorUserId === session.user.id) || post.user === 'You';
+    session?.user?.id ? post.authorUserId === session.user.id : post.user === 'You';
 
   const openAuthor = () => {
     if (isOwnPost && session?.user.id) navigation.navigate('UserDetails', { userUid: session.user.id });
@@ -81,17 +81,18 @@ export function PostDetailsScreen({ route, navigation }: any) {
     const nextText = editDraft.trim();
     if (!nextText && !post.mediaUrl) { setEditError('Add a caption.'); return; }
     setEditBusy(true);
-    const result = await updatePost(post.id, nextText);
+    const result = await updatePost(post.id, nextText, post);
     setEditBusy(false);
     if (result.error) setEditError(result.error);
     else {
+      if (sharedPost?.id === post.id) navigation.setParams({ sharedPost: { ...sharedPost, text: nextText } });
       setEditVisible(false);
     }
   };
   const confirmDelete = async () => {
     if (editBusy) return;
     setEditBusy(true);
-    const removed = await deletePost(post.id);
+    const removed = await deletePost(post.id, post);
     setEditBusy(false);
     if (removed) { setEditVisible(false); navigation.goBack(); }
     else setEditError('Could not delete this post. Try again.');

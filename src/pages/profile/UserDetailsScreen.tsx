@@ -1,16 +1,19 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { View, ScrollView, Text, Pressable, Modal, Image } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, Pressable, Modal, ScrollView } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import { useTheme } from '../../theme/ThemeContext.tsx';
 import { Header } from '../../components/Header.tsx';
-import { Syne, Sans } from '../../components/Wordmark.tsx';
+import { Sans } from '../../components/Wordmark.tsx';
 import { NeoBtn } from '../../components/NeoBtn.tsx';
-import { ActTag } from '../../components/Tags.tsx';
+import { ProfileContent } from '../../components/profile/ProfileContent.tsx';
+import { ProfileIdentity } from '../../components/profile/ProfileIdentity.tsx';
 import { sp } from '../../theme/tokens.ts';
 
 import { CustomPrompt } from '../../components/CustomPrompt.tsx';
-import { stableUserIdFromUuid, useAppStore } from '../../store/appStore.ts';
+import { normalizeMediaUrl, stableUserIdFromUuid, useAppStore } from '../../store/appStore.ts';
 import { isUuid, navigateToChatThread } from '../../app/routeHelpers.ts';
 import { applySocialAction } from '../../features/people/socialService.ts';
+import { profileSummary, type ProfileSummary } from '../../features/profile/profileContent.ts';
 import { supabase } from '../../lib/supabaseClient.ts';
 
 interface RemoteProfile {
@@ -21,17 +24,19 @@ interface RemoteProfile {
   bio: string;
   avatarUrl: string;
   activities: string[];
+  summary: ProfileSummary | null;
 }
 
 const userPublicProfileInFlight = new Map<string, Promise<RemoteProfile | null>>();
 
 export function UserDetailsScreen({ navigation, route }: any) {
+  const focused = useIsFocused();
   const viewerUid = useAppStore((state) => state.session?.user?.id);
   const { userUid, userId } = route.params || {};
-  return <UserProfile key={JSON.stringify([viewerUid, userUid, userId])} navigation={navigation} route={route} viewerUid={viewerUid} />;
+  return <UserProfile key={JSON.stringify([viewerUid, userUid, userId])} navigation={navigation} route={route} viewerUid={viewerUid} focused={focused} />;
 }
 
-function UserProfile({ navigation, route, viewerUid }: any) {
+function UserProfile({ navigation, route, viewerUid, focused }: any) {
   const { t } = useTheme();
   const { userId, userUid } = route.params || {};
   const profile = useAppStore((s) => s.profile);
@@ -39,6 +44,8 @@ function UserProfile({ navigation, route, viewerUid }: any) {
   const [remoteProfile, setRemoteProfile] = useState<RemoteProfile | null>(null);
   const routeUid = isUuid(typeof userUid === 'string' ? userUid : null) ? userUid.trim() : '';
 
+  const resolvedUserId = routeUid ? stableUserIdFromUuid(routeUid) : (typeof userId === 'number' ? userId : currentUserId);
+  const blocked = useAppStore(s => s.blockedUsers.includes(resolvedUserId));
   const [loadingRemote, setLoadingRemote] = useState(!!routeUid && routeUid !== viewerUid);
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -46,7 +53,11 @@ function UserProfile({ navigation, route, viewerUid }: any) {
   useEffect(() => {
     let cancelled = false;
     const uid = routeUid;
-    if (!uid || uid === viewerUid) {
+    if (!focused) {
+      setLoadingRemote(true);
+      return;
+    }
+    if (blocked || !uid || uid === viewerUid) {
       setRemoteProfile(null);
       setLoadingRemote(false);
       return;
@@ -58,17 +69,25 @@ function UserProfile({ navigation, route, viewerUid }: any) {
       let request = userPublicProfileInFlight.get(cacheKey);
       if (!request) {
         request = (async () => {
-          const { data, error } = await supabase.rpc('get_user_profile_public_v1', { p_user_id: uid });
-          if (error) throw error;
-          if (!Array.isArray(data) || data.length === 0) return null;
-          const row = data[0] as any;
+          let summary: ProfileSummary | null = null;
+          let row;
+          try {
+            summary = await profileSummary(uid);
+            row = summary;
+          } catch (error) {
+            if ((error as {code?:string})?.code !== 'PGRST202') throw error;
+            const legacy = await supabase.rpc('get_user_profile_public_v1', {p_user_id:uid});
+            if (legacy.error) throw legacy.error;
+            row = Array.isArray(legacy.data) ? legacy.data[0] : null;
+          }
+          if (!row) return null;
           return {
-            id: uid,
+            id: uid, summary,
             name: row?.name || row?.username || 'Member',
-            username: row?.username || 'member',
+            username: row?.username || '',
             city: row?.city || '',
-            bio: row?.bio || 'No bio yet.',
-            avatarUrl: row?.avatar_url || '',
+            bio: row?.bio || '',
+            avatarUrl: normalizeMediaUrl(row.avatar_url),
             activities: Array.isArray(row?.activities) ? row.activities : [],
           } as RemoteProfile;
         })();
@@ -79,7 +98,7 @@ function UserProfile({ navigation, route, viewerUid }: any) {
         if (cancelled) return;
         setRemoteProfile(fetched);
       } catch {
-        if (!cancelled) setLoadFailed(true);
+        if (!cancelled) { setRemoteProfile(null); setLoadFailed(true); }
       } finally {
         if (userPublicProfileInFlight.get(cacheKey) === request) {
           userPublicProfileInFlight.delete(cacheKey);
@@ -90,32 +109,17 @@ function UserProfile({ navigation, route, viewerUid }: any) {
     return () => {
       cancelled = true;
     };
-  }, [routeUid, viewerUid, attempt]);
+  }, [focused, routeUid, viewerUid, attempt, blocked]);
 
   const derivedRemoteId = remoteProfile ? stableUserIdFromUuid(remoteProfile.id) : undefined;
-  const resolvedUserId = routeUid ? stableUserIdFromUuid(routeUid) : (typeof userId === 'number' ? userId : currentUserId);
   const isSelf = routeUid ? routeUid === viewerUid : resolvedUserId === currentUserId;
-  const user = isSelf
-    ? { id: currentUserId, name: profile.name || 'You', avatar: profile.initials || 'ME', activities: profile.activities || [], bio: profile.bio || 'This is you.', sessions: profile.sessions, skill: profile.skill, points: profile.points }
-    : remoteProfile
-      ? {
-          id: derivedRemoteId || resolvedUserId,
-          name: remoteProfile.name,
-          avatar: (remoteProfile.name || remoteProfile.username || 'U').slice(0, 2).toUpperCase(),
-          activities: remoteProfile.activities || [],
-          bio: remoteProfile.bio,
-          sessions: null,
-          skill: remoteProfile.city ? `Based in ${remoteProfile.city}` : 'Member',
-          points: null,
-        }
-      : { id: resolvedUserId, name: `Member ${String(resolvedUserId).slice(0, 4)}`, avatar: '👥', activities: [], bio: '', sessions: null, skill: 'Member', points: null };
-
-  const profileVisibility = useAppStore((s) => s.profileVisibility[user.id] || 'public');
+  const user = { id: isSelf ? currentUserId : derivedRemoteId || resolvedUserId,
+    name: isSelf ? profile.name || 'You' : remoteProfile?.name || 'Member',
+  };
   const canMessageUser = useAppStore((s) => s.canMessageUser);
   const followState = useAppStore(s => s.getFollowState(user.id));
-  const blocked = useAppStore(s => s.blockedUsers.includes(user.id));
   const [changing, setChanging] = useState(false);
-  const isFriend = useAppStore((s) => s.isFriend);
+  const [unblockFailed, setUnblockFailed] = useState(false);
   const muteUser = useAppStore((s) => s.muteUser);
 
   const canMessage = canMessageUser(user.id);
@@ -126,75 +130,31 @@ function UserProfile({ navigation, route, viewerUid }: any) {
     message: '',
   });
 
-  const relationshipLabel = useMemo(() => {
-    if (isFriend(user.id)) return 'Friend';
-    if (followState === 'following') return 'Following';
-    if (followState === 'requested') return 'Follow Requested';
-    return 'Not Connected';
-  }, [followState, isFriend, user.id]);
-
-  if (routeUid && !isSelf && !remoteProfile) {
+  if (routeUid && !isSelf && (blocked || (!loadingRemote && !remoteProfile))) {
     return (
       <View style={{ flex: 1, backgroundColor: t.bg }}>
         <Header back onBack={() => navigation.goBack()} title="Profile" />
         <View style={{ alignItems: 'center', padding: sp.lg, gap: sp.md }}>
-          <Sans size={14} color={t.textSub}>{loadingRemote ? 'Loading profile...' : loadFailed ? 'Could not load this profile.' : 'Profile unavailable.'}</Sans>
-          {loadFailed && !loadingRemote ? <NeoBtn small onPress={() => setAttempt((value) => value + 1)}>Retry</NeoBtn> : null}
+          <Sans size={14} color={t.textSub}>{blocked ? 'Profile unavailable.' : loadingRemote ? 'Loading profile...' : loadFailed ? 'Could not load this profile.' : 'Profile unavailable.'}</Sans>
+           {blocked && <NeoBtn small disabled={changing} onPress={async () => {
+            setChanging(true);
+            setUnblockFailed(false);
+            const saved = await applySocialAction(viewerUid, routeUid, 'unblock');
+            setChanging(false);
+            setUnblockFailed(!saved);
+          }}>Unblock</NeoBtn>}
+          {blocked && unblockFailed && <Sans color={t.danger}>Could not unblock this member. Try again.</Sans>}
+          {!blocked && loadFailed && !loadingRemote ? <NeoBtn small onPress={() => setAttempt((value) => value + 1)}>Retry</NeoBtn> : null}
         </View>
       </View>
     );
   }
 
-  return (
-    <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <Header
-        back
-        onBack={() => navigation.goBack()}
-        title="Profile"
-        right={!isSelf &&
-          <Pressable onPress={() => setMenuVisible(true)} style={{ padding: 8 }}>
-            <Text style={{ fontSize: 16, color: t.text }}>⋯</Text>
-          </Pressable>
-        }
-      />
-
-      <ScrollView contentContainerStyle={{ paddingBottom: 100 }}>
-        <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border, alignItems: 'center' }}>
-          <View style={{ width: 90, height: 90, borderRadius: 45, backgroundColor: t.surfaceHigh, borderWidth: 3, borderColor: t.border, alignItems: 'center', justifyContent: 'center', marginBottom: sp.md, shadowColor: t.shadow, shadowOffset: { width: 2, height: 2 }, shadowOpacity: 1, shadowRadius: 0, elevation: 2 }}>
-              {(remoteProfile?.avatarUrl || (isSelf && profile.avatarUrl)) ? (
-              <Image source={{ uri: remoteProfile?.avatarUrl || profile.avatarUrl }} style={{ width: '100%', height: '100%', borderRadius: 42 }} />
-            ) : <Syne size={32} style={{ color: t.text }}>{user.avatar}</Syne>}
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-            <Syne size={24} style={{ color: t.text }}>{user.name}</Syne>
-
-          </View>
-          <Sans size={14} color={t.textMute}>
-            {user.skill}
-          </Sans>
-          <View style={{ marginTop: 8, backgroundColor: profileVisibility === 'public' ? t.surface : t.text, paddingHorizontal: 8, paddingVertical: 4, borderWidth: 1, borderColor: profileVisibility === 'public' ? t.border : t.text }}>
-            <Sans size={10} weight="700" color={profileVisibility === 'public' ? t.textSub : t.bg}>
-              {profileVisibility === 'public' ? 'Public Account' : 'Private Account'}
-            </Sans>
-          </View>
-        </View>
-
-        <View style={{ flexDirection: 'row', paddingVertical: sp.md, borderBottomWidth: 1, borderBottomColor: t.border }}>
-          <View style={{ flex: 1, alignItems: 'center', borderRightWidth: 1, borderRightColor: t.border }}>
-            <Syne size={18} style={{ color: t.text, marginBottom: 2 }}>{user.sessions ?? '—'}</Syne>
-            <Sans size={11} color={t.textDim} style={{ textTransform: 'uppercase' }}>Sessions</Sans>
-          </View>
-          <View style={{ flex: 1, alignItems: 'center', borderRightWidth: 1, borderRightColor: t.border }}>
-            <Syne size={18} style={{ color: t.text, marginBottom: 2 }}>{user.points ?? '—'}</Syne>
-            <Sans size={11} color={t.textDim} style={{ textTransform: 'uppercase' }}>Points</Sans>
-          </View>
-          <View style={{ flex: 1, alignItems: 'center' }}>
-            <Syne size={18} style={{ color: t.text, marginBottom: 2 }}>{relationshipLabel}</Syne>
-            <Sans size={11} color={t.textDim} style={{ textTransform: 'uppercase' }}>Connection</Sans>
-          </View>
-        </View>
-
-        <View style={{ flexDirection: 'row', padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border, gap: sp.sm }}>
+  const identity = <ProfileIdentity name={user.name} username={isSelf ? profile.username : remoteProfile?.username}
+          city={isSelf ? profile.city : remoteProfile?.city} bio={isSelf ? profile.bio : remoteProfile?.bio}
+          avatarUrl={isSelf ? profile.avatarUrl : remoteProfile?.avatarUrl}
+          activities={isSelf ? profile.activities : remoteProfile?.activities}>
+          {!isSelf && <View style={{flexDirection:'row',gap:sp.sm}}>
           <NeoBtn
             full
             small
@@ -213,22 +173,33 @@ function UserProfile({ navigation, route, viewerUid }: any) {
           <NeoBtn invert small disabled={isSelf || blocked || !routeUid || !canMessage} onPress={() => routeUid && navigateToChatThread(navigation, routeUid)} style={{ flex: 1 }}>
             {blocked ? 'Blocked' : canMessage ? 'Message' : 'Chat unavailable'}
           </NeoBtn>
-        </View>
+        </View>}</ProfileIdentity>;
+  return (
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
+      <Header
+        back
+        onBack={() => navigation.goBack()}
+        title="Profile"
+        right={!isSelf &&
+          <Pressable accessibilityRole="button" accessibilityLabel="Profile actions" onPress={() => setMenuVisible(true)} style={{ padding: sp.sm }}>
+            <Text style={{ fontSize: 16, color: t.text }}>⋯</Text>
+          </Pressable>
+        }
+      />
 
-
-
-        <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
-          <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>About {(user.name || 'Member').split(' ')[0]}</Syne>
-          <Sans size={14} color={t.textSub} style={{ lineHeight: 22 }}>{user.bio}</Sans>
-        </View>
-
-        <View style={{ padding: sp.lg }}>
-          <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>Activities</Syne>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {user.activities.map((activity) => <ActTag key={activity} id={activity} />)}
-          </View>
-        </View>
-      </ScrollView>
+      {loadingRemote && !isSelf && <Sans color={t.textMute} style={{padding:sp.lg}}>Loading profile�</Sans>}
+      <View style={{flex:1,opacity:loadingRemote && !isSelf ? 0 : 1}}
+        pointerEvents={loadingRemote && !isSelf ? 'none' : 'auto'}
+        importantForAccessibility={loadingRemote && !isSelf ? 'no-hide-descendants' : 'auto'}>
+      {remoteProfile && !isSelf && !remoteProfile.summary ? <ScrollView>{identity}</ScrollView> :
+      <ProfileContent viewer={viewerUid} owner={isSelf ? viewerUid : routeUid}
+        onPost={id => navigation.push('SharedItem', {kind:'post',id})}
+        onOuting={id => navigation.push('SharedItem', {kind:'outing',id})}
+        onPerson={id => navigation.push('UserDetails', {userUid:id})}
+        visitorSummary={isSelf ? undefined : remoteProfile?.summary ?? null}
+        onSummaryRefresh={isSelf ? undefined : () => setAttempt(value => value+1)}
+        header={identity} />}
+      </View>
 
       <Modal visible={menuVisible} transparent animationType="none" onRequestClose={() => setMenuVisible(false)}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>

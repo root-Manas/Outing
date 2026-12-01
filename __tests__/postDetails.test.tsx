@@ -21,6 +21,8 @@ const mockState = {
   likedPosts: {},
   commentVotes: {},
   fetchPostComments: jest.fn(),
+  session: { user: { id: 'owner' } },
+  updatePost: jest.fn(),
 };
 
 it('fetches comments once per opened post when the store replaces post objects', async () => {
@@ -34,4 +36,25 @@ it('fetches comments once per opened post when the store replaces post objects',
   await act(async () => { renderer.update(screen(2)); });
   expect(mockState.fetchPostComments.mock.calls).toEqual([[1], [2]]);
   await act(async () => { renderer.unmount(); });
+});
+it.each([true, false])('updates a shared-only caption after a successful save (%s)', async success => {
+  const sharedPost = { id: 3, authorUserId: 'owner', text: 'Shared caption', user: 'You' };
+  const route = { params: { postId: 3, sharedFor: 'owner', sharedPost } };
+  const navigation = { setParams: jest.fn() };
+  mockState.updatePost.mockResolvedValueOnce({ error: success ? null : 'Unavailable' });
+  let screen!: ReactTestRenderer;
+  await act(async () => { screen = create(<PostDetailsScreen route={route} navigation={navigation} />); });
+  function button(label: string) {
+    return screen.root.findAll(node => node.type === ('Pressable' as any))
+      .find(node => node.findAll(child => child.type === ('Sans' as any) && child.props.children === label).length)!;
+  }
+  await act(async () => { button('Edit Post').props.onPress(); });
+  const input = screen.root.findAll(node => node.type === ('TextInput' as any) && node.props.value === 'Shared caption')[0];
+  await act(async () => { input.props.onChangeText('Revised'); });
+  await act(async () => { await button('Save').props.onPress(); });
+  expect(mockState.updatePost).toHaveBeenCalledWith(3, 'Revised', sharedPost);
+  if (success) expect(navigation.setParams).toHaveBeenCalledWith({ sharedPost: { ...sharedPost, text: 'Revised' } });
+  else expect(navigation.setParams).not.toHaveBeenCalled();
+  expect(screen.root.findByType('Modal' as any).props.visible).toBe(!success);
+  await act(async () => { screen.unmount(); });
 });

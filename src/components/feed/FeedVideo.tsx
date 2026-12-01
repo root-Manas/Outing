@@ -4,16 +4,32 @@ import { BoundedVideo } from './BoundedVideo.tsx';
 import { FeedGlyph } from './FeedGlyph.tsx';
 import { Sans } from '../Wordmark.tsx';
 
-export function FeedVideo({ uri, poster, active, onActivate }: { uri: string; poster?: string; active: boolean; onActivate?: () => void }) {
-  const [paused, setPaused] = useState(false);
-  const [muted, setMuted] = useState(true);
+export function FeedVideo({
+  uri,
+  poster,
+  active,
+  onActivate,
+  startPaused = false,
+  mutedByDefault = true,
+  showCoverPreview = true,
+}: {
+  uri: string;
+  poster?: string;
+  active: boolean;
+  onActivate?: () => void;
+  startPaused?: boolean;
+  mutedByDefault?: boolean;
+  showCoverPreview?: boolean;
+}) {
+  const [paused, setPaused] = useState(startPaused);
+  const [muted, setMuted] = useState(mutedByDefault);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const togglePlayback = () => setPaused(value => !value);
   if (!active) {
     return (
       <View style={styles.frame}>
-        {poster && <Image accessibilityIgnoresInvertColors source={{ uri: poster }} resizeMode="contain" style={StyleSheet.absoluteFill} />}
+        {showCoverPreview && poster && <Image accessibilityIgnoresInvertColors source={{ uri: poster }} resizeMode="contain" style={StyleSheet.absoluteFill} />}
         {onActivate ? (
           <Pressable accessibilityRole="button" accessibilityLabel="Play this video" onPress={() => { setPaused(false); onActivate(); }} style={styles.control}>
             <FeedGlyph name="play" size={22} color="#fff" filled />
