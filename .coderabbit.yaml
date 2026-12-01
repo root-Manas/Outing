@@ -1,14 +1,75 @@
-# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
 language: en-US
+inheritance: false
 enable_free_tier: true
+
 reviews:
+  profile: assertive
   disable_cache: true
+  commit_status: true
+  fail_commit_status: false
+  high_level_summary: true
+  high_level_summary_in_walkthrough: true
+  collapse_walkthrough: false
+  review_status: true
+  changed_files_summary: true
+  related_issues: true
+  related_prs: true
+  poem: false
+  in_progress_fortune: false
+  path_filters:
+    - "!android/build/**"
+    - "!android/.gradle/**"
+    - "!android/app/build/**"
+    - "!ios/Pods/**"
+    - "!ios/build/**"
+    - "!coverage/**"
+    - "!assets/**"
+    - "!.codegraph/**"
+    - "!.omx/**"
+    - "!**/node_modules/**"
   auto_review:
     enabled: true
     drafts: false
-  path_instructions:
-    - path: "**/*"
-      instructions: >-
-        Review the proof for each claimed behavior. Look for a reproducible check
-        that would fail before the correction and pass afterward. When evidence
-        is missing, identify the specific case and the smallest check that proves it.
+    auto_incremental_review: true
+  tools:
+    eslint:
+      enabled: true
+      config_file: ".eslintrc.js"
+    reactDoctor:
+      enabled: true
+    squawk:
+      enabled: true
+    sqlfluff:
+      enabled: true
+    gitleaks:
+      enabled: true
+    semgrep:
+      enabled: true
+    osvScanner:
+      enabled: true
+    actionlint:
+      enabled: true
+    zizmor:
+      enabled: true
+    swiftlint:
+      enabled: true
+    detekt:
+      enabled: true
+    markdownlint:
+      enabled: true
+    yamllint:
+      enabled: true
+    shellcheck:
+      enabled: true
+    dotenvLint:
+      enabled: true
+    github-checks:
+      enabled: true
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+      - ".agents/skills/**/SKILL.md"
