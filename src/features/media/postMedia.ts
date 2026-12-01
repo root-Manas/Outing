@@ -8,7 +8,16 @@ const photoFilterMatrices = {
   Chrome: [1.25,-.06,-.05,-14, -.04,1.18,-.04,-11, -.05,-.06,1.24,-14],
   Sepia: [.393,.769,.189,0, .349,.686,.168,0, .272,.534,.131,0],
   Mono: [.213,.715,.072,0, .213,.715,.072,0, .213,.715,.072,0],
+  Dusk: [1.08,0,0,8, 0,.95,.04,4, .06,0,1.12,10],
+  Crisp: [1.18,-.04,-.04,-6, -.04,1.18,-.04,-6, -.04,-.04,1.22,-6],
+  Film: [1.04,.05,.02,10, .02,.98,.02,8, .04,.06,.88,12],
+  Noir: [.3,.59,.11,-12, .3,.59,.11,-12, .3,.59,.11,-12],
 } as const;
+export type VideoPlaybackConfig = {
+  mutedByDefault?: boolean;
+  startPaused?: boolean;
+  showCoverPreview?: boolean;
+};
 export const postPhotoFilters = Object.keys(photoFilterMatrices) as (keyof typeof photoFilterMatrices)[];
 export function photoFilterMatrix(filter: keyof typeof photoFilterMatrices) {
   return photoFilterMatrices[filter];

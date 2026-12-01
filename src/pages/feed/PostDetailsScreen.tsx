@@ -62,7 +62,7 @@ export function PostDetailsScreen({ route, navigation }: any) {
   const liked = !!likedPosts[post.id];
   const sortedComments = [...comments].sort((a, b) => a.createdAt - b.createdAt);
   const isOwnPost =
-    (!!session?.user?.id && post.authorUserId === session.user.id) || post.user === 'You';
+    session?.user?.id ? post.authorUserId === session.user.id : post.user === 'You';
 
   const openAuthor = () => {
     if (isOwnPost && session?.user.id) navigation.navigate('UserDetails', { userUid: session.user.id });

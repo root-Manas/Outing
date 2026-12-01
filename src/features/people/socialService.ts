@@ -15,22 +15,36 @@ export function refreshRelationships(owner: string) {
   return request;
 }
 
+async function readBlockedIds(owner: string) {
+  const ids: string[] = [];
+  const size = 200;
+  while (useAppStore.getState().session?.user?.id === owner) {
+    let query = supabase.from('blocks').select('blocked_id').eq('blocker_id', owner)
+      .order('blocked_id').limit(size);
+    if (ids.length) query = query.gt('blocked_id', ids[ids.length - 1]);
+    const {data, error} = await query;
+    if (error || !data) return;
+    ids.push(...data.map(row => String(row.blocked_id)));
+    if (data.length < size) return ids;
+  }
+}
+
 async function readRelationships(owner: string) {
   if (useAppStore.getState().session?.user?.id !== owner) return;
   const request = ++revision;
   const [follows, blocks] = await Promise.all([
     supabase.from('follows').select('follower_id,following_id,status').or(`follower_id.eq.${owner},following_id.eq.${owner}`),
-    supabase.from('blocks').select('blocked_id').eq('blocker_id', owner),
+    readBlockedIds(owner),
   ]);
-  if (request !== revision || useAppStore.getState().session?.user?.id !== owner || follows.error || blocks.error) return;
+  if (request !== revision || useAppStore.getState().session?.user?.id !== owner || follows.error || !blocks) return;
   const rows = follows.data;
   useAppStore.setState({
     follows: rows.filter(r => r.follower_id === owner && r.status === 'accepted').map(r => stableUserIdFromUuid(r.following_id)),
     incomingFollows: rows.filter(r => r.following_id === owner && r.status === 'accepted').map(r => stableUserIdFromUuid(r.follower_id)),
     followRequests: rows.filter(r => r.follower_id === owner && r.status === 'pending').map(r => stableUserIdFromUuid(r.following_id)),
-    blockedUsers: Array.from(new Set([...useAppStore.getState().blockedUsers, ...blocks.data.map(r => stableUserIdFromUuid(r.blocked_id))])),
+    blockedUsers: blocks.map(stableUserIdFromUuid),
   });
-  return blocks.data.map(row => String(row.blocked_id));
+  return blocks;
 }
 
 export async function applySocialAction(owner: string, target: string, action: SocialAction) {

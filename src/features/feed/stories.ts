@@ -1,9 +1,15 @@
+import { useCallback, useEffect, useState } from 'react';
 import type { Asset } from 'react-native-image-picker';
 import { NativeModules } from 'react-native';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '@env';
 import { getFreshAccessToken } from '../../lib/supabaseRequest.ts';
 import { supabase } from '../../lib/supabaseClient.ts';
 import { uploadFileRequest } from '../media/uploadService.ts';
+import {
+  photoFilterMatrix,
+  type CropRegion,
+  type PostPhotoFilter,
+} from '../media/postMedia.ts';
 
 export type Story = {
   id: string;
@@ -58,15 +64,65 @@ async function invoke<T>(
   return data as T;
 }
 
+export type StoryViewer = {
+  viewer_id: string;
+  viewer_name: string;
+  avatar_url: string | null;
+  viewed_at: string;
+};
+
+export type StoryPhotoEdit = {
+  filter?: PostPhotoFilter;
+  crop?: CropRegion;
+};
+
 export const listStories = () => invoke<{ stories: Story[] }>('list');
 export const viewStory = (id: string) => invoke<{ url: string }>('view', id);
 export const deleteStory = (id: string) => invoke('delete', id);
+
+export async function listStoryViewers(
+  id: string,
+): Promise<{ viewers: StoryViewer[] }> {
+  const res = await invoke<{ viewers?: StoryViewer[] }>('viewers', id);
+  return { viewers: Array.isArray(res?.viewers) ? res.viewers : [] };
+}
+
+export function useStoryViewers(storyId: string | undefined, enabled: boolean) {
+  const [viewers, setViewers] = useState<StoryViewer[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const reload = useCallback(async () => {
+    if (!enabled || !storyId) {
+      setViewers([]);
+      setError('');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const { viewers: list } = await listStoryViewers(storyId);
+      setViewers(list);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load viewers.');
+    } finally {
+      setLoading(false);
+    }
+  }, [enabled, storyId]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  return { viewers, count: viewers.length, loading, error, reload };
+}
 
 export async function publishStory(
   owner: string,
   asset: Asset,
   area?: string,
   onProgress?: (percent: number) => void,
+  edit?: StoryPhotoEdit,
 ) {
   validateStoryAsset(asset);
   const token = await getFreshAccessToken();
@@ -76,11 +132,30 @@ export async function publishStory(
   let exported: string | undefined;
   try {
     const video = asset.type!.startsWith('video/');
-    const uri: string = await NativeModules.OutingPostMedia.prepare(
-      asset.uri,
-      video ? 'video' : 'image',
-      'Original',
-    );
+    const hasCustomEdit =
+      !video &&
+      edit &&
+      ((edit.filter && edit.filter !== 'Original') ||
+        (edit.crop &&
+          (edit.crop.x !== 0 ||
+            edit.crop.y !== 0 ||
+            edit.crop.width !== 1 ||
+            edit.crop.height !== 1)));
+    const uri: string = hasCustomEdit
+      ? await NativeModules.OutingPostMedia.edit(
+          asset.uri,
+          photoFilterMatrix(edit.filter ?? 'Original'),
+          edit.crop?.x ?? 0,
+          edit.crop?.y ?? 0,
+          edit.crop?.width ?? 1,
+          edit.crop?.height ?? 1,
+          false,
+        )
+      : await NativeModules.OutingPostMedia.prepare(
+          asset.uri,
+          video ? 'video' : 'image',
+          'Original',
+        );
     exported = uri;
     await uploadFileRequest({
       url: `${SUPABASE_URL}/storage/v1/object/story-media/${owner}/${id}`,
@@ -96,15 +171,17 @@ export async function publishStory(
     });
     await invoke('publish', id, area);
   } catch (failure) {
-    const { data: visible } = await supabase.rpc('get_stories_v1', {
-      p_id: id,
-    });
-    if (
-      visible?.some(
-        (story: Story) => story.id === id && story.author_id === owner,
+    try {
+      const { data: visible } = await supabase.rpc('get_stories_v1', {
+        p_id: id,
+      });
+      if (
+        visible?.some(
+          (story: Story) => story.id === id && story.author_id === owner,
+        )
       )
-    )
-      return;
+        return;
+    } catch {}
     await invoke('discard', id).catch(() => {});
     throw failure;
   } finally {

@@ -64,3 +64,20 @@ export function refreshPushRegistration(owner: string) {
     if (await pushEnabled(owner)) await sync(owner, false, true);
   });
 }
+
+export function signOutDevice(owner: string) {
+  return serialize(async () => {
+    const state = useAppStore.getState();
+    if (state.session?.user.id !== owner) throw new Error('Your account changed. Try again.');
+    const enrolled = await pushEnabled(owner);
+    if (enrolled) await sync(owner, false, false);
+    const { error } = await state.signOut();
+    if (error) {
+      if (enrolled && useAppStore.getState().session?.user.id === owner) {
+        await sync(owner, false, true, true);
+      }
+      throw new Error(error);
+    }
+    synced = '';
+  });
+}

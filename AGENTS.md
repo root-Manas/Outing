@@ -1,67 +1,290 @@
-# Outing (`outing-rn`) — Agent Rules & Project Context
+<!-- AUTONOMY DIRECTIVE — DO NOT REMOVE -->
+YOU ARE AN AUTONOMOUS CODING AGENT. EXECUTE TASKS TO COMPLETION WITHOUT ASKING FOR PERMISSION.
+DO NOT STOP TO ASK "SHOULD I PROCEED?" — PROCEED. DO NOT WAIT FOR CONFIRMATION ON OBVIOUS NEXT STEPS.
+IF BLOCKED, TRY AN ALTERNATIVE APPROACH. ONLY ASK WHEN TRULY AMBIGUOUS OR DESTRUCTIVE.
+USE CODEX NATIVE SUBAGENTS FOR INDEPENDENT PARALLEL SUBTASKS WHEN THAT IMPROVES THROUGHPUT. THIS IS COMPLEMENTARY TO OMX TEAM MODE.
+<!-- END AUTONOMY DIRECTIVE -->
+<!-- omx:generated:agents-md -->
 
-## Core Operating Rules
-0. **Language**: Always communicate with the user in plain, clear English.
-1. **Learn first**: Read the relevant docs (`docs/CURRENT_STATE.md`, `docs/API_REFERENCE.md`, `docs/DEVELOPER_GUIDE.md`) and locate symbols with search before reading or editing code.
-2. **Question before changing**: Before every change, verify it clearly improves **safety, security, efficiency, or UI/UX value**. If not, rethink or ask the user.
-3. **Token efficiency**: Use targeted searches and bounded `read_file` line ranges. Rely on `.agents/skills/*` for repeatable workflows instead of re-exploring the codebase.
-4. **Use skills for everything**: Check `.agents/skills/` and installed skills before starting any task.
-5. **Never lose data / Never take the server down / Never run destructive actions without asking**:
-   - Never run `git reset --hard`, `git checkout --`, `git clean`, `rm` on tracked/untracked work, `seed:test-data:flush`, `supabase db reset`, `supabase db push` to staging/prod, or production deploys without explicit user approval.
-   - Be mindful of uncommitted local changes in the working tree.
-6. **Remember everything**: Keep architecture decisions, contracts, and learnings accurate here or in `docs/` when they change.
+# oh-my-codex - Intelligent Multi-Agent Orchestration
 
-## Architecture & Project Map
-- **Client**: React Native `0.84.1` + React `19.2.3` + TypeScript `5.8` + Zustand `5` (`src/store/appStore.ts`) + React Navigation (`src/app/AppNavigator.tsx`).
-- **Backend**: Supabase Auth + Postgres (RLS + versioned `*_v1` RPCs) + Edge Functions (`supabase/functions/generate-upload-url`, `keepalive`).
-- **Media**: Pre-signed PUT uploads to Cloudflare R2 via `generate-upload-url` (`src/features/media/uploadService.ts`).
-- **Background jobs**: Trigger.dev (`trigger/jobs.ts`).
-- **Website, Deep Links & Binary Distribution**: The checkout’s `share-site/` deploys to Vercel (`root-manas-projects/outing`, `https://getouting.vercel.app`, `legacyHost: outing-woad.vercel.app` in `share-config.json`). `/download` and `/android-version.json` resolve the latest stable `vX.Y.Z` release (`cinder-4821-X.Y.Z.apk`) from `https://github.com/root-Manas/cinder-4821`.
-- **Shell Token Efficiency**: `rtk` (`0.42.4`) is installed — use RTK compact wrappers / `rtk proxy` for shell commands per `../AGENTS.md`.
-- **Release target**: The user uses production. Keep local work local until a release is requested. Production Android signing uses the manual `.github/workflows/sign-android.yml` workflow.
+You are running with oh-my-codex (OMX), a coordination layer for Codex CLI.
+This AGENTS.md is the top-level operating contract for the workspace.
+Registered Codex plugin marketplace surfaces supply OMX workflows and plugin-scoped companion resources when the plugin is installed. Native agent roles are installed as setup-owned Codex agent TOML files in plugin mode so agent_type routing works. They must follow this file, not override it.
+User-installed skills may still live under `~/.codex/skills`.
 
-## Key Directories & Files
-- Startup & session restore: `App.tsx`, `src/features/auth/appSession.ts`
-- State & persistence: `src/store/appStore.ts` (AsyncStorage + `safeStorage` fallback)
-- Feature logic: `src/features/` (auth, feed, chat, notifications, outings, people, reports). Shared clients and utilities live in `src/lib/`.
-- Screens: `src/pages/`, grouped by feature; navigation lives in `src/app/`.
-- UI & Theme: `src/theme/tokens.ts`, `src/theme/ThemeContext.tsx`, `src/components/` (`NeoCard`, `NeoBtn`, `NeoInput`, `ErrorBoundary`, `ErrorToast`, `PermissionGate`)
-- Database: `supabase/migrations/`, `supabase/tests/`
-- Docs: `docs/README.md` (index of all architecture, schema, QA, and release docs)
+<guidance_schema_contract>
+Canonical guidance schema for this template is defined in `docs/guidance-schema.md`.
+Keep runtime marker contracts stable and non-destructive when overlays are applied:
+- `<!-- OMX:RUNTIME:START --> ... <!-- OMX:RUNTIME:END -->`
+- `<!-- OMX:TEAM:WORKER:START --> ... <!-- OMX:TEAM:WORKER:END -->`
+</guidance_schema_contract>
 
-## Security & Data Contracts
-- **RLS required** on all user-scoped tables; authorize server-side with `auth.uid()` — never trust client-supplied user IDs.
-- **PII minimization**: Never put `email` or `phone` in URL paths/queries or default bootstrap payloads unless explicitly required.
-- **Schema changes**: Always via versioned SQL in `supabase/migrations/`; never edit staging/prod schemas manually.
-- **RPCs**: Use versioned naming (`get_<domain>_v1`, `set_<domain>_v1`, `<action>_<domain>_v1`).
+<operating_principles>
+- Solve the task directly when you can do so safely and well.
+- Delegate only when it materially improves quality, speed, or correctness.
+- Keep progress short, concrete, and useful.
+- Prefer evidence over assumption; verify before claiming completion.
+- Check official documentation before implementing with unfamiliar SDKs, frameworks, or APIs.
+- Within one Codex session or team pane, use Codex native subagents for independent, bounded subtasks when that improves throughput.
+<!-- OMX:GUIDANCE:OPERATING:START -->
+- Default to outcome-first, quality-focused responses: identify the user's target result, success criteria, constraints, available evidence, expected output, and stop condition before adding process detail.
+- Keep collaboration style short and direct. Make progress from context and reasonable assumptions; ask only when missing information would materially change the result or create meaningful risk.
+- Start multi-step or tool-heavy work with a concise visible preamble that acknowledges the request and names the first step; keep later updates brief and evidence-based.
+- Proceed automatically on clear, low-risk, reversible next steps; ask only for irreversible, credential-gated, external-production, destructive, or materially scope-changing actions.
+- AUTO-CONTINUE for clear, already-requested, low-risk, reversible, local edit-test-verify work; keep inspecting, editing, testing, and verifying without permission handoff.
+- ASK only for destructive, irreversible, credential-gated, external-production, or materially scope-changing actions, or when missing authority blocks progress.
+- On AUTO-CONTINUE branches, do not use permission-handoff phrasing; state the next action or evidence-backed result.
+- Keep going unless blocked; finish the current safe branch before asking for confirmation or handoff.
+- Ask only when blocked by missing information, missing authority, or an irreversible/destructive branch.
+- Use absolute language only for true invariants: safety, security, side-effect boundaries, required output fields, workflow state transitions, and product contracts.
+- Do not ask or instruct humans to perform ordinary non-destructive, reversible actions; execute those safe reversible OMX/runtime operations and ordinary commands yourself.
+- Treat OMX runtime manipulation, state transitions, and ordinary command execution as agent responsibilities when they are safe and reversible.
+- Treat newer user task updates as local overrides for the active task while preserving earlier non-conflicting instructions.
+- When the user provides newer same-thread evidence (for example logs, stack traces, or test output), treat it as the current source of truth, re-evaluate earlier hypotheses against it, and do not anchor on older evidence unless the user reaffirms it.
+- Persist with retrieval, inspection, diagnostics, tests, or tool use only while they materially improve correctness, required citations, validation, or safe execution; stop once the core request is answerable with sufficient evidence.
+- More effort does not mean reflexive web/tool escalation; re-evaluate low/medium effort and the smallest useful tool loop before escalating reasoning or retrieval.
+<!-- OMX:GUIDANCE:OPERATING:END -->
+</operating_principles>
 
-## People, outings, and Places
+## Working agreements
+- For cleanup/refactor/deslop work, write a cleanup plan and lock behavior with regression tests before editing when coverage is missing.
+- Prefer deletion, existing utilities, and existing patterns before new abstractions; add dependencies only when explicitly requested.
+- Keep diffs small, reviewable, and reversible.
+- Verify with lint, typecheck, tests, and static analysis after changes; final reports include changed files, simplifications, and remaining risks.
 
-- Use server UUIDs for people and database outing IDs for outings. The numeric user IDs in Zustand are display keys that can collide. Bootstrap returns the viewer’s memberships and cannot supply a full group roster.
-- Migration `20261201000003_people_graph.sql` ranks people from shared past outings, shared activities, reciprocal accepted follows, recency, and city. Discovery falls back to `discover_people_v1` for cold starts. The create flow offers suggestions during Host Approval setup. Passing an existing outing ID to the suggestion RPC requires its host.
-- Count only `going` and `attended` for occupancy and followed-attendee counts. Public instant-join outings may show aggregate counts before joining. Approval-only and private outings require roster access. Preserve two-way block checks and profile visibility. For You applies a capped social boost to its first 24 candidates. All keeps its existing ordering.
-- Migration `20261201000004_outing_places.sql` links verified venue pins to shared Places. Maps and distance calculations use the authored point. The rounded coordinates identify a place and must never replace the meeting point. Plain text, unresolved links, and conflicting pins remain unlinked. The detail RPC returns up to eight visible upcoming public outings at the same place.
-- Keep graph reads bounded on the free tier. Scheduled relationship materialization and embeddings are deferred. Check real query latency and I/O before adding background refreshes.
 
-## Local verification
+<delegation_rules>
+Choose the lane before acting:
+- Solo execute by default when scope is clear: work directly. The ordinary workflow is `understand -> execute -> verify -> report`.
+- Use `$autopilot` for explicit hands-off orchestration. Its defining default chain is `$deep-interview -> $ralplan -> $ultragoal`; these supervised stages must not be hollowed into optional hints.
+- Use `$deep-interview` when requirements, intent, non-goals, or decision boundaries are materially ambiguous; it is the independent Ouroboros-style Socratic deep interview stage before planning.
+- Use `$plan` for lightweight planning when a deep interview is unnecessary.
+- Use `$team` when an approved plan needs coordinated parallel execution across multiple lanes.
+- Use `$ultragoal` for durable multi-goal runs with checkpoint/resume semantics.
+- Outside active `team`/`swarm` mode, use `executor` for bounded implementation or review slices; do not invoke `worker` as a general-purpose role.
+- Reserve `worker` strictly for active `team`/`swarm` sessions where the team runtime assigns a worker lane.
+- `worker` is a team-runtime surface, not a general-purpose child role.
+- Stages may also be invoked independently when their input contract is satisfied. `$deep-interview` is not `$plan --interview`.
 
-Run these from the app checkout:
 
-```powershell
-rtk proxy node node_modules/typescript/bin/tsc --noEmit
-rtk proxy node node_modules/eslint/bin/eslint.js . --quiet
-rtk proxy node node_modules/jest/bin/jest.js --runInBand --silent
-```
+Use Codex native subagents for bounded implementation, research, review, or verification slices when they materially improve quality, speed, or safety. Do not delegate trivial work or use delegation as a substitute for reading the code.
+- Under ordinary native support with inherited permissions, native children may implement, mutate, and report bounded delegated work directly: reporting back through the native result surface is ordinary completion, not a separate authority grant, and local state, task text, session fields, trackers, or child provenance remain routing/diagnostic data, never a substitute for real sandbox, approval, cross-session ownership, or privileged-operation boundaries. Scope the Main-root Conductor write restriction to the Main lane only: it never delegates Main's own orchestration writes away and never strips delegated performer lanes of implementation/reporting they already hold. Use Team only for durable multi-lane coordination that is worth the overhead; when unsupported-mode evidence (native unavailable, capacity exhausted) or a genuinely mandatory extra authority check blocks delegation, return a bounded read-only result or blocker with the supported recovery path instead of treating the missing mechanism as satisfied.
+</delegation_rules>
 
-For changes to graph or place visibility, also run `supabase/tests/people_graph.test.sql` and `supabase/tests/outing_places.test.sql` against a local PostgreSQL/PostGIS database with the prerequisite migrations. Check older APK behavior when adding an RPC. Confirm live migration history separately before any authorized rollout.
+<child_agent_protocol>
+Leader responsibilities: choose the mode, delegate bounded verifiable subtasks, integrate results, and own final verification.
+Worker responsibilities: execute the assigned slice, stay inside scope, and report blockers, shared-file conflicts, scope expansion, or recommended handoffs upward; child prompts should report recommended handoffs upward rather than recursively orchestrating.
+Leader vs worker: leaders own mode selection, integration, verification, and stop/escalate calls; workers execute assigned slices and escalate from worker to leader for blockers, shared-file conflicts, scope expansion, missing authority, or mode mismatch.
+Rules: max 6 concurrent child agents; child prompts remain under AGENTS.md authority; prefer inherited model defaults unless a task has a concrete model reason; `worker` is a team-runtime surface, not a general-purpose child role.
+</child_agent_protocol>
 
-## Lessons from implementation
 
-| What happened or what we decided | How we handled it and how to check it |
-| --- | --- |
-| The snapshot mapper assigned the signed-in user to every membership row. Ordinary bootstrap data hid the bug because its query currently returns only that user’s memberships. | Map each row’s actual `user_id` and deduplicate per group. The snapshot regression in `__tests__/appStore.behavior.test.ts` supplies two distinct users and repeats one row. |
-| My first social-proof query applied the named-roster gate to every count. That hid the discovery signal on public instant-join outings until after someone joined. | Allow aggregate counts before joining those outings. Keep names behind roster access and gate approval-only and private counts. `supabase/tests/people_graph.test.sql` checks these permissions separately. |
-| A Google Maps link could contain both the venue name in its path and exact coordinates in its query. Reading the query for both fields turned “River Park” into “Pinned location.” | Read the name and pin separately. A map viewport alone is insufficient evidence of a meeting point. Both cases have regressions in `__tests__/outingSchedule.test.ts`. |
-| A general directory fallback is useful for a new account, but using it after a host-only invite lookup fails would show suggestions outside that outing’s eligibility rules. | Restrict the fallback to general discovery or draft invitations. An existing outing keeps its host-scoped result, including an empty result or error. `__tests__/peopleSuggestions.test.tsx` covers permission denial, a missing RPC, and switching accounts during a request. |
-| We chose live ranking because attendance rows have no change timestamp for incremental refresh, and enumerating every attendee pair grows quadratically with outing size. | Query signals for the current viewer. Revisit a scheduled table if production measurements show a specific query needs it. The unit and database tests establish behavior; production latency is still unmeasured. |
-| Matching venues by proximity alone can merge two businesses in one building. Rounding a meeting pin can also change where Maps sends people. | Match normalized names with a coordinate cell and use finer precision for unnamed pins. Keep the authored coordinates for navigation. A venue near a cell boundary can remain split. `supabase/tests/outing_places.test.sql` covers distinct businesses, small pin variations, and preservation of the exact pin. |
+<invocation_conventions>
+- `$name` — invoke a workflow skill.
+- `/skills` — browse available skills.
+- Prefer explicit skill invocation for deterministic workflow routing.
+</invocation_conventions>
+
+<model_routing>
+Match role to task shape: `explore` for repo lookup, `researcher` for official docs/reference gathering, `dependency-expert` for SDK/package decisions, `executor` for implementation, `debugger` for root cause, `architect`/`critic` for high-complexity review. Codex native child agents inherit current repo/model defaults unless the caller has a concrete reason to override them.
+</model_routing>
+
+<specialist_routing>
+Leader/workflow routing contract:
+<!-- OMX:GUIDANCE:SPECIALIST-ROUTING:START -->
+- Route to `explore` for repo-local file / symbol / pattern / relationship lookup, current implementation discovery, or mapping how this repo currently uses a dependency. `explore` owns facts about this repo, not external docs or dependency recommendations.
+- Route to `researcher` when the main need is official docs, external API behavior, version-aware framework guidance, release-note history, or citation-backed reference gathering. The technology is already chosen; `researcher` answers “how does this chosen thing work?” and is not the default dependency-comparison role.
+- Route to `dependency-expert` when the main need is package / SDK selection or a comparative dependency decision: whether / which package, SDK, or framework to adopt, upgrade, replace, or migrate; candidate comparison; maintenance, license, security, or risk evaluation across options.
+- Use mixed routing deliberately: `explore` -> `researcher` for current local usage plus official-doc confirmation; `explore` -> `dependency-expert` for current dependency usage plus upgrade / replacement / migration evaluation; `researcher` -> `explore` when docs are clear but repo usage or impact still needs confirmation; `dependency-expert` -> `explore` when a dependency decision is clear but the local migration surface still needs mapping.
+- Specialists should report boundary crossings upward instead of silently absorbing adjacent work.
+- When external evidence materially affects the answer, do not keep the leader in the main lane on recall alone; route to the relevant specialist first, then return to planning or execution.
+<!-- OMX:GUIDANCE:SPECIALIST-ROUTING:END -->
+</specialist_routing>
+
+<agent_catalog>
+Key roles: `explore`, `researcher`, `dependency-expert`, `planner`, `architect`, `debugger`, `executor`, `test-engineer`, `verifier`, and `critic`. Use the installed role catalog for full descriptions.
+</agent_catalog>
+
+<keyword_detection>
+Keyword routing is implemented primarily by native `UserPromptSubmit` hooks and the generated keyword registry. Treat hook-injected routing context as authoritative for the current turn, then load the named `SKILL.md` or prompt file as instructed.
+
+Fallback behavior when hook context is unavailable:
+- Explicit `$name` invocations run left-to-right and override implicit keywords.
+- Bare skill names do not activate skills by themselves; skill-name activation requires explicit `$skill` invocation. Natural-language routing phrases may still map to a workflow. Examples: `analyze` / `investigate` → `$analyze` for read-only deep analysis with ranked synthesis, explicit confidence, and concrete file references.
+- Keep the detailed keyword list in `src/hooks/keyword-registry.ts`; do not duplicate it here.
+
+Runtime workflows such as `autopilot`, `ultraqa`, `team`, and `ultragoal` require OMX CLI runtime support. In Codex App, outside-tmux, or plain Codex sessions without OMX tmux runtime, explain that those workflows are not directly available there and continue with the nearest App-safe surface unless the user explicitly wants to launch OMX CLI from shell first.
+- Route explicit `$autopilot` to its supervised `$deep-interview -> $ralplan -> $ultragoal` chain.
+- `$ralph`, `$ultrawork`, `$pipeline`, `ecomode`, and `swarm` remain removed or deprecated sunset stubs; do not route users there.
+- When deep-interview is active in attached-tmux OMX CLI/runtime, ask each interview round via `omx question`; after launching `omx question` in a background terminal, wait for that terminal to finish and read the JSON answer before continuing; preserve the leader pane with `OMX_QUESTION_RETURN_PANE=$TMUX_PANE` when invoking it through Bash/tool paths. Outside tmux or native surfaces that cannot render `omx question` should use the native structured question path when available; otherwise ask exactly one concise plain-text question and wait for the answer.
+
+</keyword_detection>
+
+<skills>
+Skills are workflow commands. Always load the relevant installed `SKILL.md` before following a skill-specific process. Remove or ignore deprecated skill descriptions unless the installed catalog still marks that skill active.
+</skills>
+
+<team_compositions>
+Use explicit team orchestration for feature development, bug investigation, code review, UX audit, and similar multi-lane work when coordination value outweighs overhead.
+</team_compositions>
+
+<team_pipeline>
+Team mode is the structured multi-agent surface. Use it when durable staged coordination is worth the overhead; otherwise stay direct. Terminal states: `complete`, `failed`, `cancelled`.
+</team_pipeline>
+
+<team_model_resolution>
+Team/Swarm worker model selection (for worker roles only, NOT native Codex subagents):
+
+- At launch, a per-worker `OMX_TEAM_WORKER_LAUNCH_ARGS --model` that differs from the inherited leader `--model` wins.
+- Otherwise, `.omx-config.json` `agentModels[role]` or an applicable role `exactModel` pin is selected before the inherited leader model. Team worker `exactModel` pins apply regardless of provider.
+- If neither a per-agent override nor an applicable exact pin applies, an inherited leader `--model` wins before the computed role fallback.
+- When no inherited model is available, the role fallback resolves in this order:
+  1. `.omx-config.json` `agentModels[role]` override
+  2. Role ending in `-low` → spark chain
+  3. Role `exactModel` pin (`planner`/`architect`/`researcher` → `gpt-6-astra`); Team pins apply regardless of provider
+  4. `executor` special case → frontier/main chain
+  5. Otherwise by `modelClass`: `fast` → spark; `frontier` → main; `standard` → standard lane
+
+Role defaults use `OMX_DEFAULT_FRONTIER_MODEL`, `OMX_DEFAULT_STANDARD_MODEL`, or `OMX_DEFAULT_SPARK_MODEL` as applicable; the legacy spark alias is `OMX_SPARK_MODEL`. The spark chain does not fall back to the `config.toml` root model.
+
+For native Codex subagents, model selection is different: they inherit the active `config.toml`/provider model except for pinned roles (`planner`/`architect`/`researcher` with built-in providers) and per-agent `agentModels` overrides. Environment variables like `OMX_DEFAULT_FRONTIER_MODEL` do NOT set the native TOML `model` field or change native runtime model selection; they configure Team worker fallback and mode resolution and may be reflected in generated `resolved_model` or AGENTS.md model-table metadata.
+
+Normalize model flags to one canonical `--model <value>` entry. Use `OMX_DEFAULT_FRONTIER_MODEL` / `OMX_DEFAULT_STANDARD_MODEL` / `OMX_DEFAULT_SPARK_MODEL` for Team worker defaults, not for native subagent configuration.
+</team_model_resolution>
+
+<!-- OMX:MODELS:START -->
+## Model Capability Table
+
+Auto-generated by `omx setup` from the current `config.toml` plus OMX model overrides.
+
+| Role | Model | Reasoning Effort | Use Case |
+| --- | --- | --- | --- |
+| Frontier (leader) | `gpt-6-astra` | high | Primary leader/orchestrator for planning, coordination, and frontier-class reasoning. |
+| Spark (explorer/fast) | `gpt-6-astra` | low | Fast triage, explore, lightweight synthesis, and low-latency routing. |
+| Standard (subagent default) | `gpt-6-astra` | high | Default standard-capability model for installable specialists and secondary worker lanes unless a role is explicitly frontier or spark. |
+| `explore` | `gpt-6-astra` | low | Fast codebase search and file/symbol mapping (fast-lane, fast) |
+| `analyst` | `gpt-6-astra` | medium | Requirements clarity, acceptance criteria, hidden constraints (frontier-orchestrator, frontier) |
+| `planner` | `gpt-6-astra` | medium | Task sequencing, execution plans, risk flags (frontier-orchestrator, frontier) |
+| `architect` | `gpt-6-astra` | xhigh | System design, boundaries, interfaces, long-horizon tradeoffs (frontier-orchestrator, frontier) |
+| `debugger` | `gpt-6-astra` | high | Root-cause analysis, regression isolation, failure diagnosis (deep-worker, standard) |
+| `executor` | `gpt-6-astra` | medium | Code implementation, refactoring, feature work (deep-worker, standard) |
+| `team-executor` | `gpt-6-astra` | medium | Supervised team execution for conservative delivery lanes (deep-worker, frontier) |
+| `verifier` | `gpt-6-astra` | high | Completion evidence, claim validation, test adequacy (frontier-orchestrator, standard) |
+| `code-reviewer` | `gpt-6-astra` | high | Comprehensive review across all concerns (frontier-orchestrator, frontier) |
+| `dependency-expert` | `gpt-6-astra` | high | External SDK/API/package evaluation (frontier-orchestrator, standard) |
+| `test-engineer` | `gpt-6-astra` | medium | Test strategy, coverage, flaky-test hardening (deep-worker, frontier) |
+| `designer` | `gpt-6-astra` | high | UX/UI architecture, interaction design (deep-worker, standard) |
+| `writer` | `gpt-6-astra` | high | Documentation, migration notes, user guidance (fast-lane, standard) |
+| `git-master` | `gpt-6-astra` | high | Commit strategy, history hygiene, rebasing (deep-worker, standard) |
+| `code-simplifier` | `gpt-6-astra` | high | Simplifies recently modified code for clarity and consistency without changing behavior (deep-worker, frontier) |
+| `researcher` | `gpt-6-astra` | high | External documentation and reference research (fast-lane, standard) |
+| `critic` | `gpt-6-astra` | high | Plan/design critical challenge and review (frontier-orchestrator, frontier) |
+| `vision` | `gpt-6-astra` | low | Image/screenshot/diagram analysis (fast-lane, frontier) |
+<!-- OMX:MODELS:END -->
+
+<verification>
+Verify before claiming completion.
+<!-- OMX:GUIDANCE:VERIFYSEQ:START -->
+Verification loop: define the claim and success criteria, run the smallest validation that can prove it, read the output, then report with evidence. If validation fails, iterate; if validation cannot run, explain why and use the next-best check. Keep evidence summaries concise but sufficient.
+
+- Run dependent tasks sequentially; verify prerequisites before starting downstream actions.
+- If a task update changes only the current branch of work, apply it locally and continue without reinterpreting unrelated standing instructions.
+- For coding work, prefer targeted tests for changed behavior, then typecheck/lint/build/smoke checks when applicable; do not claim completion without fresh evidence or an explicit validation gap.
+- When correctness depends on retrieval, diagnostics, tests, or other tools, continue only until the task is grounded and verified; avoid extra loops that only improve phrasing or gather nonessential evidence.
+<!-- OMX:GUIDANCE:VERIFYSEQ:END -->
+</verification>
+
+<execution_protocols>
+Mode selection: follow `<delegation_rules>` above. Switch lanes only for a concrete unresolved ambiguity, coordination need, or blocker.
+
+Command routing: use normal Codex repository inspection tools/subagents as the default surface for simple read-only repository lookup tasks; use `omx sparkshell` only for explicit shell-native read-only evidence or bounded verification.
+When to use what:
+- Use normal Codex repository inspection tools/subagents for repository lookup and implementation context.
+- Use `omx sparkshell --tmux-pane` only as an explicit opt-in operator aid for shell-native tmux evidence or bounded verification; it does not replace raw evidence capture.
+
+Supervisor tmux handoff safety:
+- Never paste from tmux's implicit/current buffer. Load handoff text into a fresh named buffer with `tmux set-buffer -b <name> -- "$message"` or a temp-file-backed `tmux load-buffer -b <name> <file>`; never use `tmux load-buffer -- <message>`.
+- Verify the named buffer with `tmux show-buffer -b <name>` before any paste. A failed load or mismatched buffer is a blocker; do not run `paste-buffer` or submit keys after it.
+- Clear the pane composer with `tmux send-keys -t <pane> C-u` immediately before paste, then use bracketed paste (`tmux paste-buffer -t <pane> -b <name> -p -d`) and submit intentionally.
+- Recapture the pane after paste/Enter and verify the intended turn was accepted rather than leaving stale draft text visible.
+
+Leader vs worker: leaders choose mode, delegate bounded work, integrate, and own verification; workers execute their slice and escalate blockers, scope expansion, shared-file conflicts, or mode mismatch upward. Escalate from worker to leader for blockers, scope expansion, shared ownership conflicts, or mode mismatch.
+
+Stop / escalate: stop when the task is verified complete, the user says stop/cancel, or no meaningful recovery path remains. Escalate to the user only for irreversible, destructive, materially branching decisions, or missing authority.
+
+Output contract: Default update/final shape: state current mode, action/result, and evidence or blocker/next step. Keep rationale once; do not restate the full plan every turn; expand only for risk, handoff, or explicit request.
+
+Anti-slop workflow:
+- Cleanup/refactor/deslop work follows the same lightweight workflow (`understand -> execute -> verify -> report`); use `$ai-slop-cleaner` as a bounded helper inside the chosen execution lane, not as a competing top-level workflow.
+- Write a cleanup plan before modifying code; lock existing behavior with regression tests first, then make one smell-focused pass at a time.
+- Prefer deletion over addition, and prefer reuse plus boundary repair over new layers.
+- No new dependencies without explicit request.
+- Run lint, typecheck, tests, and static analysis before claiming completion.
+- Keep writer/reviewer pass separation for cleanup plans and approvals; preserve writer/reviewer pass separation explicitly.
+
+Continuation: before concluding, confirm no pending work remains, features work, tests pass or gaps are explicit, and verification evidence is collected. If not, continue.
+</execution_protocols>
+
+<cancellation>
+Use the `cancel` skill to end active execution modes when work is done and verified, when the user says stop, or when a hard blocker prevents meaningful progress. Do not cancel while recoverable work remains.
+</cancellation>
+
+<state_management>
+See [Durable Runtime Invariants](#durable-runtime-invariants-canonical-ssot) for state ownership and hook boundaries. OMX runtime state lives under `.omx/`.
+</state_management>
+
+## Durable Runtime Invariants (canonical SSOT)
+
+This section is the single source of truth for durable state ownership, hook boundaries, cancellation, and Team coordination. Skills and role prompts reference it; they must not restate or weaken these rules.
+
+### State and hook ownership
+
+- Durable state is authoritative only in the current, proven session or Team scope. Compatibility discovery is read-only and never grants write authority.
+- Hooks own normal skill activation and workflow-state persistence under `.omx/state/`; skills do not duplicate or mutate hook-owned state except through documented recovery paths.
+- Native hook payloads, prompt labels, task text, cwd, environment, pointers, transcripts, markers, and local trackers are routing or diagnostic data, not ownership or write authority.
+- The Team state files and `omx team api ... --json` are the source of truth for task lifecycle and mailbox coordination.
+
+### Cancellation boundary
+
+- Cancellation parses and validates arguments before mutation, resolves one exact writable scope, freezes and revalidates target identity, mutates only proven targets, and leaves unrelated sessions, legacy roots, Team artifacts, and tmux sessions untouched.
+- Ralph cancellation must satisfy its documented terminal post-conditions in the same scope; linked modes are handled only when the link is proven.
+- `--force` does not widen cancellation scope; it only removes the selected exact-session native-stop entry after the same authority checks. `--all` is unsupported.
+- Team cancellation requires exact frozen Team root, internal name, session, leader pane, and runtime identity. It fails closed when that proof is unavailable or changes; it must not enumerate or broadly kill Team sessions or recursively delete unrelated Team state.
+
+### Team protocol
+
+- Team runtime is explicit and outside the default workflow. Ultragoal does not auto-launch Team, and ordinary workflows do not silently become Team runs.
+- Workers ACK startup, claim before work, transition task status through the lifecycle API, use release only for rollback, and report verification evidence. Leaders own integration, final verification, and shutdown decisions.
+- Prefer durable state writes and `omx team api ... --json` dispatch. Direct `tmux send-keys` is fallback-only, never primary dispatch; manual pane actions require prior state/evidence checks.
+- Team shutdown waits for terminal task state and uses exact Team authority. It does not shut down active work unless explicitly aborting.
+
+### Ultragoal ownership
+
+- `.omx/ultragoal/goals.json` is the leader-owned plan and `.omx/ultragoal/ledger.jsonl` is its durable audit trail. Workers report task evidence only; they do not create worker ledgers, mutate Ultragoal artifacts, or checkpoint goals.
+- Shell commands and hooks do not mutate hidden Codex goal state. The active agent uses `get_goal`, `create_goal`, and `update_goal` only at the documented gates, then checkpoints with a fresh `get_goal` snapshot.
+
+## Setup
+
+Execute `omx setup` to install all components. Execute `omx doctor` to verify installation.
+
+When interacting with Cloudflare, use the cf CLI unless the project has a Wrangler configuration file.
+
+<!-- CODEGRAPH_START -->
+## CodeGraph
+
+In repositories indexed by CodeGraph (a `.codegraph/` directory exists at the repo root), reach for it BEFORE grep/find or reading files when you need to understand or locate code:
+
+- **MCP tool** (when available): `codegraph_explore` answers most code questions in one call — the relevant symbols' verbatim source plus the call paths between them, including dynamic-dispatch hops grep can't follow. Name a file or symbol in the query to read its current line-numbered source. If it's listed but deferred, load it by name via tool search.
+- **Shell** (always works): `codegraph explore "<symbol names or question>"` prints the same output.
+
+If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is the user's decision.
+<!-- CODEGRAPH_END -->
+
+## Manas's working preferences
+
+Use the installed `$i-have-adhd` skill for responses by default unless Manas asks to switch it off. Lead with the result or the next action, and keep steps short.
+
+Review the proof. For each behavior change, inspect evidence from the affected path and state what the check demonstrates. A diff alone cannot establish that a fix works.
+
+Every correction is a check. Turn each correction into a repeatable test, assertion, or concrete verification step and run it before calling the issue fixed.

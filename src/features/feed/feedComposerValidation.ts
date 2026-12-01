@@ -2,6 +2,7 @@ import { Validation } from '../../lib/validation.ts';
 
 export type ComposerMode = 'post' | 'outing';
 export type ComposerMediaKind = 'image' | 'video' | null;
+export type ComposerReplyPolicy = 'everyone' | 'followers' | 'off';
 
 interface ValidationArgs {
   composerMode: ComposerMode;

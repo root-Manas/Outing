@@ -736,4 +736,40 @@ describe('group admission', () => {
     await expect(useAppStore.getState().joinGroup(group.id)).resolves.toBe('blocked');
     expect(useAppStore.getState().groupMembers).toEqual({});
   });
+
+  test('updatePost edits an owned post outside state.posts via fallbackPost', async () => {
+    const ownerUuid = '11111111-1111-4111-8111-111111111111';
+    const maybeSingle = jest.fn(async () => ({ data: { id: 99901 }, error: null }));
+    const select = jest.fn(() => ({ maybeSingle }));
+    const eqUser = jest.fn(() => ({ select }));
+    const eqId = jest.fn(() => ({ eq: eqUser }));
+    const update = jest.fn(() => ({ eq: eqId }));
+    const origFrom = supabase.from;
+    (supabase as any).from = jest.fn(() => ({ update }));
+
+    try {
+      useAppStore.setState({
+        session: { user: { id: ownerUuid } } as any,
+        posts: [],
+      });
+
+      const fallbackPost = {
+        id: 99901,
+        authorUserId: ownerUuid,
+        user: 'Test User',
+        avatar: 'TU',
+        activity: 'running',
+        time: '12/1/2026',
+        text: 'Old saved caption',
+        likes: 0,
+        comments: 0,
+      };
+
+      const result = await useAppStore.getState().updatePost(99901, 'Updated saved caption', fallbackPost);
+      expect(result).toEqual({ error: null });
+      expect(useAppStore.getState().posts).toEqual([]);
+    } finally {
+      (supabase as any).from = origFrom;
+    }
+  });
 });

@@ -1,3 +1,4 @@
+import { updateCachedSavedPost } from '../features/feed/savedPosts.ts';
 import {
   sendChatMessageWithFallback,
   getOrCreateDirectConversationWithFallback,
@@ -422,7 +423,7 @@ interface AppState {
   toggleSavedPost: (postId: number) => boolean;
   isPostSaved: (postId: number) => boolean;
   createPost: (post: Post) => Promise<boolean>;
-  updatePost: (postId: number, text: string) => Promise<{ error: string | null }>;
+  updatePost: (postId: number, text: string, fallbackPost?: Post) => Promise<{ error: string | null }>;
   deletePost: (postId: number) => Promise<boolean>;
   likePost: (postId: number) => boolean;
   addComment: (postId: number, text: string, replyToCommentId: number | null) => Promise<boolean>;
@@ -2506,24 +2507,50 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     }
   },
 
-  updatePost: async (postId, text) => {
+  updatePost: async (postId, text, fallbackPost) => {
     const state = get();
     const trimmed = text.trim();
-    const post = state.posts.find((item) => item.id === postId);
-    if (!post) return { error: 'Post not found.' };
-    if (!trimmed && !post.mediaUrl) return { error: 'Post text cannot be empty.' };
-    if (trimmed.length > 500 && trimmed.length > post.text.length) return { error: 'Keep the caption under 500 characters.' };
-
     const sessionUserId = state.session?.user?.id as string | undefined;
+    const existingInStore = state.posts.find((item) => item.id === postId);
+    let postMeta: { id: number; authorUserId?: string; user?: string; text: string; mediaUrl?: string } | undefined =
+      existingInStore ?? (fallbackPost?.id === postId ? fallbackPost : undefined);
+
+    if (!postMeta && sessionUserId) {
+      try {
+        const { data } = await withAuthRetry(() => supabase
+          .from('posts')
+          .select('id, user_id, text, media_url')
+          .eq('id', postId)
+          .maybeSingle());
+        if (data?.id) {
+          postMeta = {
+            id: data.id,
+            authorUserId: data.user_id,
+            text: data.text || '',
+            mediaUrl: normalizeMediaUrl(data.media_url),
+          };
+        }
+      } catch {
+        // Fall through to not found
+      }
+    }
+
+    if (!postMeta) return { error: 'Post not found.' };
+    if (!trimmed && !postMeta.mediaUrl) return { error: 'Post text cannot be empty.' };
+    if (trimmed.length > 500 && trimmed.length > postMeta.text.length) return { error: 'Keep the caption under 500 characters.' };
+
     const isOwner = sessionUserId
-      ? post.authorUserId === sessionUserId
-      : post.user === 'You';
+      ? postMeta.authorUserId === sessionUserId
+      : postMeta.user === 'You';
     if (!isOwner) return { error: 'Only the author can edit this post.' };
 
-    const previousText = post.text;
-    set({
-      posts: state.posts.map((item) => (item.id === postId ? { ...item, text: trimmed } : item)),
-    });
+    const previousText = postMeta.text;
+    if (existingInStore) {
+      set({
+        posts: state.posts.map((item) => (item.id === postId ? { ...item, text: trimmed } : item)),
+      });
+    }
+    updateCachedSavedPost(postId, trimmed);
     if (!sessionUserId) return { error: null };
 
     try {
@@ -2539,9 +2566,12 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       return { error: null };
     } catch (error: any) {
       console.warn('updatePost backend sync failed:', error);
-      set((prev) => ({
-        posts: prev.posts.map((item) => (item.id === postId ? { ...item, text: previousText } : item)),
-      }));
+      if (existingInStore) {
+        set((prev) => ({
+          posts: prev.posts.map((item) => (item.id === postId ? { ...item, text: previousText } : item)),
+        }));
+      }
+      updateCachedSavedPost(postId, previousText);
       return { error: error?.message || 'Unable to save post right now.' };
     }
   },

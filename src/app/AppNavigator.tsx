@@ -188,6 +188,8 @@ export function AppNavigator() {
       <Stack.Screen name="CreateOuting" getComponent={() => require('../pages/outings/CreateOutingScreen.tsx').CreateOutingScreen} />
       <Stack.Screen name="CreateChatGroup" getComponent={() => require('../pages/chat/CreateChatGroupScreen.tsx').CreateChatGroupScreen} />
       <Stack.Screen name="Notifications" getComponent={() => require('../pages/notifications/NotificationsScreen.tsx').NotificationsScreen} />
+      <Stack.Screen name="AccountSettings" getComponent={() => require('../pages/profile/AccountSettingsScreen.tsx').AccountSettingsScreen} />
+      <Stack.Screen name="DevicePreferences" getComponent={() => require('../pages/profile/DevicePreferencesScreen.tsx').DevicePreferencesScreen} />
       <Stack.Screen name="MyOutings" getComponent={() => require('../pages/outings/MyOutingsScreen.tsx').MyOutingsScreen} />
       <Stack.Screen name="EditProfile" getComponent={() => require('../pages/profile/EditProfileScreen.tsx').EditProfileScreen} />
 

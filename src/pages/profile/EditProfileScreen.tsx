@@ -1,5 +1,5 @@
 import { LoadingPlaceholder } from '../../components/LoadingPlaceholder.tsx';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, ScrollView, TextInput, Pressable, Text, Image } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext.tsx';
 import { Header } from '../../components/Header.tsx';
@@ -10,31 +10,33 @@ import { useActivityCatalog } from '../../features/activities/activityService.ts
 import { ActivityBubblePicker } from '../../components/ActivityBubblePicker.tsx';
 import { useAppStore } from '../../store/appStore.ts';
 import { Validation } from '../../lib/validation.ts';
-import { saveProfileEdits } from '../../features/people/profileService.ts';
+import { writeProfileEdits } from '../../features/people/profileService.ts';
 import { CustomPrompt } from '../../components/CustomPrompt.tsx';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { initials as toInitials } from '../../lib/format';
-import { discardQueuedAvatar, enqueuePendingUpload, uploadMedia } from '../../features/media/uploadService.ts';
+import { discardQueuedAvatar, uploadMedia } from '../../features/media/uploadService.ts';
 
 export function EditProfileScreen({ navigation }: any) {
+  const owner = useAppStore(s => s.session?.user?.id);
+  return owner ? <ProfileEditor key={owner} navigation={navigation} sessionUserId={owner}/> : null;
+}
+
+function ProfileEditor({navigation, sessionUserId}: {navigation: any; sessionUserId: string}) {
   const activityCatalog = useActivityCatalog();
   const { t } = useTheme();
   const profile = useAppStore((s) => s.getProfile());
-  const sessionUserId = useAppStore((s) => s.session?.user?.id || '');
-  const sessionEmail = useAppStore((s) => s.session?.user?.email || '');
+  const [photo, setPhoto] = useState<{uri: string; fileName?: string; mimeType?: string; uploadedUrl?: string} | null>(null);
+  const submitting = useRef(false);
   const [form, setForm] = useState({
     name: profile.name,
-    email: profile.email || sessionEmail,
+    username: profile.username || '',
     avatarUrl: profile.avatarUrl || '',
-    mobile: profile.mobile || '',
-    age: profile.age ? String(profile.age) : '',
-    gender: profile.gender || 'other',
     city: profile.city,
     bio: profile.bio || '',
     activities: profile.activities || [],
   });
 
-  const [prompt, setPrompt] = useState<{ visible: boolean; title: string; message: string; success?: boolean }>({
+  const [prompt, setPrompt] = useState<{ visible: boolean; title: string; message: string }>({
     visible: false,
     title: '',
     message: '',
@@ -51,121 +53,53 @@ export function EditProfileScreen({ navigation }: any) {
 
   const [saving, setSaving] = useState(false);
   const save = async () => {
-    if (saving) return;
-    if (!form.name.trim()) {
-      setPrompt({ visible: true, title: 'Name required', message: 'Please enter your name.' });
-      return;
-    }
-
-    const invalid = [Validation.name(form.name), Validation.city(form.city),
-      Validation.age(form.age)].find(result => !result.isValid);
+    if (submitting.current) return;
+    const invalid = Validation.name(form.name).error || Validation.city(form.city).error ||
+      (!/^[a-z0-9_]{3,20}$/.test(form.username) && 'Use 3�20 lowercase letters, numbers or underscores for your username.');
     if (invalid) {
-      setPrompt({ visible: true, title: 'Check profile details', message: invalid.error || 'Check your entries.' });
+      setPrompt({visible: true, title: 'Check profile details', message: invalid});
       return;
     }
+    submitting.current = true;
     setSaving(true);
-    const [firstName, ...rest] = form.name.trim().split(/\s+/);
-    const saved = await saveProfileEdits(sessionUserId, {
-      firstName,
-      lastName: rest.join(' '),
-      name: form.name.trim(),
-      mobile: form.mobile.trim(),
-      age: form.age ? Number(form.age) : undefined,
-      gender: form.gender,
-      initials: toInitials(form.name),
-      city: form.city.trim(),
-      bio: form.bio.trim(),
-      activities: form.activities,
-    });
-
-    setSaving(false);
-    if (!saved) {
-      setPrompt({ visible: true, title: 'Save failed', message: 'Your changes could not be saved. Please try again.' });
-      return;
+    try {
+      let avatarUrl = photo?.uploadedUrl;
+      if (photo && !avatarUrl) {
+        setUploadingAvatar(true);
+        await discardQueuedAvatar(sessionUserId);
+        const upload = await uploadMedia(photo.uri, undefined, 'avatars', {userId: sessionUserId, fileName: photo.fileName, mimeType: photo.mimeType});
+        if (!upload.success || !upload.url) throw new Error(upload.error || 'Could not upload your photo. Try again.');
+        avatarUrl = upload.url;
+        setPhoto({...photo, uploadedUrl: avatarUrl});
+        setUploadingAvatar(false);
+      }
+      const name = form.name.trim();
+      const [firstName, ...rest] = name.split(/\s+/);
+      const error = await writeProfileEdits(sessionUserId, {
+        name, firstName, lastName: rest.join(' '), username: form.username, initials: toInitials(name),
+        city: form.city.trim(), bio: form.bio.trim(), activities: form.activities, ...(avatarUrl ? {avatarUrl} : {}),
+      });
+      if (error) throw new Error(error);
+      if (useAppStore.getState().session?.user.id === sessionUserId) navigation.goBack();
+    } catch (error) {
+      setPrompt({visible: true, title: 'Could not save profile', message: error instanceof Error ? error.message : 'Please try again.'});
+    } finally {
+      submitting.current = false;
+      setUploadingAvatar(false);
+      setSaving(false);
     }
-    setPrompt({
-      visible: true,
-      title: 'Profile Updated',
-      message: 'Your profile changes have been saved.',
-      success: true,
-    });
   };
 
   const pickAvatar = async () => {
-    let uri = '';
-    let fileName = '';
-    let mimeType = 'image/jpeg';
-    const result = await launchImageLibrary({
-      mediaType: 'photo',
-      selectionLimit: 1,
-      maxWidth: 1024,
-      maxHeight: 1024,
-      assetRepresentationMode: 'compatible',
-      quality: 0.8,
-      includeBase64: false,
-    });
-    if (result.didCancel || !result.assets || result.assets.length === 0) return;
-    uri = result.assets[0]?.uri || '';
-    fileName = result.assets[0]?.fileName || '';
-    mimeType = result.assets[0]?.type || 'image/jpeg';
-    if (!uri) return;
-
-    setUploadingAvatar(true);
     try {
-      await discardQueuedAvatar(sessionUserId);
+      const result = await launchImageLibrary({mediaType: 'photo', selectionLimit: 1, maxWidth: 1024, maxHeight: 1024,
+        assetRepresentationMode: 'compatible', quality: 0.8, includeBase64: false});
+      if (result.errorCode) throw new Error('Could not open the photo picker.');
+      const asset = result.assets?.[0];
+      if (!result.didCancel && asset?.uri) setPhoto({uri: asset.uri, fileName: asset.fileName, mimeType: asset.type});
     } catch {
-      setUploadingAvatar(false);
-      setPrompt({ visible: true, title: 'Upload unavailable', message: 'Please try updating your photo again.' });
-      return;
+      setPrompt({visible: true, title: 'Photo unavailable', message: 'Could not open your photo. Try again.'});
     }
-    const upload = await uploadMedia(uri, undefined, 'avatars', {
-      userId: sessionUserId,
-      fileName,
-      mimeType,
-    });
-    if (!upload.success || !upload.url) {
-      if (__DEV__ && upload.debugError) {
-        console.warn('Avatar upload debug:', upload.debugError);
-      }
-      if (sessionUserId && upload.code !== 'SESSION_EXPIRED') {
-        try {
-          await enqueuePendingUpload({
-            target: 'avatar',
-            userId: sessionUserId,
-            uri,
-            fileName,
-            mimeType,
-          });
-        } catch {
-          setPrompt({ visible: true, title: 'Upload failed', message: 'Your photo could not be queued. Please try again.' });
-          setUploadingAvatar(false);
-          return;
-        }
-        setUploadingAvatar(false);
-        setPrompt({
-          visible: true,
-          title: 'Upload queued',
-          message: 'Avatar upload will retry automatically when the connection/service is healthy.',
-        });
-        return;
-      }
-      setUploadingAvatar(false);
-      setPrompt({ visible: true, title: 'Upload failed', message: upload.error || 'Unable to upload your profile image. Please try again.' });
-      return;
-    }
-
-    const saved = await saveProfileEdits(sessionUserId, { avatarUrl: upload.url });
-    setUploadingAvatar(false);
-    if (!saved) {
-      try {
-        await enqueuePendingUpload({ target: 'avatar', userId: sessionUserId, uri, uploadedUrl: upload.url });
-        setPrompt({ visible: true, title: 'Photo uploaded', message: 'Your profile will update when the connection is restored.' });
-      } catch {
-        setPrompt({ visible: true, title: 'Save failed', message: 'Your profile photo could not be updated. Please try again.' });
-      }
-      return;
-    }
-    setForm((prev) => ({ ...prev, avatarUrl: upload.url }));
   };
 
   return (
@@ -175,8 +109,8 @@ export function EditProfileScreen({ navigation }: any) {
         <Syne size={13} style={{ color: t.textMute, letterSpacing: 1.5, marginBottom: 8 }}>PROFILE PHOTO</Syne>
         <View style={{ marginBottom: sp.lg, alignItems: 'center' }}>
           <View style={{ width: 96, height: 96, borderRadius: 48, overflow: 'hidden', borderWidth: 2, borderColor: t.border, backgroundColor: t.surface, alignItems: 'center', justifyContent: 'center' }}>
-            {form.avatarUrl ? (
-              <Image source={{ uri: form.avatarUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+            {photo?.uri || form.avatarUrl ? (
+              <Image source={{ uri: photo?.uri || form.avatarUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
             ) : (
               <Syne size={24} style={{ color: t.text }}>
                 {toInitials(form.name, 'ME')}
@@ -190,8 +124,8 @@ export function EditProfileScreen({ navigation }: any) {
           </View>
           <Pressable
             onPress={() => { void pickAvatar(); }}
-            style={{ marginTop: 10, borderWidth: 2, borderColor: t.border, paddingVertical: 8, paddingHorizontal: 14 }}
-            disabled={uploadingAvatar}
+            style={{ marginTop: 10, borderWidth: 1, borderRadius: 12, borderColor: t.border, paddingVertical: 8, paddingHorizontal: 14 }}
+            disabled={saving}
           >
             <Sans size={12} weight="700" color={t.text}>{uploadingAvatar ? 'Uploading...' : 'Change Avatar'}</Sans>
           </Pressable>
@@ -205,7 +139,7 @@ export function EditProfileScreen({ navigation }: any) {
             onChangeText={(name) => setForm((p) => ({ ...p, name }))}
             placeholder="Your Name"
             placeholderTextColor={t.textDim}
-            style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
+            style={{ backgroundColor: t.surface, borderWidth: 1, borderRadius: 12, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
           />
 
           <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>CITY</Sans>
@@ -214,60 +148,13 @@ export function EditProfileScreen({ navigation }: any) {
             onChangeText={(city) => setForm((p) => ({ ...p, city }))}
             placeholder="Your City"
             placeholderTextColor={t.textDim}
-            style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
+            style={{ backgroundColor: t.surface, borderWidth: 1, borderRadius: 12, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
           />
 
-          <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>EMAIL</Sans>
-          <TextInput
-            value={form.email}
-            editable={false}
-            selectTextOnFocus={false}
-            placeholder="you@example.com"
-            placeholderTextColor={t.textDim}
-            style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, padding: sp.md, color: t.textDim, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
-          />
-
-          <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>PHONE</Sans>
-          <TextInput
-            value={form.mobile}
-            onChangeText={(mobile) => setForm((p) => ({ ...p, mobile: mobile.replace(/\D/g, '') }))}
-            placeholder="9876543210"
-            keyboardType="phone-pad"
-            placeholderTextColor={t.textDim}
-            style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
-          />
-
-          <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>AGE</Sans>
-          <TextInput
-            value={form.age}
-            onChangeText={(age) => setForm((p) => ({ ...p, age: age.replace(/\D/g, '').slice(0, 3) }))}
-            placeholder="24"
-            keyboardType="number-pad"
-            placeholderTextColor={t.textDim}
-            style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
-          />
-
-          <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>GENDER</Sans>
-          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
-            {['male', 'female', 'other'].map((value) => (
-              <Pressable
-                key={value}
-                onPress={() => setForm((p) => ({ ...p, gender: value }))}
-                style={{
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                  backgroundColor: form.gender === value ? t.text : t.surface,
-                  borderWidth: 2,
-                  borderColor: t.border,
-                }}
-              >
-                <Sans size={12} weight="700" color={form.gender === value ? t.bg : t.text}>
-                  {value.charAt(0).toUpperCase() + value.slice(1)}
-                </Sans>
-              </Pressable>
-            ))}
-          </View>
-
+          <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>USERNAME</Sans>
+          <TextInput accessibilityLabel="Username" value={form.username} onChangeText={value => setForm(p => ({...p, username: value.toLowerCase()}))}
+            maxLength={20} autoCapitalize="none" autoCorrect={false} style={{color: t.text, padding: sp.md, marginBottom: 12,
+              backgroundColor: t.surface, borderColor: t.border, borderWidth: 1, borderRadius: 12}} />
           <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>BIO</Sans>
           <TextInput
             value={form.bio}
@@ -276,7 +163,7 @@ export function EditProfileScreen({ navigation }: any) {
             placeholderTextColor={t.textDim}
             multiline
             maxLength={160}
-            style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 14, minHeight: 80, textAlignVertical: 'top' }}
+            style={{ backgroundColor: t.surface, borderWidth: 1, borderRadius: 12, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 14, minHeight: 80, textAlignVertical: 'top' }}
           />
         </View>
 
@@ -299,7 +186,7 @@ export function EditProfileScreen({ navigation }: any) {
         </View>
         <Pressable
           onPress={() => setActivityPickerVisible(true)}
-          style={{ borderWidth: 2, borderColor: t.border, paddingVertical: 12, alignItems: 'center', marginBottom: sp.xl }}
+          style={{ borderWidth: 1, borderRadius: 12, borderColor: t.border, paddingVertical: 12, alignItems: 'center', marginBottom: sp.xl }}
         >
           <Sans size={13} weight="600" color={t.text}>Manage Activities ({form.activities.length})</Sans>
         </Pressable>
@@ -324,7 +211,6 @@ export function EditProfileScreen({ navigation }: any) {
         primaryAction="OK"
         onPrimary={() => {
           setPrompt((p) => ({ ...p, visible: false }));
-          if (prompt.success) navigation.goBack();
         }}
         onClose={() => setPrompt((p) => ({ ...p, visible: false }))}
       />
@@ -333,4 +219,3 @@ export function EditProfileScreen({ navigation }: any) {
     </View>
   );
 }
-

@@ -64,7 +64,7 @@ export function PostPhotoEditor({ source, preview, aspect, filter, crop, busy, o
             scaleX: r.width / w,
             scaleY: r.height / h,
             zoom: z,
-            pinch: b ? Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY) : 0,
+            pinch: a && b ? Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY) : 0,
           };
         },
         onPanResponderMove: (e, g) => {
@@ -79,8 +79,8 @@ export function PostPhotoEditor({ source, preview, aspect, filter, crop, busy, o
               setZoom(Math.max(1, Math.min(3, (start.current.zoom * span) / start.current.pinch)));
           }
           setCenter({
-            x: start.current.x - g.dx * start.current.scaleX,
-            y: start.current.y - g.dy * start.current.scaleY,
+            x: Math.max(0, Math.min(1, start.current.x - g.dx * start.current.scaleX)),
+            y: Math.max(0, Math.min(1, start.current.y - g.dy * start.current.scaleY)),
           });
         },
         onPanResponderTerminationRequest: () => false,
