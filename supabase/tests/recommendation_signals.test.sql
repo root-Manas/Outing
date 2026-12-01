@@ -36,7 +36,7 @@ CREATE TEMP TABLE event AS WITH inserted AS (
 SELECT public.change_outing_attendance_v1((SELECT id FROM event));
 SELECT is((public.get_my_recommendations_v1()#>>'{weights,rank-run}')::float8,0.375::float8,'committed attendance teaches a strong preference');
 SELECT public.change_outing_attendance_v1((SELECT id FROM event));
-SELECT public.leave_outing_v1((SELECT id FROM event));
+SELECT public.leave_outing_with_reason_v1((SELECT id FROM event),'Schedule conflict');
 SELECT is((public.get_my_recommendations_v1()#>>'{weights,rank-run}')::float8,0::float8,'retry and leave restore the previous preference');
 
 INSERT INTO public.posts(user_id,activity_id,text,created_at)
