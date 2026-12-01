@@ -1,4 +1,4 @@
-import { feedPreviewUrl } from '../src/services/feedPreview';
+import { feedPreviewUrl } from '../src/features/media/feedPreview.ts';
 
 const owner = 'fc881bb4-b3a6-4c9b-814a-0492026ca87c';
 const base = 'posts/' + owner + '/v1-3f0db27e-dd34-41b5-a69e-4b9b14788e99';

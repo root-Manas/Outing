@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { ChatThreadScreen } from '../src/screens/chat/ChatThreadScreen';
+import { ChatThreadScreen } from '../src/pages/chat/ChatThreadScreen.tsx';
 
 jest.mock('react-native', () => ({
   View: 'View', FlatList: 'FlatList', Image: 'Image', TextInput: 'TextInput', Text: 'Text',
@@ -11,25 +11,25 @@ jest.mock('react-native', () => ({
 jest.mock('react-native-safe-area-context', () => ({SafeAreaView:'SafeAreaView'}));
 jest.mock('react-native-svg', () => ({__esModule: true, default: 'Svg', Path: 'Path'}));
 jest.mock('@react-navigation/native', () => ({useIsFocused: () => true}));
-jest.mock('../src/screens/chat/ChatPhotoPreview', () => ({ChatPhotoPreview: 'ChatPhotoPreview'}));
-jest.mock('../src/screens/chat/GroupChatDetails', () => ({GroupChatDetails: 'GroupChatDetails'}));
-jest.mock('../src/components/PlaceLink', () => ({PlaceLink: 'PlaceLink'}));
-jest.mock('../src/components/Wordmark', () => ({Sans: 'Sans', Syne: 'Syne'}));
-jest.mock('../src/components/NeoBtn', () => ({NeoBtn: 'NeoBtn'}));
-jest.mock('../src/components/ChatComponents', () => ({ChatAvatar: 'ChatAvatar', MessageActionMenu: 'Menu'}));
-jest.mock('../src/theme/ThemeContext', () => ({useTheme: () => ({t: {}})}));
-jest.mock('../src/screens/chat/threadPreferences', () => ({threadPreferenceKey: () => '', useThreadPreferences: () => undefined}));
-jest.mock('../src/services/mediaArea', () => ({readMediaArea: () => new Promise(() => {})}));
-jest.mock('../src/services/locationService', () => ({
+jest.mock('../src/components/chat/ChatPhotoPreview.tsx', () => ({ChatPhotoPreview: 'ChatPhotoPreview'}));
+jest.mock('../src/pages/chat/GroupChatDetails.tsx', () => ({GroupChatDetails: 'GroupChatDetails'}));
+jest.mock('../src/components/PlaceLink.tsx', () => ({PlaceLink: 'PlaceLink'}));
+jest.mock('../src/components/Wordmark.tsx', () => ({Sans: 'Sans', Syne: 'Syne'}));
+jest.mock('../src/components/NeoBtn.tsx', () => ({NeoBtn: 'NeoBtn'}));
+jest.mock('../src/components/chat/ChatComponents.tsx', () => ({ChatAvatar: 'ChatAvatar', MessageActionMenu: 'Menu'}));
+jest.mock('../src/theme/ThemeContext.tsx', () => ({useTheme: () => ({t: {}})}));
+jest.mock('../src/features/chat/threadPreferences.ts', () => ({threadPreferenceKey: () => '', useThreadPreferences: () => undefined}));
+jest.mock('../src/features/media/mediaArea.ts', () => ({readMediaArea: () => new Promise(() => {})}));
+jest.mock('../src/features/outings/locationService.ts', () => ({
   requestLocationPermissionOS: async () => 'granted', getResolvedCurrentLocation: async () => ({city: 'Surat', latitude: 21, longitude: 73}),
 }));
 jest.mock('react-native-image-picker', () => ({launchImageLibrary: async () => ({assets: [{uri:'content://photo'}]})}));
-jest.mock('../src/services/chatPhotoService', () => ({
+jest.mock('../src/features/chat/chatPhotoService.ts', () => ({
   chatPhotoSource: async () => ({uri:'https://photos.invalid/photo',headers:{ Authorization:'Bearer test' }}),
   validatePhoto: jest.fn(), resolvePhotoConversation: async (id: number) => id,
   uploadChatPhoto: (...args: unknown[]) => mockPhoto(...args),
 }));
-jest.mock('../src/store/appStore', () => ({
+jest.mock('../src/store/appStore.ts', () => ({
   useAppStore: Object.assign((selector: (s: typeof mockState) => unknown) => selector(mockState), {getState: () => mockState}),
 }));
 const mockPhoto = jest.fn().mockResolvedValue({id:11,type:'image',name:'photo.jpg'});

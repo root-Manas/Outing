@@ -1,8 +1,8 @@
-jest.mock('../src/services/supabaseClient',()=>({
+jest.mock('../src/lib/supabaseClient.ts',()=>({
   supabase:{rpc:jest.fn(),auth:{getSession:jest.fn()},channel:jest.fn()},
 }));
-import { subscribeChatLive } from '../src/services/chatLiveTransport';
-import { supabase } from '../src/services/supabaseClient';
+import { subscribeChatLive } from '../src/features/chat/chatLiveTransport.ts';
+import { supabase } from '../src/lib/supabaseClient.ts';
 
 it('uses one authenticated edge connection, recovers after a disconnect and disposes it on blur', async ()=>{
   jest.useFakeTimers();

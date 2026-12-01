@@ -1,5 +1,5 @@
-import { readPostPoint } from '../src/services/postMedia';
-import { outingVenue } from '../src/services/outingVenue';
+import { readPostPoint } from '../src/features/media/postMedia.ts';
+import { outingVenue } from '../src/features/outings/outingVenue.ts';
 
 test('a saved geography pin survives refresh without exposing coordinates in the label', () => {
   const point = { latitude: 18.5, longitude: 73.8 };

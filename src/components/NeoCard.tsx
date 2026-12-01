@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Pressable, ViewStyle } from 'react-native';
-import { useTheme } from '../theme/ThemeContext';
+import { useTheme } from '../theme/ThemeContext.tsx';
 
 interface NeoCardProps {
   children: React.ReactNode;

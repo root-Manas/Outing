@@ -9,7 +9,7 @@ jest.mock('@env', () => ({
   SUPABASE_ANON_KEY: 'anon-key',
 }), { virtual: true });
 
-jest.mock('../src/services/supabaseClient', () => {
+jest.mock('../src/lib/supabaseClient.ts', () => {
   const chain = {
     select: jest.fn(() => chain),
     eq: jest.fn(() => chain),
@@ -41,11 +41,11 @@ jest.mock('../src/services/supabaseClient', () => {
   };
 });
 
-import { useAppStore, Group, Outing, Post } from '../src/store/appStore';
-import { restoreAppSession, watchAppSession } from '../src/services/appSession';
-import { supabase } from '../src/services/supabaseClient';
-import { createCustomActivity, resolveActivityIds } from '../src/services/activityService';
-import { saveProfileEdits } from '../src/services/profileService';
+import { useAppStore, Group, Outing, Post } from '../src/store/appStore.ts';
+import { restoreAppSession, watchAppSession } from '../src/features/auth/appSession.ts';
+import { supabase } from '../src/lib/supabaseClient.ts';
+import { createCustomActivity, resolveActivityIds } from '../src/features/activities/activityService.ts';
+import { saveProfileEdits } from '../src/features/people/profileService.ts';
 
 describe('custom activity persistence', () => {
   const owner = 'account-a';
@@ -123,7 +123,7 @@ describe('restoring authenticated app data', () => {
 
   it('clears the prior account before syncing a new identity', async () => {
     (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce({ data: { session }, error: null });
-    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ error: null });
+    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ data: { user: session.user }, error: null });
     (supabase.rpc as jest.Mock).mockResolvedValueOnce({data: {
       profile: {id:'account-b', onboarding_completed_at:'2026-01-01'}, activities:[{activity_id:'cycling'}]
     }, error:null});
@@ -136,7 +136,7 @@ describe('restoring authenticated app data', () => {
 
   it('never resumes onboarding from an unavailable profile', async () => {
     (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce({ data: { session }, error: null });
-    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ error: null });
+    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ data: { user: session.user }, error: null });
     (supabase.rpc as jest.Mock).mockResolvedValueOnce({data:null,error:{code:'57014',message:'timeout'}});
     await expect(restoreAppSession()).resolves.toBe('unavailable');
     expect(useAppStore.getState().savedPosts).toEqual([]);
@@ -145,7 +145,7 @@ describe('restoring authenticated app data', () => {
 
   it('never infers a completed user needs to select interests again when they later clear them', async () => {
     (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce({ data: { session }, error: null });
-    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ error: null });
+    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({ data: { user: session.user }, error: null });
     (supabase.rpc as jest.Mock).mockResolvedValueOnce({data:{
       profile:{id:'account-b',onboarding_completed_at:'2026-01-01'},activities:[]
     },error:null});
@@ -193,6 +193,34 @@ describe('session restore deadline', () => {
     stop = watchAppSession(status);
   });
   afterEach(() => { stop(); jest.useRealTimers(); });
+
+  it('enters guest mode immediately without rereading an empty auth store', () => {
+    notify('INITIAL_SESSION', null);
+    expect(status).toHaveBeenLastCalledWith('signedOut');
+    expect(supabase.auth.getSession).not.toHaveBeenCalled();
+    expect(supabase.auth.getUser).not.toHaveBeenCalled();
+  });
+
+  it('validates a stored token remotely without a second local session read or onboarding fetch', async () => {
+    useAppStore.setState({currentUserUid:'owner',onboardingComplete:true});
+    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({data:{user:session.user},error:null});
+    notify('INITIAL_SESSION',{...session,access_token:'cached'});
+    await jest.advanceTimersByTimeAsync(0);
+    expect(status).toHaveBeenLastCalledWith('signedIn');
+    expect(supabase.auth.getUser).toHaveBeenCalledWith('cached');
+    expect(supabase.auth.getSession).not.toHaveBeenCalled();
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('never opens one owner’s cached profile with a token for someone else', async () => {
+    useAppStore.setState({currentUserUid:'owner',onboardingComplete:true});
+    (supabase.auth.getUser as jest.Mock).mockResolvedValueOnce({data:{user:{id:'other'}},error:null});
+    notify('INITIAL_SESSION',{...session,access_token:'different-owner'});
+    await jest.advanceTimersByTimeAsync(0);
+    expect(status).toHaveBeenLastCalledWith('signedOut');
+    expect(useAppStore.getState().currentUserUid).toBeNull();
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
 
   it('offers a retry when auth never emits the initial session', () => {
     jest.advanceTimersByTime(20000);
@@ -592,9 +620,15 @@ describe('area discovery pages', () => {
       const sync = useAppStore.getState().syncBackendData({ force: true });
       await Promise.resolve();
       expect(useAppStore.getState().outings.map(o => o.id)).toEqual([5]);
-      finishSnapshot({ data: { outings: [row(6)] } });
+      finishSnapshot({ data: { outings: [row(6)], memberships: [
+        {group_id: 4, user_id: 'owner'}, {group_id: 4, user_id: 'peer'}, {group_id: 4, user_id: 'peer'},
+      ] } });
       await sync;
       expect(useAppStore.getState().outings.map(o => o.id).sort()).toEqual([5, 6]);
+      const {groupMembers, currentUserId} = useAppStore.getState();
+      expect(groupMembers[4]).toHaveLength(2);
+      expect(groupMembers[4][0]).toBe(currentUserId);
+      expect(groupMembers[4][1]).not.toBe(currentUserId);
     } finally {
       chat.mockRestore();
     }

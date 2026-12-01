@@ -17,6 +17,7 @@ class MainApplication : Application(), ReactApplication {
           add(PushRegistrationPackage())
           add(PostMediaPackage())
           add(VenueSearchPackage())
+          add(ContactInvitationPackage())
         },
     )
   }

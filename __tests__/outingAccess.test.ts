@@ -1,5 +1,5 @@
-import { outingAccess } from '../src/services/outingAccess';
-import type { Outing } from '../src/store/appStore';
+import { outingAccess } from '../src/features/outings/outingAccess.ts';
+import type { Outing } from '../src/store/appStore.ts';
 
 const plan = { id: 1, createdBy: 1, hostUserId: 'host', date: '2030-01-12', time: '08:00',
   visibility: 'public', joinMode: 'instant', attendees: 1, max: 3, invitedUserIds: [] } as unknown as Outing;

@@ -1,13 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { discardQueuedAvatar, enqueuePendingUpload, flushPendingUploads, uploadMedia, uploadFileRequest } from '../src/services/uploadService';
+import { discardQueuedAvatar, enqueuePendingUpload, flushPendingUploads, uploadMedia, uploadFileRequest } from '../src/features/media/uploadService.ts';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn(), setItem: jest.fn(),
 }));
-import { supabase } from '../src/services/supabaseClient';
+import { supabase } from '../src/lib/supabaseClient.ts';
 import { NativeModules } from 'react-native';
-jest.mock('../src/services/supabaseClient', () => ({ supabase: { functions: { invoke: jest.fn() } } }));
-jest.mock('../src/services/supabaseRequest', () => ({ getFreshAccessToken: async () => 'session', refreshSessionSingleFlight: jest.fn() }));
+jest.mock('../src/lib/supabaseClient.ts', () => ({ supabase: { functions: { invoke: jest.fn() } } }));
+jest.mock('../src/lib/supabaseRequest.ts', () => ({ getFreshAccessToken: async () => 'session', refreshSessionSingleFlight: jest.fn() }));
 jest.mock('react-native', () => ({ NativeModules: { OutingPostMedia: { prepare: jest.fn(), preview: jest.fn(), discard: jest.fn() } } }));
 jest.mock('@env', () => ({ SUPABASE_ANON_KEY: 'test' }), { virtual: true });
 

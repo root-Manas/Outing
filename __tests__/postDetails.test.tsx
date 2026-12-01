@@ -1,16 +1,16 @@
 import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
-import { PostDetailsScreen } from '../src/screens/details/PostDetailsScreen';
+import { PostDetailsScreen } from '../src/pages/feed/PostDetailsScreen.tsx';
 
 jest.mock('react-native', () => ({ View: 'View', ScrollView: 'ScrollView', Pressable: 'Pressable', TextInput: 'TextInput', Modal: 'Modal', Image: 'Image' }));
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
-jest.mock('../src/components/FeedVideo', () => ({ FeedVideo: 'FeedVideo' }));
-jest.mock('../src/components/PlaceLink', () => ({ PlaceLink: 'PlaceLink' }));
-jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => ({ t: {} }) }));
-jest.mock('../src/components/Header', () => ({ Header: 'Header' }));
-jest.mock('../src/components/Wordmark', () => ({ Sans: 'Sans', Syne: 'Syne' }));
-jest.mock('../src/components/Tags', () => ({ ActTag: 'ActTag' }));
-jest.mock('../src/store/appStore', () => ({
+jest.mock('../src/components/feed/FeedVideo.tsx', () => ({ FeedVideo: 'FeedVideo' }));
+jest.mock('../src/components/PlaceLink.tsx', () => ({ PlaceLink: 'PlaceLink' }));
+jest.mock('../src/theme/ThemeContext.tsx', () => ({ useTheme: () => ({ t: {} }) }));
+jest.mock('../src/components/Header.tsx', () => ({ Header: 'Header' }));
+jest.mock('../src/components/Wordmark.tsx', () => ({ Sans: 'Sans', Syne: 'Syne' }));
+jest.mock('../src/components/Tags.tsx', () => ({ ActTag: 'ActTag' }));
+jest.mock('../src/store/appStore.ts', () => ({
   useAppStore: (selector: (state: typeof mockState) => unknown) => selector(mockState),
 }));
 

@@ -1,8 +1,8 @@
 import React from 'react';
 import { View, Modal, Pressable } from 'react-native';
-import { useTheme } from '../theme/ThemeContext';
-import { Syne, Sans } from './Wordmark';
-import { sp } from '../theme/tokens';
+import { useTheme } from '../theme/ThemeContext.tsx';
+import { Syne, Sans } from './Wordmark.tsx';
+import { sp } from '../theme/tokens.ts';
 
 interface CustomPromptProps {
   visible: boolean;
@@ -30,7 +30,7 @@ export function CustomPrompt({
   if (!visible) return null;
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose || onSecondary}>
+    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose || onSecondary}>
       <View style={{
         flex: 1, backgroundColor: t.overlay,
         alignItems: 'center', justifyContent: 'center',

@@ -11,6 +11,17 @@
 RCT_EXPORT_MODULE();
 + (BOOL)requiresMainQueueSetup { return NO; }
 
+RCT_EXPORT_METHOD(requestCameraAccess:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
+  AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+  if (status == AVAuthorizationStatusNotDetermined) {
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
+      resolve(granted ? @"granted" : @"blocked");
+    }];
+  } else {
+    resolve(status == AVAuthorizationStatusAuthorized ? @"granted" : @"blocked");
+  }
+}
+
 - (NSURL *)directory {
   return [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:@"outing-post-media" isDirectory:YES];
 }

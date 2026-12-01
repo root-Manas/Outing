@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState, ReactNode } from 'react';
 import { useColorScheme } from 'react-native';
-import { ThemeTokens, themes } from './tokens';
+import { ThemeTokens, themes } from './tokens.ts';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 interface ThemeContextType {

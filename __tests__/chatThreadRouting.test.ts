@@ -1,4 +1,4 @@
-import { navigateToChatThread } from '../src/navigation/routeHelpers';
+import { navigateToChatThread } from '../src/app/routeHelpers.ts';
 
 test('opens a profile conversation above the current page so back returns to the profile', () => {
   const navigate = jest.fn();

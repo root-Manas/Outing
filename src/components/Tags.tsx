@@ -1,9 +1,9 @@
-import { useActivityCatalog } from '../services/activityService';
+import { useActivityCatalog } from '../features/activities/activityService.ts';
 import React from 'react';
 import { View } from 'react-native';
-import { useTheme } from '../theme/ThemeContext';
-import { skillInfo } from '../data/catalog';
-import { Sans } from './Wordmark';
+import { useTheme } from '../theme/ThemeContext.tsx';
+import { skillInfo } from '../lib/catalog.ts';
+import { Sans } from './Wordmark.tsx';
 
 export function ActTag({ id }: { id: string }) {
   const { t } = useTheme();
@@ -47,46 +47,6 @@ export function SkillTag({ level }: { level: string }) {
     >
       <Sans size={10} weight="700" color={t.textSub}>
         {info.label}
-      </Sans>
-    </View>
-  );
-}
-
-export function PtsTag({ pts }: { pts: number }) {
-  const { t } = useTheme();
-
-  return (
-    <View
-      style={{
-        backgroundColor: t.surface,
-        borderWidth: 1,
-        borderColor: t.border,
-        paddingHorizontal: 6,
-        paddingVertical: 3,
-      }}
-    >
-      <Sans size={10} weight="700" color={t.textSub}>
-        {pts} pts
-      </Sans>
-    </View>
-  );
-}
-
-export function TrustedBadge() {
-  const { t } = useTheme();
-
-  return (
-    <View
-      style={{
-        backgroundColor: t.text,
-        borderWidth: 1,
-        borderColor: t.text,
-        paddingHorizontal: 5,
-        paddingVertical: 2,
-      }}
-    >
-      <Sans size={9} weight="700" color={t.bg}>
-        Verified
       </Sans>
     </View>
   );

@@ -9,11 +9,11 @@ jest.mock('@env', () => ({
   SUPABASE_ANON_KEY: 'anon-key',
 }), { virtual: true });
 
-import { joinOuting, leaveOuting } from '../src/services/outingAttendance';
-import { supabase } from '../src/services/supabaseClient';
-import { useAppStore } from '../src/store/appStore';
+import { joinOuting, leaveOuting } from '../src/features/outings/outingAttendance.ts';
+import { supabase } from '../src/lib/supabaseClient.ts';
+import { useAppStore } from '../src/store/appStore.ts';
 
-jest.mock('../src/services/supabaseClient', () => ({ supabase: { rpc: jest.fn() } }));
+jest.mock('../src/lib/supabaseClient.ts', () => ({ supabase: { rpc: jest.fn() } }));
 
 const rpc = supabase.rpc as jest.Mock;
 const sync = jest.fn(() => new Promise<void>(() => {}));
@@ -78,4 +78,10 @@ it('surfaces failed writes and unexpected responses', async () => {
   await expect(joinOuting(71)).rejects.toThrow('Offline');
   await expect(joinOuting(71)).rejects.toThrow('Unknown outing attendance response');
   expect(sync).not.toHaveBeenCalled();
+});
+
+it('submits the trimmed departure reason in the same RPC that releases the seat', async () => {
+  rpc.mockResolvedValue({data:{decision:'left',seats:1}});
+  await leaveOuting(71,'  Plans changed  ');
+  expect(rpc).toHaveBeenCalledWith('leave_outing_with_reason_v1',{p_outing:71,p_reason:'Plans changed'});
 });

@@ -1,4 +1,4 @@
-import { formatOutingDistance, outingLocationScore, outingDistanceMeters } from '../src/services/outingDiscovery';
+import { formatOutingDistance, outingLocationScore, outingDistanceMeters } from '../src/features/outings/outingDiscovery.ts';
 
 it('ranks a closer pinned venue first and never estimates distance from a city label', () => {
   expect(outingLocationScore('Pune', '', 0)).toBeGreaterThan(outingLocationScore('Pune', '', 5000));
@@ -11,7 +11,7 @@ it('ranks a closer pinned venue first and never estimates distance from a city l
 
 it('ranks by actual venue point locally, including legacy private outing pins', () => {
   const distance = (location: string, venuePoint?: { latitude: number; longitude: number }) =>
-    outingDistanceMeters(0, 0, {location, venuePoint} as import('../src/store/appStore').Outing);
+    outingDistanceMeters(0, 0, {location, venuePoint} as import('../src/store/appStore.ts').Outing);
   expect(distance('Mall', { latitude: 0, longitude: 0.01 })).toBe(1112);
   expect(distance('Cafe @ 0, 0.01')).toBe(1112);
   expect(distance('https://www.google.com/maps/search/?api=1&query=0,0.01')).toBe(1112);

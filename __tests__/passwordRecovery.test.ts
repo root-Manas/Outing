@@ -1,5 +1,5 @@
 import { AuthClient } from '@supabase/supabase-js';
-import { createPasswordRecovery } from '../src/services/passwordRecovery';
+import { createPasswordRecovery } from '../src/features/auth/passwordRecovery.ts';
 
 jest.mock('@supabase/supabase-js', () => ({ AuthClient: jest.fn() }));
 const mockClient = AuthClient as unknown as jest.Mock;

@@ -1,20 +1,20 @@
 import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
-import { SharedItemScreen } from '../src/screens/details/SharedItemScreen';
-import { useAppStore } from '../src/store/appStore';
-import { outingAccess } from '../src/services/outingAccess';
-import { supabase } from '../src/services/supabaseClient';
+import { SharedItemScreen } from '../src/pages/shared/SharedItemScreen.tsx';
+import { useAppStore } from '../src/store/appStore.ts';
+import { outingAccess } from '../src/features/outings/outingAccess.ts';
+import { supabase } from '../src/lib/supabaseClient.ts';
 
 jest.mock('react-native', () => ({ View: 'View', ActivityIndicator: 'ActivityIndicator' }));
-jest.mock('../src/components/Header', () => ({ Header: 'Header' }));
-jest.mock('../src/components/NeoBtn', () => ({ NeoBtn: 'NeoBtn' }));
-jest.mock('../src/components/Wordmark', () => ({ Sans: 'Sans' }));
-jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => ({ t: {} }) }));
+jest.mock('../src/components/Header.tsx', () => ({ Header: 'Header' }));
+jest.mock('../src/components/NeoBtn.tsx', () => ({ NeoBtn: 'NeoBtn' }));
+jest.mock('../src/components/Wordmark.tsx', () => ({ Sans: 'Sans' }));
+jest.mock('../src/theme/ThemeContext.tsx', () => ({ useTheme: () => ({ t: {} }) }));
 jest.mock('@env', () => ({ SUPABASE_URL: 'https://example.invalid' }), { virtual: true });
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn(async () => null), setItem: jest.fn(async () => undefined), removeItem: jest.fn(),
 }));
-jest.mock('../src/services/supabaseClient', () => ({ supabase: { rpc: jest.fn(), from: jest.fn() } }));
+jest.mock('../src/lib/supabaseClient.ts', () => ({ supabase: { rpc: jest.fn(), from: jest.fn() } }));
 
 const event = { title: 'Private walk', is_private: true, host_id: '11111111-1111-4111-8111-111111111111',
   start_time: '2100-01-10T10:00:00Z', join_mode: 'host_review', max_attendees: 5, attendance_count: 1 };

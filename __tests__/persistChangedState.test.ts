@@ -1,4 +1,4 @@
-import { persistChangedState } from '../src/store/persistChangedState';
+import { persistChangedState } from '../src/store/persistChangedState.ts';
 
 it('skips serializing retained chat history for transient updates and persists changes and sign-out', async () => {
   const json = jest.fn(() => ['hi']);

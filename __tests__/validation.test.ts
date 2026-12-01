@@ -1,4 +1,4 @@
-import { Validation } from '../src/services/validation';
+import { Validation } from '../src/lib/validation.ts';
 
 describe('Validation service', () => {
   describe('name', () => {

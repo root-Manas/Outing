@@ -1,7 +1,7 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, SafeAreaView, ScrollView } from 'react-native';
-import { recordCrash } from '../services/telemetryService';
-import { useTheme } from '../theme/ThemeContext';
+import { recordCrash } from '../features/session/telemetryService.ts';
+import { useTheme } from '../theme/ThemeContext.tsx';
 
 interface Props {
   children: ReactNode;

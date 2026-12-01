@@ -1,16 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NativeModules } from 'react-native';
-import { supabase } from '../src/services/supabaseClient';
-import { useAppStore } from '../src/store/appStore';
-import { checkDeviceEnrollment, refreshPushRegistration, setPushEnabled } from '../src/services/pushRegistration';
+import { supabase } from '../src/lib/supabaseClient.ts';
+import { useAppStore } from '../src/store/appStore.ts';
+import { checkDeviceEnrollment, refreshPushRegistration, setPushEnabled } from '../src/features/notifications/pushRegistration.ts';
 
 jest.mock('react-native', () => ({
   Platform: { OS: 'android' }, NativeModules: { OutingPush: { getInstallId: jest.fn(), getRegistration: jest.fn() } },
 }));
 jest.mock('@react-native-async-storage/async-storage', () => ({ getItem: jest.fn(), setItem: jest.fn() }));
-jest.mock('../src/services/supabaseClient', () => ({ supabase: { rpc: jest.fn() } }));
-jest.mock('../src/services/permissionService', () => ({ requestNotificationsPermissionOS: async () => 'granted' }));
-jest.mock('../src/store/appStore', () => ({ useAppStore: { getState: jest.fn() } }));
+jest.mock('../src/lib/supabaseClient.ts', () => ({ supabase: { rpc: jest.fn() } }));
+jest.mock('../src/features/permissions/permissionService.ts', () => ({ requestNotificationsPermissionOS: async () => 'granted' }));
+jest.mock('../src/store/appStore.ts', () => ({ useAppStore: { getState: jest.fn() } }));
 
 beforeEach(() => {
   jest.clearAllMocks();

@@ -1,11 +1,11 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { View, FlatList, ScrollView, TextInput, Pressable, Text, Modal, KeyboardAvoidingView, Platform, Alert } from 'react-native';
-import { useTheme } from '../theme/ThemeContext';
-import { Syne, Sans } from './Wordmark';
-import { sp } from '../theme/tokens';
-import { ACTIVITY_CATEGORIES, Activity } from '../data/catalog';
-import { createCustomActivity, resolveActivityIds, useActivityCatalog, useLoadCustomActivities } from '../services/activityService';
-import { useAppStore } from '../store/appStore';
+import { useTheme } from '../theme/ThemeContext.tsx';
+import { Syne, Sans } from './Wordmark.tsx';
+import { sp } from '../theme/tokens.ts';
+import { ACTIVITY_CATEGORIES, Activity } from '../lib/catalog.ts';
+import { createCustomActivity, resolveActivityIds, useActivityCatalog, useLoadCustomActivities } from '../features/activities/activityService.ts';
+import { useAppStore } from '../store/appStore.ts';
 
 interface ActivityBubblePickerProps {
   selected: string[];
@@ -311,7 +311,7 @@ export function ActivityBubblePicker({
         </>}
       />
 
-      <Modal visible={addingCustom} transparent animationType="fade" onRequestClose={closeCustomForm}>
+      <Modal visible={addingCustom} transparent animationType="none" onRequestClose={closeCustomForm}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
           <Pressable onPress={closeCustomForm} style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
             <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.bg, borderTopWidth: 2, borderTopColor: t.border, padding: sp.lg, paddingBottom: 40 }}>
@@ -379,7 +379,7 @@ export function ActivityBubblePicker({
 
   if (modal) {
     return (
-      <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <Modal visible={visible} animationType="none" onRequestClose={onClose}>
         {content}
       </Modal>
     );

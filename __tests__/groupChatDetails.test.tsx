@@ -1,19 +1,19 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { GroupChatDetails } from '../src/screens/chat/GroupChatDetails';
-import type { ChatGroupThread } from '../src/store/appStore';
+import { GroupChatDetails } from '../src/pages/chat/GroupChatDetails.tsx';
+import type { ChatGroupThread } from '../src/store/appStore.ts';
 
 jest.mock('react-native', () => ({ View:'View', TextInput:'TextInput', Image:'Image', Modal:'Modal', ScrollView:'ScrollView', Pressable:'Pressable', NativeModules:{OutingPostMedia:{prepare:(...args: unknown[])=>mockPrepare(...args), discard:(uri:string)=>mockDiscard(uri)}} }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView:'SafeAreaView' }));
 jest.mock('react-native-image-picker', () => ({ launchImageLibrary: async () => ({assets:[{uri:'content://input.heic',type:'image/heic'}]}) }));
-jest.mock('../src/components/ChatComponents', () => ({ ChatAvatar:'ChatAvatar' }));
-jest.mock('../src/components/Header', () => ({ Header: ({right}: {right: React.ReactNode}) => right || null }));
-jest.mock('../src/components/NeoBtn', () => ({ NeoBtn:'NeoBtn' }));
-jest.mock('../src/components/Wordmark', () => ({ Sans:'Sans', Syne:'Syne' }));
-jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => ({ t:{} }) }));
-jest.mock('../src/services/chatPhotoService', () => ({ validatePhoto:jest.fn(), uploadChatPhoto:(...args: unknown[])=>mockUpload(...args) }));
-jest.mock('../src/services/supabaseClient', () => ({ supabase: { rpc: (...args: unknown[]) => mockRpc(...args) } }));
-jest.mock('../src/store/appStore', () => ({
+jest.mock('../src/components/chat/ChatComponents.tsx', () => ({ ChatAvatar:'ChatAvatar' }));
+jest.mock('../src/components/Header.tsx', () => ({ Header: ({right}: {right: React.ReactNode}) => right || null }));
+jest.mock('../src/components/NeoBtn.tsx', () => ({ NeoBtn:'NeoBtn' }));
+jest.mock('../src/components/Wordmark.tsx', () => ({ Sans:'Sans', Syne:'Syne' }));
+jest.mock('../src/theme/ThemeContext.tsx', () => ({ useTheme: () => ({ t:{} }) }));
+jest.mock('../src/features/chat/chatPhotoService.ts', () => ({ validatePhoto:jest.fn(), uploadChatPhoto:(...args: unknown[])=>mockUpload(...args) }));
+jest.mock('../src/lib/supabaseClient.ts', () => ({ supabase: { rpc: (...args: unknown[]) => mockRpc(...args) } }));
+jest.mock('../src/store/appStore.ts', () => ({
   stableUserIdFromUuid: () => 3,
   useAppStore: Object.assign((select: (s: typeof mockAccount) => unknown) => select(mockAccount), {
     getState: () => mockAccount, setState: (update: unknown) => mockUpdate(update),

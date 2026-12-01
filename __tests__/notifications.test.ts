@@ -1,9 +1,9 @@
-import { notificationDestination, refreshNotifications, markInboxRead } from '../src/services/notificationService';
-import { useAppStore } from '../src/store/appStore';
-import { supabase } from '../src/services/supabaseClient';
+import { notificationDestination, refreshNotifications, markInboxRead } from '../src/features/notifications/notificationService.ts';
+import { useAppStore } from '../src/store/appStore.ts';
+import { supabase } from '../src/lib/supabaseClient.ts';
 
-jest.mock('../src/services/supabaseClient', () => ({ supabase: { from: jest.fn(), rpc: jest.fn() } }));
-jest.mock('../src/store/appStore', () => ({ useAppStore: { getState: jest.fn(), setState: jest.fn() } }));
+jest.mock('../src/lib/supabaseClient.ts', () => ({ supabase: { from: jest.fn(), rpc: jest.fn() } }));
+jest.mock('../src/store/appStore.ts', () => ({ useAppStore: { getState: jest.fn(), setState: jest.fn() } }));
 
 const local = { id: 1, read: false };
 const state = {

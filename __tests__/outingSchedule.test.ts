@@ -1,5 +1,5 @@
-import { confirmedVenue, searchVenue, outingVenue, venueError, venueMapsUrl, venueWithPin } from '../src/services/outingVenue';
-import { bookingMonths, daysToOutingLabel, outingScheduleWindow, validNewOutingDate } from '../src/services/outingSchedule';
+import { confirmedVenue, savedVenue, venueInputText, searchVenue, outingVenue, venueError, venueMapsUrl, venueWithPin } from '../src/features/outings/outingVenue.ts';
+import { bookingMonths, daysToOutingLabel, localOutingSchedule, localTimeChoices, outingStart, outingScheduleWindow, validNewOutingDate } from '../src/features/outings/outingSchedule.ts';
 
 test('days to an outing counts local date boundaries', () => {
   const now = new Date(2026, 11, 31, 23, 59);
@@ -47,7 +47,7 @@ test('Maps opens shared short links and place links directly, while addresses op
 });
 
 it('stores place and search target pins without using a Maps viewport', () => {
-  expect(confirmedVenue('https://www.google.com/maps/search/18.51%2C+73.81/')).toBe('Google Maps location @ 18.51000, 73.81000');
+  expect(confirmedVenue('https://www.google.com/maps/search/18.51%2C+73.81/')).toBe('Pinned location @ 18.51000, 73.81000');
   expect(confirmedVenue('https://www.google.com/maps/place/Park/@18,74,12z')).toBeUndefined();
   expect(confirmedVenue('River Park')).toBeUndefined();
 });
@@ -57,4 +57,49 @@ it('resolves a shared Google Maps short link to its actual place pin', async () 
   try {
     await expect(searchVenue('https://maps.app.goo.gl/abc')).resolves.toEqual([{ label: 'River Park', latitude: 18.51, longitude: 73.81 }]);
   } finally { request.mockRestore(); }
+});
+
+it('keeps searchable addresses and unresolved links intact across edits and map opens', () => {
+  for (const text of ['77 River Road, Pune', 'https://maps.app.goo.gl/ABC123']) {
+    expect(savedVenue(text)).toBe(text);
+    expect(confirmedVenue(text)).toBeUndefined();
+    expect(venueMapsUrl(savedVenue(text))).toBe(venueMapsUrl(text));
+  }
+  expect(venueError('91, 181')).toBeTruthy();
+  expect(venueInputText('Meet here\nhttps://maps.app.goo.gl/ABC123')).toBe('https://maps.app.goo.gl/ABC123');
+});
+
+it('selects the actual directions destination and ignores camera positions', () => {
+  const pin = savedVenue('https://www.google.com/maps/dir/12,34/22,33/18.51,73.81/@0,0,12z');
+  expect(outingVenue(pin).query).toBe('18.51000, 73.81000');
+  expect(outingVenue('https://www.google.com/maps/dir/?api=1&destination=River+Road').label).toBe('River Road');
+  expect(outingVenue('https://www.google.com/maps/search/River+Road').label).toBe('River Road');
+  expect(confirmedVenue('https://www.google.com/maps/search/@18.51,73.81,12z')).toBeUndefined();
+});
+
+it('offers only real wall-clock times and keeps the original instant through a venue edit', () => {
+  const spring = localTimeChoices(2027, 2, 14, 2, 30);
+  expect(spring.map(time => time.getHours())).toEqual(new Date(2027, 2, 14, 2, 30).getHours() === 2 ? [2] : []);
+  const fall = localTimeChoices(2026, 10, 1, 1, 30);
+  const atMidnight = new Date(2026, 10, 1, 0).getTimezoneOffset();
+  const atNoon = new Date(2026, 10, 1, 12).getTimezoneOffset();
+  const possibleRepeat = new Date(fall[0].getTime() + (atNoon - atMidnight) * 60_000);
+  expect(fall).toHaveLength(atNoon > atMidnight && possibleRepeat.getHours() === 1 && possibleRepeat.getMinutes() === 30 ? 2 : 1);
+  for (const time of fall) {
+    const saved = localOutingSchedule(time.toISOString());
+    expect(outingStart(saved).getTime()).toBe(time.getTime());
+    expect(saved.time).toBe('01:30');
+  }
+});
+
+it('preserves the named Maps place when the query also contains its destination pin', () => {
+  const link = 'https://www.google.com/maps/place/River+Park/?q=18.51,73.81';
+  expect(savedVenue(link)).toBe('River Park @ 18.51000, 73.81000');
+  expect(outingVenue(link).label).toBe('River Park');
+});
+
+it('treats decimal and integer query pins alike without storing a coordinate as a place name', () => {
+  const link = 'https://maps.google.com/?q=loc:18,73';
+  expect(outingVenue(link).label).toBe('Pinned location');
+  expect(savedVenue(link)).toBe('Pinned location @ 18.00000, 73.00000');
 });

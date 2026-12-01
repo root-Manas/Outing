@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, TextInput, Text, TextInputProps, ViewStyle } from 'react-native';
-import { useTheme } from '../theme/ThemeContext';
+import { useTheme } from '../theme/ThemeContext.tsx';
 
 interface NeoInputProps {
   value: string;

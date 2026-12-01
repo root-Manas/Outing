@@ -1,11 +1,11 @@
 import React from 'react';
 import { View, Pressable } from 'react-native';
-import { useTheme } from '../theme/ThemeContext';
-import { Wordmark, Syne, Sans } from './Wordmark';
-import { sp } from '../theme/tokens';
+import { useTheme } from '../theme/ThemeContext.tsx';
+import { Wordmark, Syne, Sans } from './Wordmark.tsx';
+import { sp } from '../theme/tokens.ts';
 import { useNavigation } from '@react-navigation/native';
-import { useAppStore } from '../store/appStore';
-import { BackArrow } from './BackArrow';
+import { useAppStore } from '../store/appStore.ts';
+import { BackArrow } from './BackArrow.tsx';
 
 interface HeaderProps {
   title?: string;

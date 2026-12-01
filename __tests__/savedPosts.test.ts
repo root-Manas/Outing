@@ -7,12 +7,12 @@ jest.mock('@react-native-async-storage/async-storage', () => {
   };
 });
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { queueSavedPost, syncSavedPosts } from '../src/services/savedPosts';
-import { supabase } from '../src/services/supabaseClient';
-import { useAppStore } from '../src/store/appStore';
+import { queueSavedPost, syncSavedPosts } from '../src/features/feed/savedPosts.ts';
+import { supabase } from '../src/lib/supabaseClient.ts';
+import { useAppStore } from '../src/store/appStore.ts';
 
-jest.mock('../src/services/supabaseClient', () => ({supabase: {rpc: jest.fn()}}));
-jest.mock('../src/store/appStore', () => ({useAppStore: {getState: jest.fn(),setState: jest.fn()}}));
+jest.mock('../src/lib/supabaseClient.ts', () => ({supabase: {rpc: jest.fn()}}));
+jest.mock('../src/store/appStore.ts', () => ({useAppStore: {getState: jest.fn(),setState: jest.fn()}}));
 
 let state: {session:{user:{id:string}};savedPosts:number[]};
 let remote: Set<number>;

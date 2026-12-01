@@ -1,14 +1,14 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { AppState } from 'react-native';
-import { useHomeCoordinates } from '../src/services/useHomeCoordinates';
-import { readHomeLocationFix } from '../src/services/locationService';
+import { useHomeCoordinates } from '../src/features/outings/useHomeCoordinates.ts';
+import { readHomeLocationFix } from '../src/features/outings/locationService.ts';
 
 jest.mock('@react-navigation/native', () => ({
   useFocusEffect: (cb: () => void) => require('react').useEffect(cb, [cb]),
 }));
 jest.mock('react-native', () => ({ AppState: { currentState: 'active', addEventListener: jest.fn() } }));
-jest.mock('../src/services/locationService', () => ({ HOME_FIX_MAX_AGE_MS: 60_000, readHomeLocationFix: jest.fn() }));
+jest.mock('../src/features/outings/locationService.ts', () => ({ HOME_FIX_MAX_AGE_MS: 60_000, readHomeLocationFix: jest.fn() }));
 
 const read = jest.mocked(readHomeLocationFix);
 const point = { latitude: 30, longitude: 40 };
