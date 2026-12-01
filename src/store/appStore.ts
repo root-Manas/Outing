@@ -745,7 +745,8 @@ let lastBackendSyncAt = 0;
 const MIN_SYNC_INTERVAL_MS = 8000;
 let backendSyncTrailingTimer: ReturnType<typeof setTimeout> | null = null;
 let backendSyncPending = false;
-let feedFetchInFlight: Promise<boolean> | null = null;
+let feedFetchInFlight: { key: string; result: Promise<boolean> } | null = null;
+let feedRequestSequence = 0;
 let lastFeedFetchAt = 0;
 let lastFeedFetchKey = '';
 const MIN_FEED_FETCH_INTERVAL_MS = 15000;
@@ -2896,14 +2897,14 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     const force = !!options?.force;
     const key = `${sessionUserId}:${lat ?? 'na'}:${lng ?? 'na'}`;
     const now = Date.now();
-    if (feedFetchInFlight) {
-      return feedFetchInFlight;
-    }
-    if (!force && key === lastFeedFetchKey && now - lastFeedFetchAt < MIN_FEED_FETCH_INTERVAL_MS && get().posts.length > 0) {
+    if (!force && feedFetchInFlight?.key === key) return feedFetchInFlight.result;
+    if (!feedFetchInFlight && !force && key === lastFeedFetchKey && now - lastFeedFetchAt < MIN_FEED_FETCH_INTERVAL_MS && get().posts.length > 0) {
       return true;
     }
 
     const revision = accountRevision;
+    const sequence = ++feedRequestSequence;
+    const isCurrent = () => sequence === feedRequestSequence && revision === accountRevision && get().session?.user?.id === sessionUserId;
     const request = (async () => {
       let { data, error } = await withAuthRetry(() => supabase.rpc('get_feed_v1', {
         p_user_id: sessionUserId,
@@ -2911,6 +2912,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         p_lng: lng ?? null,
         p_radius_m: 20000,
       }));
+      if (!isCurrent()) return false;
       if (error && (error as any).code === 'PGRST202') {
         const fallback = await supabase.rpc('get_feed', {
           p_user_id: sessionUserId,
@@ -2922,7 +2924,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         error = fallback.error as any;
       }
 
-      if (revision !== accountRevision) return false;
+      if (!isCurrent()) return false;
       if (error || !Array.isArray(data)) {
         console.error('Error fetching feed:', error);
         return false;
@@ -2967,11 +2969,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       return false;
     });
 
-    feedFetchInFlight = request;
+    feedFetchInFlight = {key, result: request};
     try {
       return await request;
     } finally {
-      if (feedFetchInFlight === request) feedFetchInFlight = null;
+      if (feedFetchInFlight?.result === request) feedFetchInFlight = null;
     }
   },
 
