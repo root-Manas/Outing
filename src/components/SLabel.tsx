@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
-import { useTheme } from '../theme/ThemeContext';
+import { useTheme } from '../theme/ThemeContext.tsx';
 
 interface SLabelProps {
   children: string;
@@ -41,9 +41,4 @@ export function SLabel({ children, action, onAction }: SLabelProps) {
       )}
     </View>
   );
-}
-
-export function Divider() {
-  const { t } = useTheme();
-  return <View style={{ height: 2, backgroundColor: t.border }} />;
 }

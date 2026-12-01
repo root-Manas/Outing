@@ -1,15 +1,15 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { FlatList } from 'react-native';
-import { ChatListScreen } from '../src/screens/chat/ChatListScreen';
+import { ChatListScreen } from '../src/pages/chat/ChatListScreen.tsx';
 
 jest.mock('react-native', () => ({ View:'View', Text:'Text', ScrollView:'ScrollView', FlatList:'FlatList', TextInput:'TextInput', Pressable:'Pressable', RefreshControl:'RefreshControl' }));
-jest.mock('../src/theme/ThemeContext', () => ({useTheme: () => ({t:{}})}));
-jest.mock('../src/components/Header', () => ({Header:'Header'}));
-jest.mock('../src/components/Wordmark', () => ({Sans:'Sans',Syne:'Syne'}));
-jest.mock('../src/components/ChatComponents', () => ({ThreadRow:'ThreadRow',ChatAvatar:'ChatAvatar'}));
-jest.mock('../src/screens/chat/threadPreferences', () => ({useThreadPreferences: () => ({}),threadPreferenceKey: (_account:string, type:string,id:number) => type+id}));
-jest.mock('../src/store/appStore', () => ({useAppStore: (selector: (s: typeof mockState) => unknown) => selector(mockState), stableUserIdFromUuid: () => 2}));
+jest.mock('../src/theme/ThemeContext.tsx', () => ({useTheme: () => ({t:{}})}));
+jest.mock('../src/components/Header.tsx', () => ({Header:'Header'}));
+jest.mock('../src/components/Wordmark.tsx', () => ({Sans:'Sans',Syne:'Syne'}));
+jest.mock('../src/components/chat/ChatComponents.tsx', () => ({ThreadRow:'ThreadRow',ChatAvatar:'ChatAvatar'}));
+jest.mock('../src/features/chat/threadPreferences.ts', () => ({useThreadPreferences: () => ({}),threadPreferenceKey: (_account:string, type:string,id:number) => type+id}));
+jest.mock('../src/store/appStore.ts', () => ({useAppStore: (selector: (s: typeof mockState) => unknown) => selector(mockState), stableUserIdFromUuid: () => 2}));
 
 const mockState = {
   currentUserId:1,session:{user:{id:'owner'}},incomingRequests:[],

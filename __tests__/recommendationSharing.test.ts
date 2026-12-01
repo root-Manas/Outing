@@ -1,11 +1,11 @@
 import { Platform, Share } from 'react-native';
-import { shareContent } from '../src/services/shareContent';
-import { readRecommendationPreferences, setRecommendationPreferences } from '../src/services/recommendationPreferences';
+import { shareContent } from '../src/features/people/shareContent.ts';
+import { readRecommendationPreferences, setRecommendationPreferences } from '../src/features/outings/recommendationPreferences.ts';
 
 const mockRpc = jest.fn();
 let mockOwner = 'viewer';
-jest.mock('../src/store/appStore', () => ({useAppStore: { getState: () => ({session: {user: {id: mockOwner}}}) }}));
-jest.mock('../src/services/supabaseClient', () => ({supabase: {rpc: (...args: unknown[]) => mockRpc(...args)}}));
+jest.mock('../src/store/appStore.ts', () => ({useAppStore: { getState: () => ({session: {user: {id: mockOwner}}}) }}));
+jest.mock('../src/lib/supabaseClient.ts', () => ({supabase: {rpc: (...args: unknown[]) => mockRpc(...args)}}));
 jest.mock('@react-navigation/native', () => ({useFocusEffect: jest.fn()}));
 jest.mock('react-native', () => ({ Alert: {alert: jest.fn()}, Platform: {OS: 'android'},
   Share: {share: jest.fn(), sharedAction: 'sharedAction', dismissedAction: 'dismissedAction'} }));

@@ -1,4 +1,4 @@
-import { searchScore } from '../src/services/searchScore';
+import { searchScore } from '../src/lib/searchScore.ts';
 
 test('exact and prefix names outrank mentions in the venue or group', () => {
   expect(searchScore('Studio', 'Studio')).toBeGreaterThan(searchScore('Studio', 'Studio crew'));

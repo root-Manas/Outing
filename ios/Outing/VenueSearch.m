@@ -8,6 +8,15 @@
 RCT_EXPORT_MODULE();
 + (BOOL)requiresMainQueueSetup { return NO; }
 
+RCT_EXPORT_METHOD(locationPermissionStatus:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    CLAuthorizationStatus status = [[CLLocationManager new] authorizationStatus];
+    if (status == kCLAuthorizationStatusAuthorizedAlways || status == kCLAuthorizationStatusAuthorizedWhenInUse) resolve(@"granted");
+    else if (status == kCLAuthorizationStatusNotDetermined) resolve(@"denied");
+    else resolve(@"blocked");
+  });
+}
+
 RCT_EXPORT_METHOD(search:(NSString *)query resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
   dispatch_async(dispatch_get_main_queue(), ^{
     CLGeocoder *geocoder = [CLGeocoder new];

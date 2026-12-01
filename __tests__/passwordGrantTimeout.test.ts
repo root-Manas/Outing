@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import '../src/services/supabaseClient';
+import '../src/lib/supabaseClient.ts';
 
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
 jest.mock('react-native-url-polyfill/auto', () => ({}));

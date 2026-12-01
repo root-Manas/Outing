@@ -1,4 +1,4 @@
-import { chatLocationParts, chatPreviewText } from '../src/screens/chat/chatLocation';
+import { chatLocationParts, chatPreviewText } from '../src/features/chat/chatLocation.ts';
 
 const link = 'https://www.google.com/maps?q=23.13,-72.48';
 

@@ -1,4 +1,4 @@
-import { getComposerValidationError } from '../src/screens/feedComposerValidation';
+import { getComposerValidationError } from '../src/features/feed/feedComposerValidation.ts';
 
 describe('getComposerValidationError', () => {
   it('prioritizes base post validation before outing checks', () => {

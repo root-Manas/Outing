@@ -39,6 +39,10 @@
 	</dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Outing uses your location to show nearby groups, events, and people around you.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo or record a video for your post or story.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record sound when you choose to capture a video.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Outing uses your photo library so you can share posts and update your profile image.</string>
 	<key>UILaunchStoryboardName</key>

@@ -1,254 +1,86 @@
-import React, { useEffect, useRef } from 'react';
-import { View, Modal, Pressable, Animated, Easing, Linking } from 'react-native';
-import { useTheme } from '../theme/ThemeContext';
-import { Syne, Sans } from './Wordmark';
-import { sp } from '../theme/tokens';
+import React, { useRef, useState } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTheme } from '../theme/ThemeContext.tsx';
+import { invitePhoneContact } from '../features/people/contactInvitation.ts';
+import { requestCameraPermissionOS } from '../features/permissions/permissionService.ts';
+import { setPushEnabled } from '../features/notifications/pushRegistration.ts';
+import { Sans, Syne } from './Wordmark.tsx';
+import { NeoBtn } from './NeoBtn.tsx';
 
-export type PermissionType = 'location' | 'media' | 'camera' | 'notifications' | 'contacts';
+const options = [
+  { id: 'push', title: 'Notifications', detail: 'Get messages and updates about your outings.', action: 'Enable' },
+  { id: 'camera', title: 'Camera', detail: 'Take photos and record videos for posts and stories.', action: 'Allow' },
+  { id: 'invite', title: 'Invite a friend', detail: 'Pick one contact and review the text before sending.', action: 'Choose' },
+] as const;
+type Choice = typeof options[number]['id'];
 
-interface PermissionGateProps {
-  visible: boolean;
-  type: PermissionType;
-  settingsMode?: boolean;
-  onAllow: () => void;
-  onDeny: () => void;
-}
-
-interface PermissionPreset {
-  icon: string;
-  title: string;
-  body: string;
-  benefit: string;
-  allowLabel: string;
-}
-
-const PRESETS: Record<PermissionType, PermissionPreset> = {
-  location: {
-    icon: '📍',
-    title: 'Discover nearby\noutings',
-    body: 'Outing uses your location to find groups, activities, and events happening near you.',
-    benefit: 'Better discovery • Hyper-local results',
-    allowLabel: 'Enable Location',
-  },
-  media: {
-    icon: '🖼️',
-    title: 'Share your\nmoments',
-    body: 'Allow media access so you can upload photos and videos to your posts and profile.',
-    benefit: 'Post photos • Update avatar • Share clips',
-    allowLabel: 'Allow Media Access',
-  },
-  camera: {
-    icon: '📷',
-    title: 'Capture the\naction',
-    body: 'Take photos and videos directly from Outing to share with your crew.',
-    benefit: 'Quick capture • Stories • Profile photos',
-    allowLabel: 'Allow Camera',
-  },
-  notifications: {
-    icon: '🔔',
-    title: 'Stay in\nthe loop',
-    body: 'Get notified when your crew plans outings, responds to your posts, or sends you messages.',
-    benefit: 'Outing alerts • Chat messages • RSVP updates',
-    allowLabel: 'Enable Notifications',
-  },
-  contacts: {
-    icon: '👥',
-    title: 'Find your\nfriends',
-    body: 'Outing can check your contacts to help you find people you already know. Your data stays private.',
-    benefit: 'Instant connections • Skip the search',
-    allowLabel: 'Allow Contacts',
-  },
-};
-
-const SETTINGS_PRESETS: Record<PermissionType, { title: string; body: string }> = {
-  location: {
-    title: 'Location is\nturned off',
-    body: 'Location access was previously denied. Open Settings to enable it and unlock discovery features.',
-  },
-  media: {
-    title: 'Media access\nis turned off',
-    body: 'Media access was previously denied. Open Settings to enable it so you can share photos and videos.',
-  },
-  camera: {
-    title: 'Camera is\nturned off',
-    body: 'Camera access was previously denied. Open Settings to enable it for taking photos and videos.',
-  },
-  notifications: {
-    title: 'Notifications\nare turned off',
-    body: 'Notification access was previously denied. Open Settings to enable it and never miss an outing update.',
-  },
-  contacts: {
-    title: 'Contacts access\nis turned off',
-    body: 'Contacts access was previously denied. Open Settings to enable it so you can find friends on Outing.',
-  },
-};
-
-export function PermissionGate({ visible, type, settingsMode, onAllow, onDeny }: PermissionGateProps) {
+export function PermissionGate({ owner, onClose }: { owner: string; onClose: () => void }) {
   const { t } = useTheme();
-  const preset = PRESETS[type];
-  const settingsPreset = SETTINGS_PRESETS[type];
+  const insets = useSafeAreaInsets();
+  const pending = useRef(false);
+  const [busy, setBusy] = useState<Choice>();
+  const [done, setDone] = useState<Partial<Record<Choice, string>>>({});
+  const [error, setError] = useState('');
 
-  const fadeAnim = useRef(new Animated.Value(0)).current;
-  const scaleAnim = useRef(new Animated.Value(0.88)).current;
-
-  useEffect(() => {
-    if (visible) {
-      fadeAnim.setValue(0);
-      scaleAnim.setValue(0.88);
-      Animated.parallel([
-        Animated.timing(fadeAnim, {
-          toValue: 1,
-          duration: 250,
-          easing: Easing.out(Easing.ease),
-          useNativeDriver: true,
-        }),
-        Animated.spring(scaleAnim, {
-          toValue: 1,
-          bounciness: 10,
-          speed: 14,
-          useNativeDriver: true,
-        }),
-      ]).start();
+  const choose = async (choice: Choice) => {
+    if (pending.current || done[choice]) return;
+    pending.current = true;
+    setBusy(choice);
+    setError('');
+    try {
+      let result = '';
+      if (choice === 'push') {
+        await setPushEnabled(owner, true);
+        result = 'Enabled';
+      } else if (choice === 'camera') {
+        result = await requestCameraPermissionOS() === 'granted' ? 'Allowed' : 'Off';
+      } else if (await invitePhoneContact()) {
+        result = 'Opened';
+      }
+      if (result) setDone(previous => ({ ...previous, [choice]: result }));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not finish this step. You can continue and try later.');
+    } finally {
+      pending.current = false;
+      setBusy(undefined);
     }
-  }, [visible, fadeAnim, scaleAnim]);
-
-  const handleAllow = () => {
-    if (settingsMode) {
-      Linking.openSettings().catch(() => {});
-      onDeny();
-      return;
-    }
-    onAllow();
   };
 
-  if (!visible) return null;
-
-  const title = settingsMode ? settingsPreset.title : preset.title;
-  const body = settingsMode ? settingsPreset.body : preset.body;
-
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={onDeny}>
-      <Animated.View
-        style={{
-          flex: 1,
-          backgroundColor: t.overlay,
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: sp.xl,
-          opacity: fadeAnim,
-        }}
-      >
-        <Pressable
-          style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }}
-          onPress={onDeny}
-        />
-
-        <Animated.View
-          style={{
-            width: '100%',
-            backgroundColor: t.bg,
-            borderWidth: 2,
-            borderColor: t.border,
-            shadowColor: t.shadow,
-            shadowOffset: { width: 6, height: 6 },
-            shadowOpacity: 1,
-            shadowRadius: 0,
-            elevation: 6,
-            transform: [{ scale: scaleAnim }],
-          }}
-        >
-          <View style={{ height: 4, backgroundColor: t.accent }} />
-
-          <View
-            style={{
-              alignItems: 'center',
-              paddingTop: sp.xl + 8,
-              paddingBottom: sp.sm,
-            }}
-          >
-            <View
-              style={{
-                width: 72,
-                height: 72,
-                backgroundColor: t.surfaceHigh,
-                borderWidth: 2,
-                borderColor: t.border,
-                alignItems: 'center',
-                justifyContent: 'center',
-                shadowColor: t.shadow,
-                shadowOffset: { width: 3, height: 3 },
-                shadowOpacity: 1,
-                shadowRadius: 0,
-                elevation: 3,
-              }}
-            >
-              <Syne size={32} style={{ color: t.text }}>{preset.icon}</Syne>
-            </View>
-          </View>
-
-          <View style={{ padding: sp.lg, paddingTop: sp.md }}>
-            <Syne size={26} style={{ color: t.text, lineHeight: 32, marginBottom: sp.sm }}>
-              {title}
-            </Syne>
-            <Sans size={14} color={t.textSub} style={{ lineHeight: 22, marginBottom: sp.md }}>
-              {body}
-            </Sans>
-
-            {!settingsMode && (
-              <View
-                style={{
-                  backgroundColor: t.surfaceHigh,
-                  borderWidth: 1,
-                  borderColor: t.border,
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                  marginBottom: sp.lg,
-                  alignSelf: 'flex-start',
-                }}
-              >
-                <Sans size={11} weight="700" color={t.accent}>
-                  {preset.benefit}
-                </Sans>
+    <Modal transparent visible animationType="none" onRequestClose={onClose}>
+      <View style={[styles.backdrop, { backgroundColor: t.overlay }]}>
+        <View accessibilityViewIsModal style={[styles.sheet, { backgroundColor: t.bg, paddingBottom: Math.max(insets.bottom + 14, 24) }]}>
+          <ScrollView bounces={false} contentContainerStyle={styles.content}>
+            <Syne size={30} style={{ color: t.text }}>Set up this device</Syne>
+            <Sans size={14} color={t.textMute}>Choose what you’d like to use. Every step is optional.</Sans>
+            {options.map(option => (
+              <View key={option.id} style={[styles.row, { borderColor: t.border }]}>
+                <View style={styles.label}>
+                  <Sans size={15} weight="700" color={t.text}>{option.title}</Sans>
+                  <Sans size={13} color={t.textMute}>{option.detail}</Sans>
+                </View>
+                <Pressable accessibilityRole="button" accessibilityLabel={option.title + ', ' + (done[option.id] || option.action)}
+                  disabled={!!busy || !!done[option.id]} onPress={() => { void choose(option.id); }}
+                  style={[styles.action, { backgroundColor: t.surfaceHigh }]}>
+                  <Sans size={13} weight="700" color={t.text}>{done[option.id] || (busy === option.id ? 'Opening…' : option.action)}</Sans>
+                </Pressable>
               </View>
-            )}
-          </View>
-
-          <View
-            style={{
-              flexDirection: 'row',
-              borderTopWidth: 2,
-              borderTopColor: t.border,
-            }}
-          >
-            <Pressable
-              onPress={onDeny}
-              style={{
-                flex: 1,
-                paddingVertical: 16,
-                alignItems: 'center',
-                borderRightWidth: 2,
-                borderRightColor: t.border,
-                backgroundColor: t.surface,
-              }}
-            >
-              <Sans size={14} weight="700" color={t.textMute}>Not Now</Sans>
-            </Pressable>
-            <Pressable
-              onPress={handleAllow}
-              style={{
-                flex: 1,
-                paddingVertical: 16,
-                alignItems: 'center',
-                backgroundColor: t.text,
-              }}
-            >
-              <Sans size={14} weight="700" color={t.bg}>
-                {settingsMode ? 'Open Settings' : preset.allowLabel}
-              </Sans>
-            </Pressable>
-          </View>
-        </Animated.View>
-      </Animated.View>
+            ))}
+            {error ? <Sans size={13} color={t.danger}>{error}</Sans> : null}
+            <NeoBtn full onPress={onClose}>Continue</NeoBtn>
+          </ScrollView>
+        </View>
+      </View>
     </Modal>
   );
 }
+
+const styles = StyleSheet.create({
+  backdrop: { flex: 1, justifyContent: 'flex-end' },
+  sheet: { maxHeight: '92%', borderTopLeftRadius: 24, borderTopRightRadius: 24 },
+  content: { paddingHorizontal: 22, paddingTop: 24, gap: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth },
+  label: { flex: 1, gap: 4 },
+  action: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 12 },
+});

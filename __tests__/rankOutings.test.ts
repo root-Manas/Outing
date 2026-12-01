@@ -1,5 +1,5 @@
-import { rankOutings, preferredOutingTimes } from '../src/services/rankOutings';
-import type { Outing } from '../src/store/appStore';
+import { rankOutings, preferredOutingTimes } from '../src/features/outings/rankOutings.ts';
+import type { Outing } from '../src/store/appStore.ts';
 
 const now = new Date(2026, 10, 27, 9).getTime();
 const card = (id: number, activity: string, patch: Partial<Outing> = {}) => ({
@@ -24,4 +24,12 @@ it('favors a nearby available spot and learns time buckets only after repeated c
   expect(rankOutings(cards,false,{...ctx,distances:new Map([[2,100]])})[0].id).toBe(2);
   expect(preferredOutingTimes(cards.slice(0,1)).size).toBe(0);
   expect(preferredOutingTimes(cards).size).toBe(1);
+});
+
+it('uses up to three followed attendees on For You and preserves All ordering', () => {
+  const cards = [card(1, 'walk'), card(2, 'walk')];
+  const social = {...ctx, followedGoing: new Map([[2, 1]])};
+  expect(rankOutings(cards, true, social)[0].id).toBe(2);
+  expect(rankOutings(cards, false, social)[0].id).toBe(1);
+  expect(rankOutings(cards, true, {...ctx, followedGoing: new Map([[1, 3], [2, 900]])})[0].id).toBe(1);
 });

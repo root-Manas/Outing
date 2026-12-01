@@ -1,5 +1,5 @@
 import { PermissionsAndroid, Platform } from 'react-native';
-import { clearLocationCache, getResolvedCurrentLocation, readHomeLocationFix } from '../src/services/locationService';
+import { clearLocationCache, getCurrentCoordinates, getResolvedCurrentLocation, readHomeLocationFix } from '../src/features/outings/locationService.ts';
 
 const mockRead = jest.fn();
 jest.mock('@react-native-community/geolocation', () => ({
@@ -82,4 +82,28 @@ it('uses a recent precise Android network fix when satellite positioning times o
     .mockImplementationOnce(success => success({ coords: { ...fix.coords, accuracy: 25 }, timestamp }));
   await expect(readHomeLocationFix()).resolves.toEqual({ ...fix.coords, timestamp });
   expect(mockRead.mock.calls.map(call => call[2].enableHighAccuracy)).toEqual([true, false]);
+});
+
+it('retries an inaccurate satellite position using a sufficiently precise network position', async () => {
+  jest.spyOn(PermissionsAndroid, 'check').mockResolvedValue(true);
+  const timestamp = Date.now() - 100;
+  mockRead.mockImplementationOnce(success => success({coords: {...fix.coords, accuracy: 120}, timestamp}))
+    .mockImplementationOnce(success => success({coords: {...fix.coords, accuracy: 9}, timestamp}));
+  await expect(getCurrentCoordinates()).resolves.toEqual(fix.coords);
+});
+
+it('reports approximate-only permission for an explicit Android venue pin', async () => {
+  jest.spyOn(PermissionsAndroid, 'check').mockResolvedValue(false);
+  await expect(getCurrentCoordinates()).rejects.toThrow('precise location');
+  expect(mockRead).not.toHaveBeenCalled();
+});
+
+it('allows the iOS geolocation provider to request permission for an explicit venue pin', async () => {
+  Platform.OS = 'ios';
+  const geo = jest.requireMock('@react-native-community/geolocation').default;
+  mockRead.mockImplementation(success => success({coords: {...fix.coords, accuracy: 5}, timestamp: Date.now()}));
+  await expect(getCurrentCoordinates()).resolves.toEqual(fix.coords);
+  expect(geo.setRNConfiguration).toHaveBeenLastCalledWith(expect.objectContaining({
+    authorizationLevel: 'whenInUse', skipPermissionRequests: false,
+  }));
 });

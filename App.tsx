@@ -1,22 +1,23 @@
-import { watchIncomingNavigation, type IncomingTarget } from './src/services/incomingNavigation';
-import { notificationDestination } from './src/services/notificationService';
+import { watchIncomingNavigation, type IncomingTarget } from './src/features/notifications/incomingNavigation.ts';
+import { notificationDestination } from './src/features/notifications/notificationService.ts';
 import 'react-native-url-polyfill/auto';
 import React, { useEffect, useRef, useState } from 'react';
-import { StatusBar, View, ActivityIndicator, Text, Button } from 'react-native';
+import { StatusBar, View, Text, Button } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
-import { AppNavigator } from './src/navigation/AppNavigator';
-import { navigationRef, devControls } from './src/navigation/navigationRef';
-import { DevLogger } from './src/components/dev/DevLogger';
-import { useAppStore } from './src/store/appStore';
-import { supabaseConfigError } from './src/services/supabaseClient';
-import { startForegroundSync } from './src/services/foregroundSync';
-import { watchAppSession } from './src/services/appSession';
-import { ErrorBoundary } from './src/components/ErrorBoundary';
-import { ErrorToast } from './src/components/ui/ErrorToast';
-import { SplashScreen } from './src/components/SplashScreen';
-import { installGlobalErrorHandlers } from './src/services/telemetryService';
+import { ThemeProvider, useTheme } from './src/theme/ThemeContext.tsx';
+import { AppNavigator } from './src/app/AppNavigator.tsx';
+import { navigationRef, devControls } from './src/app/navigationRef.ts';
+import { DevLogger } from './src/dev/DevLogger.ts';
+import { useAppStore } from './src/store/appStore.ts';
+import { supabaseConfigError } from './src/lib/supabaseClient.ts';
+import { startForegroundSync } from './src/features/session/foregroundSync.ts';
+import { watchAppSession } from './src/features/auth/appSession.ts';
+import { ErrorBoundary } from './src/components/ErrorBoundary.tsx';
+import { ErrorToast } from './src/components/ErrorToast.tsx';
+import { SplashScreen } from './src/components/SplashScreen.tsx';
+import { LoadingPlaceholder } from './src/components/LoadingPlaceholder.tsx';
+import { installGlobalErrorHandlers } from './src/features/session/telemetryService.ts';
 import { APP_ENV } from '@env';
 
 const isProductionRuntime = !__DEV__ || APP_ENV === 'production';
@@ -66,9 +67,11 @@ function AppContent() {
   const [hydrated, setHydrated] = useState(false);
   const [storageDelayed, setStorageDelayed] = useState(false);
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
-  const [splashDone, setSplashDone] = useState(false);
+  const [showLaunchSplash, setShowLaunchSplash] = useState(true);
   useEffect(() => {
     installGlobalErrorHandlers();
+    const timer = setTimeout(() => setShowLaunchSplash(false), 2000);
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
@@ -96,10 +99,11 @@ function AppContent() {
     };
   }
 
-  const splashReady = (hydrated && restoreStatus !== 'checking') || storageDelayed;
 
   let content: React.ReactNode;
-  if (!hydrated && storageDelayed) {
+  if (showLaunchSplash) {
+    content = <SplashScreen />;
+  } else if (!hydrated && storageDelayed) {
     content = (
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg, justifyContent: 'center', padding: 24 }}>
         <Text style={{ color: t.text }}>Your saved app data could not be loaded.</Text>
@@ -115,12 +119,12 @@ function AppContent() {
     );
   } else if (!hydrated || restoreStatus === 'checking') {
     content = (
-      <View style={{ flex: 1, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center' }}>
-        {splashDone ? <ActivityIndicator size="small" color={t.text} /> : null}
-      </View>
+      <SafeAreaView style={{ flex: 1, backgroundColor: t.bg, justifyContent: 'center', paddingHorizontal: 24 }}>
+        <LoadingPlaceholder label="Loading Outing" />
+      </SafeAreaView>
     );
   } else if (!ready || (restoreStatus !== 'signedIn' && isProductionRuntime)) {
-    const { OnboardingScreen } = require('./src/screens/onboarding/OnboardingScreen');
+    const { OnboardingScreen } = require('./src/pages/onboarding/OnboardingScreen.tsx');
     content = (
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top', 'bottom']}>
         <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={t.bg} />
@@ -150,14 +154,7 @@ function AppContent() {
     );
   }
 
-  return (
-    <View style={{ flex: 1 }}>
-      {content}
-      {!splashDone ? (
-        <SplashScreen ready={splashReady} onFinish={() => setSplashDone(true)} />
-      ) : null}
-    </View>
-  );
+  return content;
 }
 
 function StartupConfigError() {
@@ -179,7 +176,7 @@ function StartupConfigError() {
 }
 
 export default function App() {
-  const DevTrigger = isProductionRuntime ? React.Fragment : require('./src/components/dev/DevTrigger').DevTrigger;
+  const DevTrigger = isProductionRuntime ? React.Fragment : require('./src/dev/DevTrigger.tsx').DevTrigger;
   const appTree = (
     <ErrorBoundary>
       <AppContent />

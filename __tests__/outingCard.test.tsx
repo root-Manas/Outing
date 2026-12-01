@@ -1,14 +1,14 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { OutingsScreen } from '../src/screens/OutingsScreen';
-import { shareContent } from '../src/services/shareContent';
-import { joinOuting } from '../src/services/outingAttendance';
+import { OutingsScreen } from '../src/pages/outings/OutingsScreen.tsx';
+import { shareContent } from '../src/features/people/shareContent.ts';
+import { joinOrRsvpOuting } from '../src/features/outings/outingAttendance.ts';
 
-jest.mock('../src/services/shareContent', () => ({ shareContent: jest.fn() }));
+jest.mock('../src/features/people/shareContent.ts', () => ({ shareContent: jest.fn() }));
 const mockHomeCoordinates = jest.fn((): { latitude: number; longitude: number } | null => ({ latitude: 0, longitude: 0 }));
-jest.mock('../src/services/useHomeCoordinates', () => ({ useHomeCoordinates: () => mockHomeCoordinates() }));
-jest.mock('../src/services/recommendationPreferences', () => ({ useRecommendationPreferences: () => ({enabled:false, weights:{}}) }));
-jest.mock('../src/services/useInterestOutings', () => ({ useInterestOutings: () => [] }));
+jest.mock('../src/features/outings/useHomeCoordinates.ts', () => ({ useHomeCoordinates: () => mockHomeCoordinates() }));
+jest.mock('../src/features/outings/recommendationPreferences.ts', () => ({ useRecommendationPreferences: () => ({enabled:false, weights:{}}) }));
+jest.mock('../src/features/outings/useInterestOutings.ts', () => ({ useInterestOutings: () => [] }));
 jest.mock('@react-navigation/native', () => ({ useFocusEffect: jest.fn() }));
 jest.mock('react-native', () => ({
   View: 'View', Pressable: 'Pressable', RefreshControl: 'RefreshControl',
@@ -16,17 +16,17 @@ jest.mock('react-native', () => ({
     ? data.map((item: any) => jest.requireActual('react').cloneElement(renderItem({ item }), { key: keyExtractor(item) }))
     : ListEmptyComponent,
 }));
-jest.mock('../src/components/NeoCard', () => ({ NeoCard: 'Card' }));
-jest.mock('../src/components/Header', () => ({ Header: ({ right }: any) => right }));
-jest.mock('../src/components/FeedGlyph', () => ({ FeedGlyph: 'FeedGlyph' }));
-jest.mock('../src/components/Wordmark', () => ({ Sans: 'Sans', Syne: 'Syne' }));
-jest.mock('../src/components/PlaceLink', () => ({ PlaceLink: 'PlaceLink' }));
-jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => ({ t: {} }) }));
-jest.mock('../src/services/activityService', () => ({ useActivityCatalog: () => [] }));
-jest.mock('../src/services/useOutingClock', () => ({ useOutingClock: () => Date.now() }));
-jest.mock('../src/services/supabaseClient', () => ({ supabase: { rpc: jest.fn() } }));
-jest.mock('../src/services/outingAttendance', () => ({ joinOuting: jest.fn(), useOutingInvitations: () => new Set() }));
-jest.mock('../src/store/appStore', () => ({ useAppStore: (select: any) => select(mockState) }));
+jest.mock('../src/components/NeoCard.tsx', () => ({ NeoCard: 'Card' }));
+jest.mock('../src/components/Header.tsx', () => ({ Header: ({ right }: any) => right }));
+jest.mock('../src/components/feed/FeedGlyph.tsx', () => ({ FeedGlyph: 'FeedGlyph' }));
+jest.mock('../src/components/Wordmark.tsx', () => ({ Sans: 'Sans', Syne: 'Syne' }));
+jest.mock('../src/components/PlaceLink.tsx', () => ({ PlaceLink: 'PlaceLink' }));
+jest.mock('../src/theme/ThemeContext.tsx', () => ({ useTheme: () => ({ t: {} }) }));
+jest.mock('../src/features/activities/activityService.ts', () => ({ useActivityCatalog: () => [] }));
+jest.mock('../src/features/outings/useOutingClock.ts', () => ({ useOutingClock: () => Date.now() }));
+jest.mock('../src/lib/supabaseClient.ts', () => ({ supabase: { rpc: jest.fn() } }));
+jest.mock('../src/features/outings/outingAttendance.ts', () => ({ joinOrRsvpOuting: jest.fn(), useOutingInvitations: () => new Set() }));
+jest.mock('../src/store/appStore.ts', () => ({ useAppStore: (select: any) => select(mockState) }));
 
 const mockState = {
   session: { user: { id: 'guest' } }, currentUserId: 2,
@@ -36,7 +36,7 @@ const mockState = {
 };
 it('opens details from the card title and sends a request directly from the join button', async () => {
   const navigate = jest.fn();
-  (joinOuting as jest.Mock).mockResolvedValue('pending');
+  (joinOrRsvpOuting as jest.Mock).mockResolvedValue('pending');
   let tree!: ReactTestRenderer;
   try {
     await act(async () => { tree = create(<OutingsScreen navigation={{ navigate }} />); });
@@ -45,13 +45,13 @@ it('opens details from the card title and sends a request directly from the join
     navigate.mockClear();
     act(() => tree.root.findByProps({ accessibilityLabel: 'View Park walk' }).props.onPress());
     expect(navigate).toHaveBeenCalledWith('OutingDetails', { outingId: 9 });
-    expect(joinOuting).not.toHaveBeenCalled();
+    expect(joinOrRsvpOuting).not.toHaveBeenCalled();
     act(() => tree.root.findByProps({ accessibilityLabel: 'Share outing: Park walk' }).props.onPress());
     expect(shareContent).toHaveBeenCalledWith('outing', 9, 'Park walk');
-    expect(joinOuting).not.toHaveBeenCalled();
+    expect(joinOrRsvpOuting).not.toHaveBeenCalled();
     const request = tree.root.findByProps({ children: 'Request to join' }).parent!;
     await act(async () => request.props.onPress());
-    expect(joinOuting).toHaveBeenCalledWith(9);
+    expect(joinOrRsvpOuting).toHaveBeenCalledWith(9,{ uid:'guest', userId:2, invited:false });
     expect(navigate).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => tree?.unmount());

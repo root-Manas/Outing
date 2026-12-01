@@ -1,16 +1,16 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { NativeModules } from 'react-native';
-import { PostPhotoEditor } from '../src/components/PostPhotoEditor';
-import { entirePhoto, photoFilterMatrix, postPhotoFilters } from '../src/services/postMedia';
+import { PostPhotoEditor } from '../src/components/feed/PostPhotoEditor.tsx';
+import { entirePhoto, photoFilterMatrix, postPhotoFilters } from '../src/features/media/postMedia.ts';
 
 jest.mock('react-native', () => ({
   View: 'View', ScrollView: 'ScrollView', Image: 'Image', Pressable: 'Pressable', ActivityIndicator: 'ActivityIndicator',
   NativeModules: { OutingPostMedia: { edit: jest.fn(async (_src, f) => 'file:///' + f + '.jpg'), discard: jest.fn() } },
   PanResponder: { create: () => ({panHandlers: {}}) }, useWindowDimensions: () => ({ width:390, height:800 }),
 }));
-jest.mock('../src/theme/ThemeContext', () => ({useTheme: () => ({t:{}})}));
-jest.mock('../src/components/Wordmark', () => ({Sans: 'Sans'}));
+jest.mock('../src/theme/ThemeContext.tsx', () => ({useTheme: () => ({t:{}})}));
+jest.mock('../src/components/Wordmark.tsx', () => ({Sans: 'Sans'}));
 
 it('renders filtered thumbnails, applies the same filter to the actual photo, and crops on explicit apply', async () => {
   const edit = jest.fn(async () => true);

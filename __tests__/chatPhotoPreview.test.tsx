@@ -1,11 +1,12 @@
 import React from 'react';
 import { create,act, type ReactTestRenderer } from 'react-test-renderer';
-import { ChatPhotoPreview } from '../src/screens/chat/ChatPhotoPreview';
+import { ChatPhotoPreview } from '../src/components/chat/ChatPhotoPreview.tsx';
 
+jest.mock('../src/theme/ThemeContext.tsx', () => ({useTheme: () => ({t: {surfaceHigh: '#eee', border: '#aaa'}})}));
 jest.mock('react-native', () => ({ActivityIndicator:'ActivityIndicator',Image:'Image',View:'View'}));
-jest.mock('../src/components/Wordmark', () => ({Sans:'Sans'}));
+jest.mock('../src/components/Wordmark.tsx', () => ({Sans:'Sans'}));
 const mockSource = jest.fn();
-jest.mock('../src/services/chatPhotoService', () => ({chatPhotoSource:(...args: unknown[]) => mockSource(...args)}));
+jest.mock('../src/features/chat/chatPhotoService.ts', () => ({chatPhotoSource:(...args: unknown[]) => mockSource(...args)}));
 
 it('loads a private inline image on mount and isolates the native cache by viewer', async () => {
   mockSource.mockResolvedValue({uri:'https://test.invalid/chat-media?kind=photo&conversation=8&id=4&viewer=member',headers:{Authorization:'Bearer test'}});

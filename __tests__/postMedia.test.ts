@@ -1,5 +1,5 @@
-import { photoFilterMatrix, postPhotoFilters, approximatePostArea, postAreaLabel, readablePostPlace, cropRegion } from '../src/services/postMedia';
-import { getComposerValidationError } from '../src/screens/feedComposerValidation';
+import { photoFilterMatrix, postPhotoFilters, approximatePostArea, postAreaLabel, readablePostPlace, cropRegion } from '../src/features/media/postMedia.ts';
+import { getComposerValidationError } from '../src/features/feed/feedComposerValidation.ts';
 
 it('publishes only a rounded area including equator and west longitudes', () => {
   const area = approximatePostArea({ latitude: 0.0342, longitude: -73.9867 });

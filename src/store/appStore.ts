@@ -1,15 +1,25 @@
-import { queueSavedPost } from '../services/savedPosts';
-import { persistChangedState } from './persistChangedState';
-import { canBrowseOuting } from '../services/outingDiscovery';
+import {
+  sendChatMessageWithFallback,
+  getOrCreateDirectConversationWithFallback,
+  editMyChatMessageWithFallback,
+  deleteMyChatMessageWithFallback,
+  setMyChatReactionWithFallback,
+} from '../features/chat/chatRpc.ts';
+import { outingStart, localOutingSchedule } from '../features/outings/outingSchedule.ts';
+export { localOutingSchedule } from '../features/outings/outingSchedule.ts';
+import { queueSavedPost } from '../features/feed/savedPosts.ts';
+import { persistChangedState } from './persistChangedState.ts';
+import { canBrowseOuting } from '../features/outings/outingDiscovery.ts';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Activity } from '../data/catalog';
-import { approximatePostArea, readPostPoint, type PostArea } from '../services/postMedia';
-import { supabase } from '../services/supabaseClient';
-import { subscribeChatLive } from '../services/chatLiveTransport';
-import { withAuthRetry } from '../services/supabaseRequest';
-import { CountryCode, parsePhoneNumberFromString } from 'libphonenumber-js/min';
+import { Activity } from '../lib/catalog.ts';
+import { approximatePostArea, readPostPoint, type PostArea } from '../features/media/postMedia.ts';
+import { supabase } from '../lib/supabaseClient.ts';
+import { subscribeChatLive } from '../features/chat/chatLiveTransport.ts';
+import { withAuthRetry } from '../lib/supabaseRequest.ts';
+import type { CountryCode } from 'libphonenumber-js/min';
+import { rememberNewSignup } from '../features/auth/signupPermissions.ts';
 import { SUPABASE_URL } from '@env';
 
 export type OutingVisibility = 'public' | 'private';
@@ -122,6 +132,7 @@ export interface Post {
 }
 
 export interface Outing extends EventItem {
+  startTime?: string;
   venuePoint?: { latitude: number; longitude: number };
   discoveryOnly?: boolean;
   visibility: OutingVisibility;
@@ -207,6 +218,7 @@ export interface NotificationItem {
 }
 
 interface CreateOutingPayload {
+  startTime?: string;
   title: string;
   activity: string;
   date: string;
@@ -251,6 +263,7 @@ interface ProfileSummary {
 }
 
 interface UpdateOutingPayload {
+  startTime?: string;
   title: string;
   activity: string;
   date: string;
@@ -453,14 +466,6 @@ const userRefKey = (ref: UserRef): string => String(ref);
 const unique = (list: number[]) => Array.from(new Set(list));
 const timeLabel = () => new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 const dateLabel = () => new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-const outingStart = (outing: Pick<Outing, 'date' | 'time'>) => new Date(`${outing.date}T${outing.time}`);
-export const localOutingSchedule = (timestamp: string) => {
-  const start = new Date(timestamp);
-  return {
-    date: `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`,
-    time: `${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}`,
-  };
-};
 const nextUpdatedAt = (maxCurrent: number) => {
   const now = Date.now();
   return now > maxCurrent ? now : maxCurrent + 1;
@@ -733,112 +738,6 @@ const getChatMessageSendOptions = (message: DirectMessage) => ({
   attachments: message.attachments,
 });
 
-const buildSendChatMessageRpcArgs = (
-  conversationId: number,
-  text: string,
-  options?: { replyToId?: number; attachments?: MessageAttachment[] },
-  clientRequestId?: string,
-) => ({
-  p_conversation_id: conversationId,
-  p_text: text,
-  p_parent_id: options?.replyToId ?? null,
-  p_attachments: options?.attachments || [],
-  p_client_request_id: clientRequestId || null,
-});
-
-const sendChatMessageWithFallback = async (
-  conversationId: number,
-  text: string,
-  options?: { replyToId?: number; attachments?: MessageAttachment[] },
-  clientRequestId?: string,
-) => {
-  const rpcArgs = buildSendChatMessageRpcArgs(conversationId, text, options, clientRequestId);
-  const { data, error } = await supabase.rpc('send_chat_message_v3', rpcArgs);
-  if (!error) {
-    return { data, usedV3: true as const };
-  }
-
-  const errorCode = String((error as any)?.code || '');
-  if (errorCode !== 'PGRST202') {
-    throw error;
-  }
-
-  console.warn('send_chat_message_v3 schema cache miss, falling back to send_chat_message_v1:', (error as any)?.message || error);
-  const fallback = await supabase.rpc('send_chat_message_v1', {
-    p_conversation_id: conversationId,
-    p_text: text,
-    p_parent_id: options?.replyToId ?? null,
-    p_attachments: options?.attachments || [],
-  });
-  if (fallback.error) {
-    throw fallback.error;
-  }
-  return { data: fallback.data, usedV3: false as const };
-};
-
-const getOrCreateDirectConversationWithFallback = async (targetUserUid: string) => {
-  const { data, error } = await supabase.rpc('get_or_create_direct_conversation_v3', {
-    p_target_user_id: targetUserUid,
-  });
-  if (!error) return Number(data);
-  const errorCode = String((error as any)?.code || '');
-  if (errorCode !== 'PGRST202') throw error;
-  console.warn('get_or_create_direct_conversation_v3 schema cache miss, falling back to v2:', (error as any)?.message || error);
-  const fallback = await supabase.rpc('get_or_create_direct_conversation_v2', {
-    p_target_user_id: targetUserUid,
-  });
-  if (fallback.error) throw fallback.error;
-  return Number(fallback.data);
-};
-
-const editMyChatMessageWithFallback = async (messageId: number, text: string) => {
-  const { error } = await supabase.rpc('edit_my_chat_message_v3', {
-    p_message_id: messageId,
-    p_text: text,
-  });
-  if (!error) return;
-  const errorCode = String((error as any)?.code || '');
-  if (errorCode !== 'PGRST202') throw error;
-  console.warn('edit_my_chat_message_v3 schema cache miss, falling back to v1:', (error as any)?.message || error);
-  const fallback = await supabase.rpc('edit_my_chat_message_v1', {
-    p_message_id: messageId,
-    p_text: text,
-  });
-  if (fallback.error) throw fallback.error;
-};
-
-const deleteMyChatMessageWithFallback = async (messageId: number) => {
-  const { error } = await supabase.rpc('delete_my_chat_message_v3', {
-    p_message_id: messageId,
-  });
-  if (!error) return;
-  const errorCode = String((error as any)?.code || '');
-  if (errorCode !== 'PGRST202') throw error;
-  console.warn('delete_my_chat_message_v3 schema cache miss, falling back to v1:', (error as any)?.message || error);
-  const fallback = await supabase.rpc('delete_my_chat_message_v1', {
-    p_message_id: messageId,
-  });
-  if (fallback.error) throw fallback.error;
-};
-
-const setMyChatReactionWithFallback = async (messageId: number, emoji: string, active: boolean) => {
-  const { error } = await supabase.rpc('set_my_chat_reaction_v3', {
-    p_message_id: messageId,
-    p_emoji: emoji,
-    p_active: active,
-  });
-  if (!error) return;
-  const errorCode = String((error as any)?.code || '');
-  if (errorCode !== 'PGRST202') throw error;
-  console.warn('set_my_chat_reaction_v3 schema cache miss, falling back to v1:', (error as any)?.message || error);
-  const fallback = await supabase.rpc('set_my_chat_reaction_v1', {
-    p_message_id: messageId,
-    p_emoji: emoji,
-    p_active: active,
-  });
-  if (fallback.error) throw fallback.error;
-};
-
 let syncBackendInFlight: Promise<void> | null = null;
 let accountRevision = 0;
 let lastBackendSyncAt = 0;
@@ -1090,6 +989,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   completeOnboarding: async (data) => {
     const sessionUserId = get().session?.user?.id;
+    const { parsePhoneNumberFromString } = require('libphonenumber-js/min') as typeof import('libphonenumber-js/min');
     const parsedMobile = data.mobile
       ? parsePhoneNumberFromString(data.mobile, data.countryCode as CountryCode | undefined)
       : null;
@@ -1294,6 +1194,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       activity: payload.activity,
       group: targetGroup?.name || 'Outing Group',
       groupId: targetGroup?.id || targetGroupId,
+      startTime: payload.startTime,
       date: payload.date,
       time: payload.time,
       location: payload.location,
@@ -1354,7 +1255,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
               role: 'admin',
             });
 
-            const startTimeIso = `${payload.date}T${payload.time}:00`;
+            const startTimeIso = outingStart(payload).toISOString();
             const { data: createdOuting, error: outingError } = await supabase
               .from('outings')
               .insert({
@@ -1425,6 +1326,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       venuePoint: payload.location.trim() === outing.location ? outing.venuePoint : undefined,
       title: payload.title.trim(),
       activity: payload.activity,
+      startTime: payload.startTime,
       date: payload.date,
       time: payload.time,
       location: payload.location.trim(),
@@ -3193,6 +3095,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         logAuthEvent('signup_failed', { email: redactEmail(normalizedEmail), code: normalized.code });
         return { error: normalized.message, errorCode: normalized.code };
       }
+      await rememberNewSignup(data).catch(() => {});
       logAuthEvent('signup_success', { email: redactEmail(normalizedEmail) });
       return { error: null, errorCode: null, signedIn: !!data?.session };
     } catch (error: any) {
@@ -3270,7 +3173,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   },
 
   refreshSession: async () => {
-    const { restoreAppSession } = await import('../services/appSession');
+    const { restoreAppSession } = await import('../features/auth/appSession.ts');
     const status = await restoreAppSession();
     if (status === 'unavailable') {
       return { error: 'Could not check your session. Please retry.', errorCode: 'NETWORK_ERROR' };
@@ -3779,10 +3682,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
           const groupMembersMap: Record<number, number[]> = {};
           membershipsData.forEach((member: any) => {
-            if (!groupMembersMap[member.group_id]) groupMembersMap[member.group_id] = [];
-            if (!groupMembersMap[member.group_id].includes(state.currentUserId)) {
-              groupMembersMap[member.group_id].push(state.currentUserId);
-            }
+            if (!member.user_id) return;
+            const id = member.user_id === sessionUserId ? state.currentUserId : stableUserIdFromUuid(member.user_id);
+            const members = groupMembersMap[member.group_id] ??= [];
+            if (!members.includes(id)) members.push(id);
           });
 
           const attendanceMap: Record<number, ParticipantStatus> = {};

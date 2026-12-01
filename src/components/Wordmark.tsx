@@ -1,6 +1,6 @@
 import React from 'react';
 import { Text } from 'react-native';
-import { useTheme } from '../theme/ThemeContext';
+import { useTheme } from '../theme/ThemeContext.tsx';
 
 export function Wordmark({ size = 28 }: { size?: number }) {
   const { t } = useTheme();

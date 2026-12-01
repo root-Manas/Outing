@@ -1,6 +1,6 @@
-import React, { useState, useRef } from 'react';
-import { Pressable, Text, ViewStyle, Animated } from 'react-native';
-import { useTheme } from '../theme/ThemeContext';
+import React, { useState } from 'react';
+import { Pressable, Text, ViewStyle } from 'react-native';
+import { useTheme } from '../theme/ThemeContext.tsx';
 
 interface NeoBtnProps {
   children: React.ReactNode;
@@ -13,42 +13,19 @@ interface NeoBtnProps {
   style?: ViewStyle;
 }
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export function NeoBtn({ children, onPress, disabled, invert, small, full, danger, style }: NeoBtnProps) {
   const { t } = useTheme();
   const [pressed, setPressed] = useState(false);
-  const scaleAnim = useRef(new Animated.Value(1)).current;
 
   const bg  = danger ? t.danger : invert ? t.invBg  : t.surface;
   const fg  = danger ? t.inv    : invert ? t.inv    : t.text;
   const bdr = danger ? t.danger : invert ? t.inv    : t.border;
 
-  const handlePressIn = () => {
-    if (disabled) return;
-    setPressed(true);
-    Animated.spring(scaleAnim, {
-      toValue: 0.95,
-      useNativeDriver: true,
-      bounciness: 12,
-      speed: 20,
-    }).start();
-  };
-
-  const handlePressOut = () => {
-    setPressed(false);
-    Animated.spring(scaleAnim, {
-      toValue: 1,
-      useNativeDriver: true,
-      bounciness: 12,
-      speed: 20,
-    }).start();
-  };
-
   return (
-    <AnimatedPressable
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
+    <Pressable
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
       onPress={disabled ? undefined : onPress}
       style={[
         {
@@ -74,10 +51,6 @@ export function NeoBtn({ children, onPress, disabled, invert, small, full, dange
                 shadowRadius: 0,
                 elevation: small ? 2 : 4,
               }),
-          transform: [
-            { scale: scaleAnim }, 
-            ...(pressed ? [{ translateX: 2 }, { translateY: 2 }] as any : [])
-          ],
         },
         style,
       ]}
@@ -97,6 +70,6 @@ export function NeoBtn({ children, onPress, disabled, invert, small, full, dange
       ) : (
         children
       )}
-    </AnimatedPressable>
+    </Pressable>
   );
 }

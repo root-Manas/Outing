@@ -1,20 +1,20 @@
 import { NativeModules } from 'react-native';
-import { publishStory, validateStoryAsset } from '../src/services/stories';
-import { supabase } from '../src/services/supabaseClient';
-import { uploadFileRequest } from '../src/services/uploadService';
+import { publishStory, validateStoryAsset } from '../src/features/feed/stories.ts';
+import { supabase } from '../src/lib/supabaseClient.ts';
+import { uploadFileRequest } from '../src/features/media/uploadService.ts';
 
 jest.mock('react-native', () => ({
   NativeModules: {
     OutingPostMedia: { prepare: jest.fn(), discard: jest.fn() },
   },
 }));
-jest.mock('../src/services/supabaseRequest', () => ({
+jest.mock('../src/lib/supabaseRequest.ts', () => ({
   getFreshAccessToken: async () => 'fixture-token',
 }));
-jest.mock('../src/services/supabaseClient', () => ({
+jest.mock('../src/lib/supabaseClient.ts', () => ({
   supabase: { rpc: jest.fn(), functions: { invoke: jest.fn() } },
 }));
-jest.mock('../src/services/uploadService', () => ({
+jest.mock('../src/features/media/uploadService.ts', () => ({
   uploadFileRequest: jest.fn(),
 }));
 

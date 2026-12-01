@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { useOutingViewInterest } from '../src/services/useOutingViewInterest';
-import { supabase } from '../src/services/supabaseClient';
+import { useOutingViewInterest } from '../src/features/outings/useOutingViewInterest.ts';
+import { supabase } from '../src/lib/supabaseClient.ts';
 
 let mockEnabled = true;
 let mockOwner = '';
@@ -13,11 +13,11 @@ jest.mock('react-native', () => ({ Platform: { OS: 'android' }, AppState: {
     return { remove: () => mockApp.handlers.delete(event) };
   },
 } }));
-jest.mock('../src/services/recommendationPreferences', () => ({
+jest.mock('../src/features/outings/recommendationPreferences.ts', () => ({
   useRecommendationPreferences: () => ({ enabled: mockEnabled }),
   optedInRecommendationOwner: () => mockEnabled ? mockOwner : undefined,
 }));
-jest.mock('../src/services/supabaseClient', () => ({ supabase: { rpc: jest.fn() } }));
+jest.mock('../src/lib/supabaseClient.ts', () => ({ supabase: { rpc: jest.fn() } }));
 const rpc = supabase.rpc as jest.Mock;
 let tree: ReactTestRenderer;
 function Screen({ id = 9, visible = true }: { id?: number; visible?: boolean }) {

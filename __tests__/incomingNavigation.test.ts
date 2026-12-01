@@ -1,5 +1,5 @@
 import { Linking, NativeModules, Platform } from 'react-native';
-import { watchIncomingNavigation } from '../src/services/incomingNavigation';
+import { watchIncomingNavigation } from '../src/features/notifications/incomingNavigation.ts';
 
 jest.mock('react-native', () => ({
   Linking: { addEventListener: jest.fn(), getInitialURL: jest.fn() },

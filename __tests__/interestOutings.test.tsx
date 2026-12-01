@@ -1,13 +1,13 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { useInterestOutings } from '../src/services/useInterestOutings';
-import { supabase } from '../src/services/supabaseClient';
+import { useInterestOutings } from '../src/features/outings/useInterestOutings.ts';
+import { supabase } from '../src/lib/supabaseClient.ts';
 
 jest.mock('@react-navigation/native', () => ({
   useFocusEffect: (cb: () => void) => require('react').useEffect(cb, [cb]),
 }));
-jest.mock('../src/services/supabaseClient', () => ({ supabase: { rpc: jest.fn() } }));
-jest.mock('../src/store/appStore', () => ({
+jest.mock('../src/lib/supabaseClient.ts', () => ({ supabase: { rpc: jest.fn() } }));
+jest.mock('../src/store/appStore.ts', () => ({
   useAppStore: Object.assign((select: (state: typeof mockState) => unknown) => select(mockState), {getState: () => mockState}),
   localOutingSchedule: () => ({date:'2030-01-01', time:'12:00'}), mapAttendanceStatus: (status: string) => status,
   parseOutingDescription: () => ({details:'', location:'Park'}), stableUserIdFromUuid: () => 7,

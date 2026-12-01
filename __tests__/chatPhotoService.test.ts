@@ -1,13 +1,13 @@
-import { chatPhotoSource, discardChatPhoto, resolvePhotoConversation, uploadChatPhoto, validatePhoto } from '../src/services/chatPhotoService';
+import { chatPhotoSource, discardChatPhoto, resolvePhotoConversation, uploadChatPhoto, validatePhoto } from '../src/features/chat/chatPhotoService.ts';
 
-jest.mock('../src/services/uploadService', () => ({ uploadFileRequest: (...args: unknown[]) => mockUpload(...args) }));
-jest.mock('../src/services/supabaseRequest', () => ({ getFreshAccessToken: async () => 'test-token' }));
+jest.mock('../src/features/media/uploadService.ts', () => ({ uploadFileRequest: (...args: unknown[]) => mockUpload(...args) }));
+jest.mock('../src/lib/supabaseRequest.ts', () => ({ getFreshAccessToken: async () => 'test-token' }));
 const mockUpload = jest.fn();
 const mockDownload = jest.fn();
 const mockRemove = jest.fn();
 const mockFrom = jest.fn((_bucket: string) => ({ upload: mockUpload, download: mockDownload, remove: mockRemove }));
 const mockRpc = jest.fn();
-jest.mock('../src/services/supabaseClient', () => ({
+jest.mock('../src/lib/supabaseClient.ts', () => ({
   supabase: { storage: { from: (...args: [string]) => mockFrom(...args) }, rpc: (...args: unknown[]) => mockRpc(...args) },
 }));
 

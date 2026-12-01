@@ -1,18 +1,18 @@
-jest.mock('../src/services/savedPosts', () => ({syncSavedPosts: jest.fn(async () => {})}));
+jest.mock('../src/features/feed/savedPosts.ts', () => ({syncSavedPosts: jest.fn(async () => {})}));
 import { AppState } from 'react-native';
-import { startForegroundSync } from '../src/services/foregroundSync';
-import { useAppStore } from '../src/store/appStore';
-import { refreshNotifications } from '../src/services/notificationService';
-import { refreshRelationships } from '../src/services/socialService';
-import { hasPendingUploads, flushPendingUploads, onUploadQueued } from '../src/services/uploadService';
+import { startForegroundSync } from '../src/features/session/foregroundSync.ts';
+import { useAppStore } from '../src/store/appStore.ts';
+import { refreshNotifications } from '../src/features/notifications/notificationService.ts';
+import { refreshRelationships } from '../src/features/people/socialService.ts';
+import { hasPendingUploads, flushPendingUploads, onUploadQueued } from '../src/features/media/uploadService.ts';
 
 jest.mock('react-native', () => ({ AppState: { currentState: 'active', addEventListener: jest.fn() } }));
-jest.mock('../src/store/appStore', () => ({ useAppStore: { getState: jest.fn(), subscribe: jest.fn() } }));
-jest.mock('../src/services/notificationService', () => ({ refreshNotifications: jest.fn() }));
-jest.mock('../src/services/socialService', () => ({ refreshRelationships: jest.fn(async () => {}) }));
-jest.mock('../src/services/pushRegistration', () => ({ refreshPushRegistration: jest.fn(async () => {}) }));
-jest.mock('../src/services/profileService', () => ({ saveProfileEdits: jest.fn() }));
-jest.mock('../src/services/uploadService', () => ({
+jest.mock('../src/store/appStore.ts', () => ({ useAppStore: { getState: jest.fn(), subscribe: jest.fn() } }));
+jest.mock('../src/features/notifications/notificationService.ts', () => ({ refreshNotifications: jest.fn() }));
+jest.mock('../src/features/people/socialService.ts', () => ({ refreshRelationships: jest.fn(async () => {}) }));
+jest.mock('../src/features/notifications/pushRegistration.ts', () => ({ refreshPushRegistration: jest.fn(async () => {}) }));
+jest.mock('../src/features/people/profileService.ts', () => ({ saveProfileEdits: jest.fn() }));
+jest.mock('../src/features/media/uploadService.ts', () => ({
   hasPendingUploads: jest.fn(), flushPendingUploads: jest.fn(async () => {}), onUploadQueued: jest.fn(),
 }));
 

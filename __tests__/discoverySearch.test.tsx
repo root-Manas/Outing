@@ -1,8 +1,12 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { SearchOverlayScreen } from '../src/screens/SearchOverlayScreen';
-import { supabase } from '../src/services/supabaseClient';
+import { SearchOverlayScreen } from '../src/pages/search/SearchOverlayScreen.tsx';
+import { supabase } from '../src/lib/supabaseClient.ts';
 
+jest.mock('../src/features/outings/useOutingSocialProof.ts', () => ({
+  ...jest.requireActual('../src/features/outings/useOutingSocialProof.ts'),
+  useOutingSocialProof: () => new Map(),
+}));
 jest.mock('react-native', () => ({
   View: 'View',
   Pressable: 'Pressable',
@@ -12,16 +16,17 @@ jest.mock('react-native', () => ({
   FlatList: ({
     data,
     renderItem,
+    keyExtractor,
     ListHeaderComponent,
     ListFooterComponent,
     ListEmptyComponent,
-  }: any) => [
-    ListHeaderComponent,
-    ...(data.length
-      ? data.map((item: any) => renderItem({ item }))
-      : [ListEmptyComponent]),
-    ListFooterComponent,
-  ],
+  }: any) => {
+    const { createElement, Fragment } = require('react');
+    return createElement(Fragment, null, ListHeaderComponent,
+      data.length ? data.map((item: any, index: number) =>
+        createElement(Fragment, {key:keyExtractor(item,index)}, renderItem({ item }))) : ListEmptyComponent,
+      ListFooterComponent);
+  },
 }));
 jest.mock('@react-navigation/native', () => ({
   useFocusEffect: (fn: () => void) => require('react').useEffect(fn, [fn]),
@@ -35,23 +40,23 @@ jest.mock('react-native-svg', () => ({
   Path: 'Path',
   Circle: 'Circle',
 }));
-jest.mock('../src/components/ActivityBubblePicker', () => ({
+jest.mock('../src/components/ActivityBubblePicker.tsx', () => ({
   ActivityBubblePicker: 'ActivityPicker',
 }));
-jest.mock('../src/components/Wordmark', () => ({ Syne: 'Syne', Sans: 'Sans' }));
-jest.mock('../src/components/PlaceLink', () => ({ PlaceLink: 'PlaceLink' }));
-jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => ({ t: {} }) }));
-jest.mock('../src/services/activityService', () => ({
+jest.mock('../src/components/Wordmark.tsx', () => ({ Syne: 'Syne', Sans: 'Sans' }));
+jest.mock('../src/components/PlaceLink.tsx', () => ({ PlaceLink: 'PlaceLink' }));
+jest.mock('../src/theme/ThemeContext.tsx', () => ({ useTheme: () => ({ t: {} }) }));
+jest.mock('../src/features/activities/activityService.ts', () => ({
   useActivityCatalog: () => mockCatalog,
 }));
-jest.mock('../src/services/useOutingClock', () => ({
+jest.mock('../src/features/outings/useOutingClock.ts', () => ({
   useOutingClock: () => Date.now(),
 }));
-jest.mock('../src/store/appStore', () => ({
+jest.mock('../src/store/appStore.ts', () => ({
   useAppStore: (select: any) => select(mockState),
   normalizeMediaUrl: (url: string | undefined) => url || '',
 }));
-jest.mock('../src/services/supabaseClient', () => ({
+jest.mock('../src/lib/supabaseClient.ts', () => ({
   supabase: { rpc: jest.fn() },
 }));
 
@@ -110,6 +115,8 @@ afterEach(async () => {
 });
 it('browses the selected activity beyond the local cache and opens a later result', async () => {
   rpc
+    .mockResolvedValueOnce({ data: [] })
+    .mockResolvedValueOnce({ data: { people: [], search_required: false } })
     .mockResolvedValueOnce({
       data: Array.from({ length: 25 }, (_, i) => row(i + 1)),
     })
@@ -135,17 +142,28 @@ it('browses the selected activity beyond the local cache and opens a later resul
     id: 25,
   });
 });
+it('shows suggested people without typing and switches to name search above the directory threshold', async () => {
+  rpc.mockResolvedValueOnce({ data: [] }).mockResolvedValue({ data: { people: [{ id: 'ada', name: 'Ada Hill' }], search_required: false } });
+  await mount();
+  expect(rpc).toHaveBeenCalledWith('discover_people_v1', { p_query: '' });
+  await tap('Open Ada Hill');
+  expect(nav.navigate).toHaveBeenCalledWith('UserDetails', { userUid: 'ada' });
+  await tap('Groups');
+  rpc.mockResolvedValueOnce({ data: [] }).mockResolvedValue({ data: { people: [], search_required: true } });
+  await tap('People');
+  expect(tree.root.findByProps({ children: 'Enter at least two characters of a name or username.' })).toBeDefined();
+});
 it('uses an account photo, falls back to initials on image error, and opens the correct user', async () => {
-  rpc.mockResolvedValue({
-    data: [
+  rpc.mockResolvedValueOnce({ data: [] }).mockResolvedValue({
+    data: { people: [
       {
         id: 'ada',
-        name: 'Ada Lovelace',
+        name: 'Ada Grace Lovelace',
         username: 'ada',
         city: 'Pune',
         avatar_url: 'https://media.example/ada.jpg',
       },
-    ],
+    ], search_required: false },
   });
   await mount();
   await tap('People');
@@ -155,12 +173,14 @@ it('uses an account photo, falls back to initials on image error, and opens the 
   expect(photo.props.source.uri).toBe('https://media.example/ada.jpg');
   await act(async () => photo.props.onError());
   expect(tree.root.findByProps({ children: 'AL' })).toBeDefined();
-  await tap('Open Ada Lovelace');
+  await tap('Open Ada Grace Lovelace');
   expect(nav.navigate).toHaveBeenCalledWith('UserDetails', { userUid: 'ada' });
 });
 it('discards an old search response after the query changes', async () => {
   let finish!: (r: any) => void;
   rpc
+    .mockResolvedValueOnce({ data: [] })
+    .mockResolvedValueOnce({ data: { people: [], search_required: false } })
     .mockReturnValueOnce(
       new Promise(resolve => {
         finish = resolve;
@@ -177,4 +197,13 @@ it('discards an old search response after the query changes', async () => {
   expect(
     tree.root.findAllByProps({ accessibilityLabel: 'Open Walk 13' }),
   ).toHaveLength(0);
+});
+
+it('shows shared outings and opens the ranked profile by its server id', async () => {
+  rpc.mockResolvedValue({data: [{user_id: 'peer', display_name: 'Riya', shared_outings: 2}]});
+  await mount();
+  expect(tree.root.findByProps({children: '2 outings together'})).toBeDefined();
+  await tap('Open Riya');
+  expect(nav.navigate).toHaveBeenCalledWith('UserDetails', {userUid: 'peer'});
+  expect(rpc).not.toHaveBeenCalledWith('discover_people_v1', expect.anything());
 });

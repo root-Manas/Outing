@@ -1,13 +1,13 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { PasswordRecoveryScreen } from '../src/screens/onboarding/PasswordRecoveryScreen';
-import { NeoBtn } from '../src/components/NeoBtn';
-import { NeoInput } from '../src/components/NeoInput';
-import { Sans } from '../src/components/Wordmark';
+import { PasswordRecoveryScreen } from '../src/pages/onboarding/PasswordRecoveryScreen.tsx';
+import { NeoBtn } from '../src/components/NeoBtn.tsx';
+import { NeoInput } from '../src/components/NeoInput.tsx';
+import { Sans } from '../src/components/Wordmark.tsx';
 
 const mockSession = { request: jest.fn(), verify: jest.fn(), update: jest.fn(), close: jest.fn() };
-jest.mock('../src/services/passwordRecovery', () => ({ createPasswordRecovery: () => mockSession }));
-jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => ({ t: {} }) }));
+jest.mock('../src/features/auth/passwordRecovery.ts', () => ({ createPasswordRecovery: () => mockSession }));
+jest.mock('../src/theme/ThemeContext.tsx', () => ({ useTheme: () => ({ t: {} }) }));
 
 it('requires a verified code and matching new passwords before returning to login', async () => {
   const onClose = jest.fn();

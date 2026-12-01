@@ -1,8 +1,8 @@
 import React from 'react';
 import { Alert, Linking, Pressable, type StyleProp, type ViewStyle } from 'react-native';
-import { Sans } from './Wordmark';
-import { outingVenue, venueMapsUrl } from '../services/outingVenue';
-import { useTheme } from '../theme/ThemeContext';
+import { Sans } from './Wordmark.tsx';
+import { outingVenue, venueMapsUrl } from '../features/outings/outingVenue.ts';
+import { useTheme } from '../theme/ThemeContext.tsx';
 
 type Props = {
   value?: string | null;
