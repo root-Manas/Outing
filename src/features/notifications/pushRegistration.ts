@@ -74,7 +74,7 @@ export function signOutDevice(owner: string) {
     const { error } = await state.signOut();
     if (error) {
       if (enrolled && useAppStore.getState().session?.user.id === owner) {
-        await sync(owner, false, true, true);
+        await sync(owner, false, true, true).catch(() => undefined);
       }
       throw new Error(error);
     }

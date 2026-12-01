@@ -81,17 +81,18 @@ export function PostDetailsScreen({ route, navigation }: any) {
     const nextText = editDraft.trim();
     if (!nextText && !post.mediaUrl) { setEditError('Add a caption.'); return; }
     setEditBusy(true);
-    const result = await updatePost(post.id, nextText);
+    const result = await updatePost(post.id, nextText, post);
     setEditBusy(false);
     if (result.error) setEditError(result.error);
     else {
+      if (sharedPost?.id === post.id) navigation.setParams({ sharedPost: { ...sharedPost, text: nextText } });
       setEditVisible(false);
     }
   };
   const confirmDelete = async () => {
     if (editBusy) return;
     setEditBusy(true);
-    const removed = await deletePost(post.id);
+    const removed = await deletePost(post.id, post);
     setEditBusy(false);
     if (removed) { setEditVisible(false); navigation.goBack(); }
     else setEditError('Could not delete this post. Try again.');

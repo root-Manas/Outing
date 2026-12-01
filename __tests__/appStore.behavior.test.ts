@@ -767,9 +767,66 @@ describe('group admission', () => {
 
       const result = await useAppStore.getState().updatePost(99901, 'Updated saved caption', fallbackPost);
       expect(result).toEqual({ error: null });
+      expect(update).toHaveBeenCalledWith({text: 'Updated saved caption'});
+      expect(eqId).toHaveBeenCalledWith('id', 99901);
+      expect(eqUser).toHaveBeenCalledWith('user_id', ownerUuid);
       expect(useAppStore.getState().posts).toEqual([]);
     } finally {
       (supabase as any).from = origFrom;
     }
+  });
+});
+
+
+describe('feed RPC outcomes and Saved-only mutations', () => {
+  const owner = 'owner';
+  const post = { id: 701, authorUserId: owner, user: 'Name', activity: 'running', avatar: 'NA',
+    time: 'today', text: 'Original', likes: 1, comments: 0, likedByUser: true };
+  beforeEach(() => {
+    useAppStore.setState({session: {user: {id: owner}} as any, posts: [], savedPosts: [post.id], likedPosts: {}});
+  });
+
+  it.each([true, false])('removes a Saved-only post after confirmed deletion: %s', async confirmed => {
+    const result = confirmed ? { data: {id: post.id}, error: null } : { data: null, error: { message: 'Denied' } };
+    const match = jest.fn().mockReturnThis();
+    const chain = {delete: jest.fn().mockReturnThis(), eq: match, select: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValue(result)};
+    (supabase.from as jest.Mock).mockReturnValueOnce(chain);
+    expect(await useAppStore.getState().deletePost(post.id, post)).toBe(confirmed);
+    expect(match.mock.calls).toEqual([['id', post.id], ['user_id', owner]]);
+    expect(useAppStore.getState().savedPosts).toEqual(confirmed ? [] : [post.id]);
+    expect(useAppStore.getState().posts).toEqual([]);
+  });
+
+  it('uses a Saved-only post’s loaded like state on the first tap', () => {
+    const eqOwner = jest.fn(() => new Promise(() => {}));
+    const eqPost = jest.fn(() => ({eq: eqOwner}));
+    const remove = jest.fn(() => ({eq: eqPost}));
+    (supabase.from as jest.Mock).mockReturnValueOnce({delete: remove});
+    expect(useAppStore.getState().likePost(post.id, post.likedByUser)).toBe(false);
+    expect(eqPost).toHaveBeenCalledWith('post_id', post.id);
+    expect(eqOwner).toHaveBeenCalledWith('user_id', owner);
+    expect(useAppStore.getState().likedPosts[post.id]).toBe(false);
+  });
+
+  it('reports feed RPC failures and successful empty refreshes', async () => {
+    const rpc = supabase.rpc as jest.Mock;
+    rpc.mockResolvedValueOnce({error: {message: 'offline'}}).mockResolvedValueOnce({data: [], error: null});
+    await expect(useAppStore.getState().fetchFeed(undefined, undefined, {force: true})).resolves.toBe(false);
+    await expect(useAppStore.getState().fetchFeed(undefined, undefined, {force: true})).resolves.toBe(true);
+    expect(rpc).toHaveBeenLastCalledWith('get_feed_v1', expect.objectContaining({p_user_id: owner}));
+  });
+
+  it('preserves another account’s post if an earlier caption edit fails', async () => {
+    let finish!: (response: any) => void;
+    const chain = {update: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(), maybeSingle: () => new Promise(resolve => { finish = resolve; })};
+    (supabase.from as jest.Mock).mockReturnValueOnce(chain);
+    useAppStore.setState({posts: [post]});
+    const edit = useAppStore.getState().updatePost(post.id, 'Edited');
+    useAppStore.setState({session: {user: {id: 'other'}} as any, posts: [{...post, text: 'Another account'}]});
+    finish({data: null, error: {message: 'offline'}});
+    expect((await edit).error).toBeTruthy();
+    expect(useAppStore.getState().posts[0].text).toBe('Another account');
   });
 });

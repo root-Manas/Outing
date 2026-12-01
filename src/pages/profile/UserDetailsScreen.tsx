@@ -44,6 +44,8 @@ function UserProfile({ navigation, route, viewerUid, focused }: any) {
   const [remoteProfile, setRemoteProfile] = useState<RemoteProfile | null>(null);
   const routeUid = isUuid(typeof userUid === 'string' ? userUid : null) ? userUid.trim() : '';
 
+  const resolvedUserId = routeUid ? stableUserIdFromUuid(routeUid) : (typeof userId === 'number' ? userId : currentUserId);
+  const blocked = useAppStore(s => s.blockedUsers.includes(resolvedUserId));
   const [loadingRemote, setLoadingRemote] = useState(!!routeUid && routeUid !== viewerUid);
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -55,7 +57,7 @@ function UserProfile({ navigation, route, viewerUid, focused }: any) {
       setLoadingRemote(true);
       return;
     }
-    if (!uid || uid === viewerUid) {
+    if (blocked || !uid || uid === viewerUid) {
       setRemoteProfile(null);
       setLoadingRemote(false);
       return;
@@ -107,18 +109,17 @@ function UserProfile({ navigation, route, viewerUid, focused }: any) {
     return () => {
       cancelled = true;
     };
-  }, [focused, routeUid, viewerUid, attempt]);
+  }, [focused, routeUid, viewerUid, attempt, blocked]);
 
   const derivedRemoteId = remoteProfile ? stableUserIdFromUuid(remoteProfile.id) : undefined;
-  const resolvedUserId = routeUid ? stableUserIdFromUuid(routeUid) : (typeof userId === 'number' ? userId : currentUserId);
   const isSelf = routeUid ? routeUid === viewerUid : resolvedUserId === currentUserId;
   const user = { id: isSelf ? currentUserId : derivedRemoteId || resolvedUserId,
     name: isSelf ? profile.name || 'You' : remoteProfile?.name || 'Member',
   };
   const canMessageUser = useAppStore((s) => s.canMessageUser);
   const followState = useAppStore(s => s.getFollowState(user.id));
-  const blocked = useAppStore(s => s.blockedUsers.includes(user.id));
   const [changing, setChanging] = useState(false);
+  const [unblockFailed, setUnblockFailed] = useState(false);
   const muteUser = useAppStore((s) => s.muteUser);
 
   const canMessage = canMessageUser(user.id);
@@ -135,7 +136,15 @@ function UserProfile({ navigation, route, viewerUid, focused }: any) {
         <Header back onBack={() => navigation.goBack()} title="Profile" />
         <View style={{ alignItems: 'center', padding: sp.lg, gap: sp.md }}>
           <Sans size={14} color={t.textSub}>{blocked ? 'Profile unavailable.' : loadingRemote ? 'Loading profile...' : loadFailed ? 'Could not load this profile.' : 'Profile unavailable.'}</Sans>
-          {loadFailed && !loadingRemote ? <NeoBtn small onPress={() => setAttempt((value) => value + 1)}>Retry</NeoBtn> : null}
+           {blocked && <NeoBtn small disabled={changing} onPress={async () => {
+            setChanging(true);
+            setUnblockFailed(false);
+            const saved = await applySocialAction(viewerUid, routeUid, 'unblock');
+            setChanging(false);
+            setUnblockFailed(!saved);
+          }}>Unblock</NeoBtn>}
+          {blocked && unblockFailed && <Sans color={t.danger}>Could not unblock this member. Try again.</Sans>}
+          {!blocked && loadFailed && !loadingRemote ? <NeoBtn small onPress={() => setAttempt((value) => value + 1)}>Retry</NeoBtn> : null}
         </View>
       </View>
     );
@@ -172,7 +181,7 @@ function UserProfile({ navigation, route, viewerUid, focused }: any) {
         onBack={() => navigation.goBack()}
         title="Profile"
         right={!isSelf &&
-          <Pressable onPress={() => setMenuVisible(true)} style={{ padding: 8 }}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Profile actions" onPress={() => setMenuVisible(true)} style={{ padding: sp.sm }}>
             <Text style={{ fontSize: 16, color: t.text }}>⋯</Text>
           </Pressable>
         }

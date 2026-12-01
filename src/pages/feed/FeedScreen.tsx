@@ -6,6 +6,7 @@ import { shareContent } from '../../features/people/shareContent.ts';
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { Alert, BackHandler, KeyboardAvoidingView, Platform, NativeModules, FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, ViewToken } from 'react-native';
 import { FeedPostCard, type CommentSort } from './FeedPostCard.tsx';
+import { sp } from '../../theme/tokens.ts';
 import { useTheme } from '../../theme/ThemeContext.tsx';
 import { useActivityCatalog } from '../../features/activities/activityService.ts';
 import { ActivityBubblePicker } from '../../components/ActivityBubblePicker.tsx';
@@ -216,10 +217,11 @@ export function FeedScreen({ route, navigation }: any) {
         retryCollection();
         return;
       }
-      await Promise.all([
+      const [, feedLoaded] = await Promise.all([
         syncBackendData({ force: true }),
         fetchFeed(undefined, undefined, { force: true }),
       ]);
+      if (!feedLoaded) pushNotice('Could not refresh feed.');
     } catch {
       pushNotice('Could not refresh feed.');
     } finally {
@@ -400,8 +402,10 @@ export function FeedScreen({ route, navigation }: any) {
         pushNotice('Could not add your comment. Please retry.');
         return;
       }
-      setCommentDrafts((prev) => ({ ...prev, [postId]: '' }));
-      setReplyToCommentIds((prev) => ({ ...prev, [postId]: null }));
+      if (commentDraftsRef.current[postId] === draftText && (replyToCommentIdsRef.current[postId] ?? null) === replyId) {
+        setCommentDrafts((prev) => ({ ...prev, [postId]: '' }));
+        setReplyToCommentIds((prev) => ({ ...prev, [postId]: null }));
+      }
       pushNotice('Comment added.');
     } catch {
       pushNotice('Could not add your comment. Please retry.');
@@ -516,13 +520,14 @@ export function FeedScreen({ route, navigation }: any) {
     const isOwnPost = !!session?.user?.id && post.authorUserId === session.user.id;
     const taggedOuting = post.outingId ? visibleOutings.find((o) => o.id === post.outingId) || null : null;
     const expanded = activePostId === post.id;
-    const playing = isFocused && activeVideoPostId === post.id && !composeVisible && !expanded && !consentVisible && !storyOpen;
+    const playing = isFocused && activeVideoPostId === post.id && !composeVisible && !expanded && !consentVisible && !storyOpen && !overflowTarget && !editTarget;
+    const isLiked = liked[post.id] ?? post.likedByUser ?? false;
+    const cardPost = isLiked === !!post.likedByUser ? post : { ...post, likes: Math.max(0, post.likes + (isLiked ? 1 : -1)) };
 
     return (
       <FeedPostCard
-        post={post}
-        t={t}
-        isLiked={!!liked[post.id]}
+        post={cardPost}
+        isLiked={isLiked}
         saved={savedPosts.includes(post.id)}
         isOwnPost={isOwnPost}
         expanded={expanded}
@@ -590,7 +595,8 @@ export function FeedScreen({ route, navigation }: any) {
     session?.user?.id,
     storyOpen,
     submitComment,
-    t,
+    editTarget,
+    overflowTarget,
     toggleCommentVoteStore,
     toggleSavedPost,
     visibleOutings,
@@ -603,7 +609,7 @@ export function FeedScreen({ route, navigation }: any) {
       <FlatList
         onEndReached={() => {
           if (feedFilter === 'Saved') {
-            if (!savedLoading && !savedError && savedLimit < savedPosts.length) setSavedLimit((n) => n + 50);
+            if (!collectionBusy && !collectionError && savedLimit < savedPosts.length) setSavedLimit((n) => n + 50);
           } else if (feedLimit < filteredPosts.length) {
             setFeedLimit((n) => n + 20);
           }
@@ -636,6 +642,9 @@ export function FeedScreen({ route, navigation }: any) {
         ListFooterComponent={feedFilter === 'Saved' && collectionError && visiblePosts.length > 0 ?
           <Pressable accessibilityRole="button" onPress={retryCollection} style={actionStyle}>
             <Sans color={t.textSub}>Some saved posts couldn’t load. Retry</Sans>
+          </Pressable> : browsingSaved && !collectionBusy && !collectionError && savedLimit < savedPosts.length ?
+          <Pressable accessibilityRole="button" onPress={() => setSavedLimit(n => n + 50)} style={actionStyle}>
+            <Sans color={t.textSub}>Load more saved posts</Sans>
           </Pressable> : null}
         ListEmptyComponent={(
           <View style={{ alignItems: 'center', paddingVertical: 60 }}>
@@ -986,7 +995,7 @@ export function FeedScreen({ route, navigation }: any) {
                         text: 'Delete',
                         style: 'destructive',
                         onPress: () => {
-                          void deletePost(target.id).then((ok) => {
+                          void deletePost(target.id, target).then((ok) => {
                             pushNotice(ok ? 'Post deleted.' : 'Could not delete post.');
                           });
                         },
@@ -1045,10 +1054,11 @@ export function FeedScreen({ route, navigation }: any) {
 
       <Modal visible={!!editTarget} transparent animationType="none" onRequestClose={() => { if (!isSavingEdit) { setEditTarget(null); setEditError(''); } }}>
         <View style={[styles.modalBackdrop, { backgroundColor: t.overlay }]}>
-          <View style={[styles.sheetCard, { backgroundColor: t.bg, borderColor: t.border, padding: 16, gap: 12 }]}>
+          <View style={[styles.sheetCard, { backgroundColor: t.bg, borderColor: t.border, padding: sp.md, gap: sp.sm }]}>
             <Syne size={16} style={{ color: t.text }}>Edit post</Syne>
             <TextInput
               value={editDraft}
+              editable={!isSavingEdit}
               onChangeText={(text) => {
                 setEditDraft(text);
                 if (editError) setEditError('');
@@ -1060,7 +1070,7 @@ export function FeedScreen({ route, navigation }: any) {
               style={[styles.editInput, { backgroundColor: t.surfaceHigh, color: t.text, borderColor: t.border }]}
             />
             {editError ? <Sans size={12} color={t.danger}>{editError}</Sans> : null}
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flexDirection: 'row', gap: sp.sm }}>
               <NeoBtn full small disabled={isSavingEdit} onPress={() => { setEditTarget(null); setEditError(''); }} style={{ flex: 1 }}>Cancel</NeoBtn>
               <NeoBtn
                 full

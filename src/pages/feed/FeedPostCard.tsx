@@ -9,7 +9,8 @@ import { ActTag } from '../../components/Tags.tsx';
 import { feedPreviewUrl } from '../../features/media/feedPreview.ts';
 import { formatCommentTime } from '../../lib/format';
 import type { FeedComment, Outing, Post } from '../../store/appStore.ts';
-import type { ThemeTokens } from '../../theme/tokens.ts';
+import { sp } from '../../theme/tokens.ts';
+import { useTheme } from '../../theme/ThemeContext.tsx';
 
 export type CommentSort = 'top' | 'new';
 
@@ -31,7 +32,6 @@ function FeedPhoto({ uri, preview, author, background }: { uri: string; preview?
 
 export interface FeedPostCardProps {
   post: Post;
-  t: ThemeTokens;
   isLiked: boolean;
   saved: boolean;
   isOwnPost: boolean;
@@ -53,7 +53,7 @@ export interface FeedPostCardProps {
   onOpenOuting: (outingId: number) => void;
   onOpenSharedOuting: (outingId: number) => void;
   onOpenConsent: (outingId: number) => void;
-  onLikePost: (postId: number) => void;
+  onLikePost: (postId: number, currentlyLiked?: boolean) => void;
   onSharePost: (post: Post) => void;
   onToggleSaved: (postId: number) => void;
   onOpenOverflow: (post: Post, isOwnPost: boolean) => void;
@@ -68,7 +68,6 @@ export interface FeedPostCardProps {
 
 export const FeedPostCard = React.memo(function FeedPostCard({
   post,
-  t,
   isLiked,
   saved,
   isOwnPost,
@@ -102,6 +101,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
   onShowMoreComments,
   onToggleCommentVote,
 }: FeedPostCardProps) {
+  const { t } = useTheme();
   const preview = feedPreviewUrl(post.mediaUrl, post.authorUserId);
   const commentCount = Math.max(post.comments || 0, comments.length);
   const likeCount = Math.max(0, post.likes || 0);
@@ -152,11 +152,11 @@ export const FeedPostCard = React.memo(function FeedPostCard({
           </View>
           <Sans size={13} color={t.textSub} style={styles.commentText}>{c.text}</Sans>
           <View style={styles.commentActions}>
-            <Pressable onPress={() => onToggleCommentVote(c.id, 1)}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Upvote comment" accessibilityState={{ selected: vote === 1 }} onPress={() => onToggleCommentVote(c.id, 1)}>
               <Sans size={12} weight={vote === 1 ? '700' : '400'} color={vote === 1 ? t.accent : t.textMute}>▲</Sans>
             </Pressable>
             <Sans size={12} weight="700" color={t.textSub}>{score}</Sans>
-            <Pressable onPress={() => onToggleCommentVote(c.id, -1)}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Downvote comment" accessibilityState={{ selected: vote === -1 }} onPress={() => onToggleCommentVote(c.id, -1)}>
               <Sans size={12} weight={vote === -1 ? '700' : '400'} color={vote === -1 ? t.danger : t.textMute}>▼</Sans>
             </Pressable>
             <Pressable onPress={() => onSetReplyTo(post.id, c.id)}>
@@ -285,7 +285,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
           accessibilityRole="button"
           accessibilityLabel="Like post"
           accessibilityState={{ selected: isLiked }}
-          onPress={() => onLikePost(post.id)}
+          onPress={() => onLikePost(post.id, isLiked)}
           style={styles.actionBtn}
         >
           <FeedGlyph name="heart" color={isLiked ? t.accent : t.text} filled={isLiked} />
@@ -446,7 +446,7 @@ const styles = StyleSheet.create({
     aspectRatio: 1,
   },
   textWrap: {
-    paddingHorizontal: 16,
+    paddingHorizontal: sp.md,
     paddingBottom: 6,
   },
   outingCard: {
@@ -454,7 +454,7 @@ const styles = StyleSheet.create({
     marginVertical: 6,
     borderRadius: 14,
     padding: 12,
-    gap: 8,
+    gap: sp.sm,
     flexDirection: 'row',
     alignItems: 'center',
   },
@@ -470,7 +470,7 @@ const styles = StyleSheet.create({
   actionBtn: {
     minHeight: 44,
     minWidth: 44,
-    paddingHorizontal: 8,
+    paddingHorizontal: sp.sm,
     flexDirection: 'row',
     gap: 6,
     alignItems: 'center',
@@ -479,7 +479,7 @@ const styles = StyleSheet.create({
   commentsSection: {
     borderTopWidth: 1,
     padding: 14,
-    gap: 8,
+    gap: sp.sm,
   },
   commentsHeader: {
     flexDirection: 'row',
@@ -496,7 +496,7 @@ const styles = StyleSheet.create({
   },
   commentInputRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: sp.sm,
     alignItems: 'center',
   },
   commentInput: {
@@ -516,8 +516,8 @@ const styles = StyleSheet.create({
   commentHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginBottom: 4,
+    gap: sp.sm,
+    marginBottom: sp.xs,
   },
   commentText: {
     lineHeight: 19,
@@ -529,6 +529,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   showMoreBtn: {
-    paddingVertical: 8,
+    paddingVertical: sp.sm,
   },
 });

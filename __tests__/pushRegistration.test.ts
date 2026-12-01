@@ -76,3 +76,13 @@ it('restores the device token if logout fails and preserves the saved enrollment
   expect((supabase.rpc as jest.Mock).mock.calls.map(c => c[1].p_token)).toEqual([null, 'token-a']);
   expect(AsyncStorage.setItem).not.toHaveBeenCalled();
 });
+
+it('keeps the sign-out error and retries registration on refresh if restoration fails', async () => {
+  const signOut = jest.fn().mockResolvedValue({error:'could not sign out'});
+  (useAppStore.getState as jest.Mock).mockReturnValue({session:{user:{id:'owner'}}, signOut});
+  (AsyncStorage.getItem as jest.Mock).mockResolvedValue('true');
+  (supabase.rpc as jest.Mock).mockResolvedValueOnce({error:null}).mockResolvedValueOnce({error:new Error('offline')});
+  await expect(signOutDevice('owner')).rejects.toThrow('could not sign out');
+  await refreshPushRegistration('owner');
+  expect((supabase.rpc as jest.Mock).mock.calls.map(c => c[1].p_token)).toEqual([null, 'token-a', 'token-a']);
+});

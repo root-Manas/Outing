@@ -424,8 +424,8 @@ interface AppState {
   isPostSaved: (postId: number) => boolean;
   createPost: (post: Post) => Promise<boolean>;
   updatePost: (postId: number, text: string, fallbackPost?: Post) => Promise<{ error: string | null }>;
-  deletePost: (postId: number) => Promise<boolean>;
-  likePost: (postId: number) => boolean;
+  deletePost: (postId: number, fallbackPost?: Post) => Promise<boolean>;
+  likePost: (postId: number, currentlyLiked?: boolean) => boolean;
   addComment: (postId: number, text: string, replyToCommentId: number | null) => Promise<boolean>;
   fetchPostComments: (postId: number) => Promise<void>;
   toggleCommentVote: (commentId: number, direction: 1 | -1) => void;
@@ -442,7 +442,7 @@ interface AppState {
   getMyPendingOutings: () => Outing[];
   getMyHostedOutings: () => Outing[];
   getMyPastOutings: () => Outing[];
-  fetchFeed: (lat?: number, lng?: number, options?: { force?: boolean }) => Promise<void>;
+  fetchFeed: (lat?: number, lng?: number, options?: { force?: boolean }) => Promise<boolean>;
   fetchNearbyOutings: (lat: number, lng: number, radius_m?: number, options?: { force?: boolean }) => Promise<void>;
   signUpWithEmailPassword: (payload: { firstName: string; lastName: string; email: string; password: string; mobile: string }) => Promise<AuthResult & { signedIn?: boolean }>;
   signInWithEmailPassword: (email: string, password: string) => Promise<AuthResult>;
@@ -745,7 +745,7 @@ let lastBackendSyncAt = 0;
 const MIN_SYNC_INTERVAL_MS = 8000;
 let backendSyncTrailingTimer: ReturnType<typeof setTimeout> | null = null;
 let backendSyncPending = false;
-let feedFetchInFlight: Promise<void> | null = null;
+let feedFetchInFlight: Promise<boolean> | null = null;
 let lastFeedFetchAt = 0;
 let lastFeedFetchKey = '';
 const MIN_FEED_FETCH_INTERVAL_MS = 15000;
@@ -2509,6 +2509,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   updatePost: async (postId, text, fallbackPost) => {
     const state = get();
+    const revision = accountRevision;
     const trimmed = text.trim();
     const sessionUserId = state.session?.user?.id as string | undefined;
     const existingInStore = state.posts.find((item) => item.id === postId);
@@ -2517,11 +2518,12 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
     if (!postMeta && sessionUserId) {
       try {
-        const { data } = await withAuthRetry(() => supabase
+        const { data, error } = await withAuthRetry(() => supabase
           .from('posts')
           .select('id, user_id, text, media_url')
           .eq('id', postId)
           .maybeSingle());
+        if (error) throw error;
         if (data?.id) {
           postMeta = {
             id: data.id,
@@ -2531,10 +2533,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           };
         }
       } catch {
-        // Fall through to not found
+        return { error: 'Could not load the post. Please retry.' };
       }
     }
 
+    if (revision !== accountRevision || get().session?.user?.id !== sessionUserId) return { error: 'Account changed.' };
     if (!postMeta) return { error: 'Post not found.' };
     if (!trimmed && !postMeta.mediaUrl) return { error: 'Post text cannot be empty.' };
     if (trimmed.length > 500 && trimmed.length > postMeta.text.length) return { error: 'Keep the caption under 500 characters.' };
@@ -2563,8 +2566,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         .maybeSingle());
       if (error) throw error;
       if (!data?.id) throw new Error('Post update did not persist on server.');
+      if (revision === accountRevision && get().session?.user?.id === sessionUserId) updateCachedSavedPost(postId, trimmed);
       return { error: null };
     } catch (error: any) {
+      if (revision !== accountRevision || get().session?.user?.id !== sessionUserId) return { error: 'Account changed.' };
       console.warn('updatePost backend sync failed:', error);
       if (existingInStore) {
         set((prev) => ({
@@ -2576,10 +2581,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     }
   },
 
-  deletePost: async (postId) => {
+  deletePost: async (postId, fallbackPost) => {
     const state = get();
     const uid = state.session?.user?.id;
-    const post = state.posts.find(item => item.id === postId);
+    const post = state.posts.find(item => item.id === postId) ?? (uid && fallbackPost?.id === postId ? fallbackPost : undefined);
     if (!Number.isSafeInteger(postId) || postId <= 0 || !post || (uid ? post.authorUserId !== uid : post.user !== 'You')) return false;
     if (uid) {
       try {
@@ -2598,10 +2603,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     return true;
   },
 
-  likePost: (postId) => {
+  likePost: (postId, currentlyLiked) => {
     const state = get();
     const sessionUserId = state.session?.user?.id as string | undefined;
-    const isLiked = !!state.likedPosts[postId];
+    const isLiked = state.likedPosts[postId] ?? currentlyLiked ?? state.posts.find(post => post.id === postId)?.likedByUser ?? false;
     if (sessionUserId) {
       if (!isLiked) {
         void (async () => {
@@ -2887,16 +2892,15 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       }
     }
     const sessionUserId = get().session?.user?.id;
-    if (!sessionUserId) return;
+    if (!sessionUserId) return false;
     const force = !!options?.force;
     const key = `${sessionUserId}:${lat ?? 'na'}:${lng ?? 'na'}`;
     const now = Date.now();
     if (feedFetchInFlight) {
-      await feedFetchInFlight;
-      return;
+      return feedFetchInFlight;
     }
     if (!force && key === lastFeedFetchKey && now - lastFeedFetchAt < MIN_FEED_FETCH_INTERVAL_MS && get().posts.length > 0) {
-      return;
+      return true;
     }
 
     const revision = accountRevision;
@@ -2918,10 +2922,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         error = fallback.error as any;
       }
 
-      if (revision !== accountRevision) return;
-      if (error) {
+      if (revision !== accountRevision) return false;
+      if (error || !Array.isArray(data)) {
         console.error('Error fetching feed:', error);
-        return;
+        return false;
       }
 
       if (data) {
@@ -2957,11 +2961,15 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       }
       lastFeedFetchKey = key;
       lastFeedFetchAt = Date.now();
-    })();
+      return true;
+    })().catch(error => {
+      console.error('Error fetching feed:', error);
+      return false;
+    });
 
     feedFetchInFlight = request;
     try {
-      await request;
+      return await request;
     } finally {
       if (feedFetchInFlight === request) feedFetchInFlight = null;
     }

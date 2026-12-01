@@ -79,7 +79,6 @@ function PagedList({
   }).current;
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 55, minimumViewTime: 300 }).current;
   const cursor = useRef<ProfileItem | undefined>(undefined);
-  const loadedCount = useRef(0);
   const done = useRef(false);
   const busy = useRef(false);
   const generation = useRef(0);
@@ -89,33 +88,25 @@ function PagedList({
     async (refresh = false) => {
       if (!focused || busy.current || (!refresh && done.current)) return;
       const epoch = generation.current;
-      let after = refresh ? undefined : cursor.current;
-      const target = refresh ? Math.max(20, loadedCount.current) : 20;
-      const fetched: ProfileItem[] = [];
-      const seen = new Set<ProfileItem['id']>();
+      const after = refresh ? undefined : cursor.current;
       busy.current = true;
       setLoading(true);
       setFailed(false);
       try {
-        do {
-          const page = await profilePage(owner, section, after);
-          if (epoch !== generation.current) return;
-          for (const item of page) {
-            if (!seen.has(item.id)) {
-              seen.add(item.id);
-              fetched.push(item);
-            }
-          }
-          const last = page[page.length - 1];
-          done.current = page.length < 20 || last?.id === after?.id;
-          after = last;
-        } while (!done.current && fetched.length < target);
-        cursor.current = after;
-        loadedCount.current = refresh ? fetched.length : loadedCount.current + fetched.length;
+        const page = await profilePage(owner, section, after);
+        if (epoch !== generation.current) return;
+        const last = page[page.length - 1];
+        done.current = page.length < 20 || last?.id === after?.id;
+        cursor.current = last;
         setItems(previous => {
-          if (refresh) return fetched;
-          const ids = new Set(previous.map(item => item.id));
-          return previous.concat(fetched.filter(item => !ids.has(item.id)));
+          const next = refresh ? [] : [...previous];
+          const ids = new Set(next.map(item => item.id));
+          for (const item of page) {
+            if (ids.has(item.id)) continue;
+            ids.add(item.id);
+            next.push(item);
+          }
+          return next;
         });
         setVerified(true);
       } catch {
@@ -123,7 +114,6 @@ function PagedList({
           if (refresh) {
             setItems([]);
             cursor.current = undefined;
-            loadedCount.current = 0;
             done.current = false;
           }
           setFailed(true);
@@ -133,7 +123,7 @@ function PagedList({
         if (epoch === generation.current) {
           busy.current = false;
           setLoading(false);
-          setPulling(false);
+          if (refresh) setPulling(false);
         }
       }
     },
@@ -156,7 +146,7 @@ function PagedList({
     new Date(stamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   return (
     <FlatList
-      data={items}
+      data={privateUntilVerified && (!focused || !verified) ? [] : items}
       keyExtractor={item => String(item.id)}
       ListHeaderComponent={header}
       initialNumToRender={5}
@@ -170,9 +160,6 @@ function PagedList({
           : undefined
       }
       refreshing={pulling && focused}
-      style={privateUntilVerified && !verified ? { opacity: 0 } : undefined}
-      pointerEvents={privateUntilVerified && !verified ? 'none' : 'auto'}
-      importantForAccessibility={privateUntilVerified && !verified ? 'no-hide-descendants' : 'auto'}
       onEndReached={() => {
         if (!failed) void load();
       }}
@@ -225,7 +212,7 @@ function PagedList({
               <Sans size={12} color={t.textMute}>
                 {date(item.stamp)} · Hosted
               </Sans>
-              <Syne color={t.text} size={18}>
+              <Syne style={{color: t.text}} size={18}>
                 {item.title}
               </Syne>
               {!!item.place && <Sans color={t.textSub}>{outingVenue(item.place).label}</Sans>}

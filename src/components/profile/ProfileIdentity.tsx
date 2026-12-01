@@ -30,6 +30,9 @@ export function ProfileIdentity({ name, username, city, bio, avatarUrl, initials
         <View style={[styles.avatar, { backgroundColor: t.surfaceHigh }]}>
           {avatarUrl && avatarUrl !== failedImage
             ? <Image source={{uri: avatarUrl}} onError={() => setFailedImage(avatarUrl)} style={StyleSheet.absoluteFill} />
+            : avatarUrl ? <Pressable accessibilityRole="button" accessibilityLabel="Retry profile photo" onPress={() => setFailedImage('')} style={styles.avatar}>
+                <Syne size={26} style={{color: t.text}}>{fallback}</Syne>
+              </Pressable>
             : <Syne size={26} style={{color: t.text}}>{fallback}</Syne>}
         </View>
         <View style={styles.names}>

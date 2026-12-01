@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { Modal, Pressable } from 'react-native';
+import { FlatList, Modal, Pressable } from 'react-native';
 import { FeedScreen } from '../src/pages/feed/FeedScreen.tsx';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({}));
@@ -36,7 +36,7 @@ jest.mock('../src/store/appStore.ts', () => ({ useAppStore: (select: (state: typ
 const mockState = {
   posts: [], session: {user: {id:'owner'}}, profile: {initials:'AB',city:'Pune',activities:['running']},
   outings: [], savedPosts: [], likedPosts: {}, commentsByPost: {}, commentVotes: {},
-  fetchFeed: jest.fn(), createPost: jest.fn(),
+  fetchFeed: jest.fn(), createPost: jest.fn(), syncBackendData: jest.fn(), addComment: jest.fn(), updatePost: jest.fn(),
 };
 
 it('keeps a failed draft open and publishes it once when Retry succeeds', async () => {
@@ -60,5 +60,60 @@ it('keeps a failed draft open and publishes it once when Retry succeeds', async 
     expect(mockState.createPost).toHaveBeenCalledTimes(2);
     expect(mockState.createPost).toHaveBeenLastCalledWith(expect.objectContaining({authorUserId:'owner',text:'Meet at the north gate'}));
     expect(composer().props.visible).toBe(false);
+  } finally { await act(async () => screen.unmount()); }
+});
+
+
+it('keeps a newer reply and draft while an earlier submission finishes', async () => {
+  let complete!: (ok: boolean) => void;
+  mockState.addComment.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+  const post = {id: 55, authorUserId: 'owner', text: 'Video'};
+  let screen!: ReactTestRenderer;
+  await act(async () => { screen = create(<FeedScreen navigation={{}} route={{}}/>); });
+  const card = () => screen.root.findByType(FlatList).props.renderItem({item: post}).props;
+  try {
+    await act(async () => {
+      card().onChangeCommentDraft(post.id, 'First reply');
+      card().onSetReplyTo(post.id, 8);
+    });
+    let send!: Promise<void>;
+    await act(async () => { send = card().onSubmitComment(post.id); });
+    await act(async () => {
+      card().onChangeCommentDraft(post.id, 'Second reply');
+      card().onSetReplyTo(post.id, 9);
+    });
+    await act(async () => { complete(true); await send; });
+    expect(mockState.addComment).toHaveBeenCalledWith(post.id, 'First reply', 8);
+    expect(card().commentDraft).toBe('Second reply');
+    expect(card().replyToCommentId).toBe(9);
+  } finally { await act(async () => screen.unmount()); }
+});
+
+it('pauses video during post actions and keeps a failed caption editable for retry', async () => {
+  const post = {id: 55, text: 'Original', authorUserId: 'owner', mediaKind: 'video', mediaUrl: 'video'};
+  let complete!: (result: any) => void;
+  mockState.updatePost.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+  let screen!: ReactTestRenderer;
+  await act(async () => { screen = create(<FeedScreen navigation={{}} route={{}}/>); });
+  const list = () => screen.root.findByType(FlatList);
+  const card = () => list().props.renderItem({item: post}).props;
+  const modal = () => screen.root.findAllByType(Modal).find(item => item.props.visible)!;
+  try {
+    await act(async () => list().props.onViewableItemsChanged({viewableItems: [{item: post}]}));
+    expect(card().playing).toBe(true);
+    await act(async () => card().onOpenOverflow(post, true));
+    expect(card().playing).toBe(false);
+    await act(async () => modal().findByProps({children: 'Edit post'}).parent!.props.onPress());
+    expect(card().playing).toBe(false);
+    const input = () => modal().findByProps({placeholder: 'Update your post…'});
+    await act(async () => input().props.onChangeText('Changed'));
+    let save!: Promise<void>;
+    await act(async () => { save = modal().findByProps({children: 'Save'}).props.onPress(); });
+    expect(input().props.editable).toBe(false);
+    await act(async () => { complete({error: 'Retry'}); await save; });
+    expect(input().props.editable).toBe(true);
+    expect(input().props.value).toBe('Changed');
+    await act(async () => modal().props.onRequestClose());
+    expect(card().playing).toBe(true);
   } finally { await act(async () => screen.unmount()); }
 });

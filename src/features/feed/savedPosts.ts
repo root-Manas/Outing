@@ -85,11 +85,13 @@ export function useSavedPostList(owner: string | undefined, ids: number[], posts
   const missing = wanted.filter(id => !byId.has(id)).join(',');
   const scope = JSON.stringify([owner, limit > 0, revision]);
   const key = JSON.stringify([scope, missing]);
+  const pendingCaptions = useRef(new Map<number, string | undefined>());
   const cache = useRef({scope, rows: new Map<number, Post | null>()});
   const [loaded, setLoaded] = useState<{key: string; scope: string; rows: ReadonlyMap<number, Post | null>; failed: boolean}>();
 
   useEffect(() => {
     const onUpdate = (postId: number, text: string) => {
+      if (pendingCaptions.current.has(postId)) pendingCaptions.current.set(postId, text);
       const existing = cache.current.rows.get(postId);
       if (existing) cache.current.rows.set(postId, { ...existing, text });
       setLoaded((prev) => {
@@ -112,6 +114,7 @@ export function useSavedPostList(owner: string | undefined, ids: number[], posts
     const rows = cache.current.rows;
     async function load() {
       const pending = missing.split(',').map(Number).filter(id => !rows.has(id));
+      for (const id of pending) pendingCaptions.current.set(id, undefined);
       for (let i = 0; i < pending.length; i += 50) {
         const batch = pending.slice(i, i + 50);
         const {data, error} = await supabase.rpc('read_saved_posts_v1', {p_ids: batch});
@@ -121,15 +124,16 @@ export function useSavedPostList(owner: string | undefined, ids: number[], posts
         for (const row of data) if (row && batch.includes(row.id)) rows.set(row.id, {
           id: row.id, authorUserId: row.user_id, user: row.author_name, avatar: row.author_name?.slice(0,2).toUpperCase() || '',
           avatarUrl: normalizeMediaUrl(row.author_avatar_url), activity: row.activity_id,
-          time: new Date(row.created_at).toLocaleDateString(), text: row.text, likes: row.likes_count,
+          time: new Date(row.created_at).toLocaleDateString(), text: pendingCaptions.current.get(row.id) ?? row.text, likes: row.likes_count,
           comments: row.comments_count, likedByUser: row.liked_by_me, location: row.location_name,
           mediaUrl: normalizeMediaUrl(row.media_url), mediaKind: row.media_kind, outingId: row.outing_id,
         });
+        for (const id of batch) pendingCaptions.current.delete(id);
       }
       if (active) setLoaded({key, scope, rows: new Map(rows), failed: false});
     }
     void load().catch(() => { if (active) setLoaded({key, scope, rows: new Map(rows), failed: true}); });
-    return () => { active = false; };
+    return () => { active = false; pendingCaptions.current.clear(); };
   }, [owner, missing, scope, key]);
   const items = useMemo(() => {
     const found = loaded?.scope === scope ? loaded.rows : undefined;

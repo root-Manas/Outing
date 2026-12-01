@@ -6,13 +6,15 @@ jest.mock('@react-native-async-storage/async-storage', () => {
     clear: async () => { data.clear(); },
   };
 });
+import React from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { queueSavedPost, syncSavedPosts } from '../src/features/feed/savedPosts.ts';
+import { queueSavedPost, syncSavedPosts, updateCachedSavedPost, useSavedPostList } from '../src/features/feed/savedPosts.ts';
 import { supabase } from '../src/lib/supabaseClient.ts';
 import { useAppStore } from '../src/store/appStore.ts';
 
 jest.mock('../src/lib/supabaseClient.ts', () => ({supabase: {rpc: jest.fn()}}));
-jest.mock('../src/store/appStore.ts', () => ({useAppStore: {getState: jest.fn(),setState: jest.fn()}}));
+jest.mock('../src/store/appStore.ts', () => ({normalizeMediaUrl: (url: string) => url, useAppStore: {getState: jest.fn(),setState: jest.fn()}}));
 
 let state: {session:{user:{id:string}};savedPosts:number[]};
 let remote: Set<number>;
@@ -57,4 +59,30 @@ test('an old account response cannot change the active profile',async () => {
   });
   await syncSavedPosts('owner');
   expect(state.savedPosts).toEqual([]);
+});
+
+
+test.each([true, false])('a pending Saved read preserves the edit result (persisted: %s)', async persisted => {
+  let deliver!: (response: any) => void;
+  (supabase.rpc as jest.Mock).mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }));
+  const ids = [99];
+  let caption: string | undefined;
+  function Saved() {
+    const list = useSavedPostList('owner', ids, [], 50);
+    caption = list.items[0]?.text;
+    return null;
+  }
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(React.createElement(Saved)); });
+  try {
+    expect(supabase.rpc).toHaveBeenCalledWith('read_saved_posts_v1', {p_ids: ids});
+    await act(async () => {
+      updateCachedSavedPost(99, 'Edited');
+      if (!persisted) updateCachedSavedPost(99, 'Original');
+      deliver({data: [{id: 99, text: 'Stale read'}], error: null});
+    });
+    expect(caption).toBe(persisted ? 'Edited' : 'Original');
+  } finally {
+    await act(async () => tree.unmount());
+  }
 });
