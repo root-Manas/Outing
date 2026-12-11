@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Pressable } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import { useTheme } from '../theme/ThemeContext.tsx';
 import { Wordmark, Syne, Sans } from './Wordmark.tsx';
 import { sp } from '../theme/tokens.ts';
@@ -29,9 +30,9 @@ export function Header({ title, back, onBack, right, wordmark, showNotification 
       style={{
         height: HEADER_HEIGHT,
         paddingHorizontal: sp.lg,
-        backgroundColor: t.bg,
+        backgroundColor: t.surface,
         borderBottomWidth: 2,
-        borderBottomColor: t.border,
+        borderBottomColor: t.borderHi,
         flexDirection: 'row',
         alignItems: 'center',
       }}
@@ -61,18 +62,15 @@ export function Header({ title, back, onBack, right, wordmark, showNotification 
             hitSlop={6}
             onPress={onBack ?? (() => navigation.goBack())}
             style={{
-              backgroundColor: 'transparent',
+              backgroundColor: t.surface,
               borderWidth: 2,
-              borderColor: t.border,
+              borderBottomWidth: 4,
+              borderColor: t.borderHi,
+              borderRadius: 8,
               width: 36,
               height: 36,
               alignItems: 'center',
               justifyContent: 'center',
-              shadowColor: t.shadow,
-              shadowOffset: { width: 2, height: 2 },
-              shadowOpacity: 1,
-              shadowRadius: 0,
-              elevation: 2,
             }}
           >
             <BackArrow color={t.text} />
@@ -91,19 +89,29 @@ export function Header({ title, back, onBack, right, wordmark, showNotification 
             onPress={() => navigation.navigate('Notifications')}
             style={{
               borderWidth: 2,
-              borderColor: t.border,
-              backgroundColor: t.surface,
-              paddingHorizontal: 10,
-              paddingVertical: 6,
-              shadowColor: t.shadow,
-              shadowOffset: { width: 2, height: 2 },
-              shadowOpacity: 1,
-              shadowRadius: 0,
-              elevation: 2,
+              borderBottomWidth: 3.5,
+              borderColor: t.borderHi,
+              backgroundColor: t.invBg,
+              borderRadius: 8,
+              paddingHorizontal: 11,
+              height: 36,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
             }}
           >
-            <Sans size={11} weight="700" color={t.text}>
-              🔔 {unreadCount}
+            <Svg width={16} height={16} viewBox="0 0 24 24" accessible={false}>
+              <Path
+                d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"
+                fill="none"
+                stroke={t.inv}
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </Svg>
+            <Sans size={12} weight="700" color={t.inv}>
+              {unreadCount}
             </Sans>
           </Pressable>
         )}

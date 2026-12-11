@@ -1,5 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { View, FlatList, ScrollView, TextInput, Pressable, Text, Modal, KeyboardAvoidingView, Platform, Alert } from 'react-native';
+import { View, FlatList, ScrollView, TextInput, Pressable, Text, Modal, KeyboardAvoidingView, Platform } from 'react-native';
+import { showAppAlert } from './AppDialog.tsx';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeContext.tsx';
 import { Syne, Sans } from './Wordmark.tsx';
 import { sp } from '../theme/tokens.ts';
@@ -39,17 +41,18 @@ const BubbleItem = React.memo(function BubbleItem({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 6,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        borderRadius: 999,
+        paddingHorizontal: 13,
+        minHeight: 40,
+        borderRadius: 10,
         borderWidth: 2,
-        borderColor: sel ? t.text : t.border,
-        backgroundColor: sel ? t.text : t.surface,
+        borderBottomWidth: 3.5,
+        borderColor: t.borderHi,
+        backgroundColor: sel ? t.invBg : t.surface,
         opacity: atMax ? 0.4 : 1,
       }}
     >
       <Text style={{ fontSize: 16 }}>{item.emoji}</Text>
-      <Sans size={12} weight={sel ? '700' : '500'} color={sel ? t.bg : t.textSub}>
+      <Sans size={12} weight="700" color={sel ? t.inv : t.text}>
         {item.label}
       </Sans>
     </Pressable>
@@ -154,7 +157,7 @@ export function ActivityBubblePicker({
       const [canonical] = await resolveActivityIds(owner, [id]);
       if (!selectedSet.has(canonical)) onToggle(canonical);
     } catch (error) {
-      Alert.alert('Activity unavailable', error instanceof Error ? error.message : 'Please try again.');
+      showAppAlert('Activity unavailable', error instanceof Error ? error.message : 'Please try again.');
     } finally {
       saving.current = false;
     }
@@ -172,7 +175,7 @@ export function ActivityBubblePicker({
       setCustomEmoji('✨');
       setAddingCustom(false);
     } catch (error) {
-      Alert.alert('Could not add activity', error instanceof Error ? error.message : 'Please try again.');
+      showAppAlert('Could not add activity', error instanceof Error ? error.message : 'Please try again.');
     } finally {
       saving.current = false;
       setBusy(false);
@@ -185,16 +188,29 @@ export function ActivityBubblePicker({
 
   const content = (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <View style={{ paddingHorizontal: sp.lg, paddingTop: sp.lg, paddingBottom: sp.sm }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+      <View style={{ paddingHorizontal: sp.lg, paddingTop: sp.md, paddingBottom: sp.sm }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
           <Syne size={22} style={{ color: t.text }}>{title}</Syne>
           {modal && onClose && (
-            <Pressable onPress={onClose} style={{ padding: 4 }}>
-              <Sans size={12} weight="700" color={t.textDim}>Done</Sans>
+            <Pressable
+              accessibilityRole="button"
+              onPress={onClose}
+              style={{
+                paddingHorizontal: 14,
+                minHeight: 36,
+                justifyContent: 'center',
+                borderRadius: 8,
+                borderWidth: 2,
+                borderBottomWidth: 3.5,
+                borderColor: t.borderHi,
+                backgroundColor: t.invBg,
+              }}
+            >
+              <Sans size={12} weight="700" color={t.inv}>Done</Sans>
             </Pressable>
           )}
         </View>
-        <Sans size={12} color={t.textDim} style={{ marginBottom: 12 }}>
+        <Sans size={12} weight="600" color={t.textMute} style={{ marginBottom: 12 }}>
           {selected.length} selected{max ? ` · max ${max}` : ''}
         </Sans>
 
@@ -202,18 +218,19 @@ export function ActivityBubblePicker({
           value={search}
           onChangeText={setSearch}
           placeholder="Search activities..."
-          placeholderTextColor={t.textDim}
+          placeholderTextColor={t.textMute}
           style={{
             backgroundColor: t.surface,
             borderWidth: 2,
-            borderColor: t.border,
-            borderRadius: 999,
-            paddingHorizontal: 16,
-            paddingVertical: 10,
+            borderBottomWidth: 4,
+            borderColor: t.borderHi,
+            borderRadius: 12,
+            paddingHorizontal: 14,
+            minHeight: 46,
             color: t.text,
             fontFamily: 'DMSans_500Medium',
             fontSize: 14,
-            marginBottom: 12,
+            marginBottom: 10,
           }}
         />
       </View>
@@ -221,38 +238,42 @@ export function ActivityBubblePicker({
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        style={{ minHeight: 44, maxHeight: 44 }}
+        style={{ minHeight: 46, maxHeight: 46 }}
         contentContainerStyle={{ paddingHorizontal: sp.lg, alignItems: 'center' }}
       >
         <Pressable
           onPress={() => setActiveCategory(null)}
           style={{
-            paddingHorizontal: 16,
-            paddingVertical: 10,
-            borderRadius: 999,
+            paddingHorizontal: 14,
+            minHeight: 38,
+            justifyContent: 'center',
+            borderRadius: 8,
             borderWidth: 2,
-            borderColor: !activeCategory ? t.text : t.border,
-            backgroundColor: !activeCategory ? t.text : t.surface,
+            borderBottomWidth: 3.5,
+            borderColor: t.borderHi,
+            backgroundColor: !activeCategory ? t.invBg : t.surface,
             marginRight: 8,
           }}
         >
-          <Sans size={12} weight="700" color={!activeCategory ? t.bg : t.textSub}>All</Sans>
+          <Sans size={12} weight="700" color={!activeCategory ? t.inv : t.text}>All</Sans>
         </Pressable>
         {activeCats.map((cat) => (
           <Pressable
             key={cat}
             onPress={() => setActiveCategory(activeCategory === cat ? null : cat)}
             style={{
-              paddingHorizontal: 16,
-              paddingVertical: 10,
-              borderRadius: 999,
+              paddingHorizontal: 14,
+              minHeight: 38,
+              justifyContent: 'center',
+              borderRadius: 8,
               borderWidth: 2,
-              borderColor: activeCategory === cat ? t.text : t.border,
-              backgroundColor: activeCategory === cat ? t.text : t.surface,
+              borderBottomWidth: 3.5,
+              borderColor: t.borderHi,
+              backgroundColor: activeCategory === cat ? t.invBg : t.surface,
               marginRight: 8,
             }}
           >
-            <Sans size={12} weight="700" color={activeCategory === cat ? t.bg : t.textSub}>{cat}</Sans>
+            <Sans size={12} weight="700" color={activeCategory === cat ? t.inv : t.text}>{cat}</Sans>
           </Pressable>
         ))}
       </ScrollView>
@@ -293,19 +314,19 @@ export function ActivityBubblePicker({
               flexDirection: 'row',
               alignItems: 'center',
               gap: 8,
-              paddingHorizontal: 16,
-              paddingVertical: 12,
-              borderRadius: 999,
+              paddingHorizontal: 14,
+              minHeight: 42,
+              borderRadius: 10,
               borderWidth: 2,
-              borderColor: t.border,
-              borderStyle: 'dashed',
+              borderBottomWidth: 3.5,
+              borderColor: t.borderHi,
               backgroundColor: t.surface,
               alignSelf: 'flex-start',
               marginTop: 16,
             }}
           >
             <Text style={{ fontSize: 16 }}>➕</Text>
-            <Sans size={12} weight="600" color={t.textMute}>Can't find it? Add yours</Sans>
+            <Sans size={12} weight="700" color={t.text}>Can't find it? Add yours</Sans>
           </Pressable>
         )}
         </>}
@@ -314,21 +335,23 @@ export function ActivityBubblePicker({
       <Modal visible={addingCustom} transparent animationType="none" onRequestClose={closeCustomForm}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
           <Pressable onPress={closeCustomForm} style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
-            <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.bg, borderTopWidth: 2, borderTopColor: t.border, padding: sp.lg, paddingBottom: 40 }}>
-              <View style={{ height: 4, backgroundColor: t.text, width: 40, alignSelf: 'center', marginBottom: 16, borderRadius: 2 }} />
+            <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: t.surface, borderTopWidth: 2, borderTopColor: t.borderHi, borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: sp.lg, paddingBottom: 40 }}>
+              <View style={{ height: 4, backgroundColor: t.borderHi, width: 40, alignSelf: 'center', marginBottom: 16, borderRadius: 2 }} />
               <Syne size={18} style={{ color: t.text, marginBottom: 16 }}>Add Custom Activity</Syne>
 
-              <Sans size={11} color={t.textDim} style={{ marginBottom: 6, textTransform: 'uppercase' }}>Name</Sans>
+              <Sans size={11} weight="700" color={t.textMute} style={{ marginBottom: 6, textTransform: 'uppercase' }}>Name</Sans>
               <TextInput
                 value={customName}
                 onChangeText={(v) => setCustomName(v.slice(0, 30))}
                 placeholder="e.g. Slacklining"
-                placeholderTextColor={t.textDim}
+                placeholderTextColor={t.textMute}
                 maxLength={30}
                 style={{
-                  backgroundColor: t.surface,
+                  backgroundColor: t.bg,
                   borderWidth: 2,
-                  borderColor: t.border,
+                  borderBottomWidth: 4,
+                  borderColor: t.borderHi,
+                  borderRadius: 12,
                   padding: sp.md,
                   color: t.text,
                   fontFamily: 'DMSans_500Medium',
@@ -337,7 +360,7 @@ export function ActivityBubblePicker({
                 }}
               />
 
-              <Sans size={11} color={t.textDim} style={{ marginBottom: 6, textTransform: 'uppercase' }}>Emoji</Sans>
+              <Sans size={11} weight="700" color={t.textMute} style={{ marginBottom: 6, textTransform: 'uppercase' }}>Emoji</Sans>
               <View style={{ flexDirection: 'row', gap: 8, marginBottom: 20 }}>
                 {['✨', '🎯', '🌟', '🎪', '🏆', '🧩', '🌈', '🔮'].map((e) => (
                   <Pressable
@@ -346,10 +369,11 @@ export function ActivityBubblePicker({
                     style={{
                       width: 40,
                       height: 40,
-                      borderRadius: 20,
+                      borderRadius: 10,
                       borderWidth: 2,
-                      borderColor: customEmoji === e ? t.text : t.border,
-                      backgroundColor: customEmoji === e ? t.surfaceHigh : t.surface,
+                      borderBottomWidth: 3.5,
+                      borderColor: t.borderHi,
+                      backgroundColor: customEmoji === e ? t.invBg : t.surface,
                       alignItems: 'center',
                       justifyContent: 'center',
                     }}
@@ -362,13 +386,17 @@ export function ActivityBubblePicker({
               <Pressable
                 onPress={handleAddCustom} disabled={busy || !customName.trim() || selectionFull}
                 style={{
-                  backgroundColor: customName.trim() ? t.text : t.border,
-                  paddingVertical: 14,
+                  backgroundColor: customName.trim() ? t.invBg : t.surfaceHigh,
+                  borderWidth: 2,
+                  borderBottomWidth: 4,
+                  borderColor: t.borderHi,
+                  minHeight: 46,
+                  justifyContent: 'center',
                   alignItems: 'center',
-                  borderRadius: 999,
+                  borderRadius: 10,
                 }}
               >
-                <Sans size={14} weight="700" color={t.bg}>{busy ? 'Saving…' : 'Add & Select'}</Sans>
+                <Sans size={14} weight="700" color={customName.trim() ? t.inv : t.textMute}>{busy ? 'Saving…' : 'Add & Select'}</Sans>
               </Pressable>
             </Pressable>
           </Pressable>
@@ -379,8 +407,12 @@ export function ActivityBubblePicker({
 
   if (modal) {
     return (
-      <Modal visible={visible} animationType="none" onRequestClose={onClose}>
-        {content}
+      <Modal visible={visible} presentationStyle="fullScreen" statusBarTranslucent navigationBarTranslucent animationType="none" onRequestClose={onClose}>
+        <SafeAreaProvider style={{ backgroundColor: t.bg }}>
+          <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: t.bg }}>
+            {content}
+          </SafeAreaView>
+        </SafeAreaProvider>
       </Modal>
     );
   }

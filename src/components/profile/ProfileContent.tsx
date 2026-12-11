@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Modal, Pressable, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, Image, Modal, PanResponder, Pressable, TextInput, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { useTheme } from '../../theme/ThemeContext.tsx';
 import { Sans, Syne } from '../Wordmark.tsx';
@@ -18,12 +18,22 @@ interface ProfileContentProps {
   viewer?: string | null;
   owner?: string | null;
   header: React.ReactNode;
+  renderHeader?: (info: {
+    summary: ProfileSummary | null;
+    openConnections: (kind: 'Followers' | 'Following') => void;
+  }) => React.ReactNode;
   onPost: (id: number) => void;
   onOuting: (id: number) => void;
   onPerson: (id: string) => void;
   onMyOutings?: () => void;
   visitorSummary?: ProfileSummary | null;
   onSummaryRefresh?: () => void;
+  showExtendedTabs?: boolean;
+  attendedCount?: number;
+  attendedFallback?: ProfileItem[];
+  savedItems?: ProfileItem[];
+  tabRequest?: { tab: 'Posts' | 'Hosted' | 'Attended' | 'Saved'; seq: number };
+  onTabChange?: (tab: 'Posts' | 'Hosted' | 'Attended' | 'Saved') => void;
 }
 
 function Action({ label, onPress }: { label: string; onPress: () => void }) {
@@ -41,6 +51,175 @@ function Action({ label, onPress }: { label: string; onPress: () => void }) {
   );
 }
 
+function renderProfileRow({
+  item,
+  t,
+  date,
+  open,
+  focused,
+  suspended,
+  playing,
+  setPlaying,
+  outingRole = 'Hosted',
+}: {
+  item: ProfileItem;
+  t: any;
+  date: (stamp: string) => string;
+  open: (item: ProfileItem) => void;
+  focused: boolean;
+  suspended: boolean;
+  playing: number | null;
+  setPlaying: (id: number) => void;
+  outingRole?: string;
+}) {
+  const row = {
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: t.border,
+  };
+  if (item.kind === 'person')
+    return (
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => open(item)}
+        style={[row, { flexDirection: 'row', alignItems: 'center', gap: 12 }]}
+      >
+        <View
+          style={{
+            width: 42,
+            height: 42,
+            borderRadius: 21,
+            backgroundColor: t.surfaceHigh,
+            justifyContent: 'center',
+            alignItems: 'center',
+            overflow: 'hidden',
+          }}
+        >
+          {item.avatar ? (
+            <Image source={{ uri: item.avatar }} style={{ width: 42, height: 42 }} />
+          ) : (
+            <Sans color={t.text}>{item.name.slice(0, 1)}</Sans>
+          )}
+        </View>
+        <View>
+          <Sans weight="700" color={t.text}>
+            {item.name}
+          </Sans>
+          {!!item.username && <Sans color={t.textMute}>@{item.username}</Sans>}
+        </View>
+      </Pressable>
+    );
+  if (item.kind === 'outing')
+    return (
+      <Pressable accessibilityRole="button" onPress={() => open(item)} style={[row, { gap: 4 }]}>
+        <Sans size={12} color={t.textMute}>
+          {date(item.stamp)} · {outingRole}
+        </Sans>
+        <Syne style={{ color: t.text }} size={18}>
+          {item.title}
+        </Syne>
+        {!!item.place && <Sans color={t.textSub}>{outingVenue(item.place).label}</Sans>}
+        <Sans size={12} color={t.textMute}>
+          {item.going}
+          {item.max ? ' / ' + item.max : ''} going{item.status === 'cancelled' ? ' · Cancelled' : ''}
+        </Sans>
+      </Pressable>
+    );
+  return (
+    <View style={[row, { gap: 8 }]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={'Open post from ' + date(item.stamp)}
+        onPress={() => open(item)}
+        style={{ gap: 8 }}
+      >
+        <Sans size={12} color={t.textMute}>
+          {date(item.stamp)}
+        </Sans>
+        {!!item.text && (
+          <Sans size={16} color={t.text} style={{ lineHeight: 23 }}>
+            {item.text}
+          </Sans>
+        )}
+        {!!item.media && !item.video && (
+          <Image
+            resizeMode="contain"
+            resizeMethod="resize"
+            source={{ uri: item.media }}
+            style={{
+              width: '100%',
+              aspectRatio: 1.4,
+              borderRadius: 12,
+              borderWidth: 2,
+              borderColor: t.borderHi,
+              backgroundColor: t.surfaceHigh,
+            }}
+          />
+        )}
+      </Pressable>
+      {!!item.media && item.video && (
+        <FeedVideo
+          key={item.media}
+          uri={item.media}
+          startPaused
+          active={focused && !suspended && playing === item.id}
+          onActivate={() => setPlaying(item.id)}
+        />
+      )}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => open(item)}
+        style={{ minHeight: 40, justifyContent: 'center' }}
+      >
+        <Sans size={12} color={t.textMute}>
+          {item.likes} likes · {item.comments} comments
+        </Sans>
+      </Pressable>
+    </View>
+  );
+}
+
+function StaticList({
+  items,
+  header,
+  open,
+  emptyLabel,
+  focused,
+  suspended,
+  outingRole,
+}: {
+  items: ProfileItem[];
+  header?: React.ReactElement;
+  open: (item: ProfileItem) => void;
+  emptyLabel: string;
+  focused: boolean;
+  suspended: boolean;
+  outingRole?: string;
+}) {
+  const { t } = useTheme();
+  const [playing, setPlaying] = useState<number | null>(null);
+  const date = (stamp: string) =>
+    new Date(stamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  return (
+    <FlatList
+      data={items}
+      keyExtractor={item => item.kind + ':' + item.id}
+      ListHeaderComponent={header}
+      renderItem={({ item }) =>
+        renderProfileRow({ item, t, date, open, focused, suspended, playing, setPlaying, outingRole })
+      }
+      ListFooterComponent={
+        !items.length ? (
+          <Sans color={t.textMute} style={{ padding: 20 }}>
+            {emptyLabel}
+          </Sans>
+        ) : null
+      }
+    />
+  );
+}
+
 function PagedList({
   owner,
   section,
@@ -51,6 +230,7 @@ function PagedList({
   suspended = false,
   focused = true,
   privateUntilVerified = false,
+  query,
 }: {
   owner: string;
   section: ProfileSection;
@@ -61,6 +241,7 @@ function PagedList({
   suspended?: boolean;
   focused?: boolean;
   privateUntilVerified?: boolean;
+  query?: string;
 }) {
   const { t } = useTheme();
   const [items, setItems] = useState<ProfileItem[]>([]);
@@ -93,7 +274,9 @@ function PagedList({
       setLoading(true);
       setFailed(false);
       try {
-        const page = await profilePage(owner, section, after);
+        const page = query !== undefined
+          ? await profilePage(owner, section, after, query)
+          : await profilePage(owner, section, after);
         if (epoch !== generation.current) return;
         const last = page[page.length - 1];
         done.current = page.length < 20 || last?.id === after?.id;
@@ -127,7 +310,7 @@ function PagedList({
         }
       }
     },
-    [owner, section, focused],
+    [owner, section, focused, query],
   );
   useEffect(() => {
     const epoch = generation.current;
@@ -167,112 +350,19 @@ function PagedList({
       viewabilityConfig={viewabilityConfig}
       onViewableItemsChanged={visibleChanged}
       contentContainerStyle={{ paddingBottom: 80 }}
-      renderItem={({ item }) => {
-        const row = {
-          paddingHorizontal: 18,
-          paddingVertical: 14,
-          borderBottomWidth: 1,
-          borderBottomColor: t.border,
-        };
-        if (item.kind === 'person')
-          return (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => open(item)}
-              style={[row, { flexDirection: 'row', alignItems: 'center', gap: 12 }]}
-            >
-              <View
-                style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: 21,
-                  backgroundColor: t.surfaceHigh,
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                  overflow: 'hidden',
-                }}
-              >
-                {item.avatar ? (
-                  <Image source={{ uri: item.avatar }} style={{ width: 42, height: 42 }} />
-                ) : (
-                  <Sans color={t.text}>{item.name.slice(0, 1)}</Sans>
-                )}
-              </View>
-              <View>
-                <Sans weight="700" color={t.text}>
-                  {item.name}
-                </Sans>
-                {!!item.username && <Sans color={t.textMute}>@{item.username}</Sans>}
-              </View>
-            </Pressable>
-          );
-        if (item.kind === 'outing')
-          return (
-            <Pressable accessibilityRole="button" onPress={() => open(item)} style={[row, { gap: 4 }]}>
-              <Sans size={12} color={t.textMute}>
-                {date(item.stamp)} · Hosted
-              </Sans>
-              <Syne style={{color: t.text}} size={18}>
-                {item.title}
-              </Syne>
-              {!!item.place && <Sans color={t.textSub}>{outingVenue(item.place).label}</Sans>}
-              <Sans size={12} color={t.textMute}>
-                {item.going}
-                {item.max ? ' / ' + item.max : ''} going{item.status === 'cancelled' ? ' · Cancelled' : ''}
-              </Sans>
-            </Pressable>
-          );
-        return (
-          <View style={[row, { gap: 8 }]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={'Open post from ' + date(item.stamp)}
-              onPress={() => open(item)}
-              style={{ gap: 8 }}
-            >
-              <Sans size={12} color={t.textMute}>
-                {date(item.stamp)}
-              </Sans>
-              {!!item.text && (
-                <Sans size={16} color={t.text} style={{ lineHeight: 23 }}>
-                  {item.text}
-                </Sans>
-              )}
-              {!!item.media && !item.video && (
-                <Image
-                  resizeMode="contain"
-                  resizeMethod="resize"
-                  source={{ uri: item.media }}
-                  style={{
-                    width: '100%',
-                    aspectRatio: 1.4,
-                    borderRadius: 14,
-                    backgroundColor: t.surfaceHigh,
-                  }}
-                />
-              )}
-            </Pressable>
-            {!!item.media && item.video && (
-              <FeedVideo
-                key={item.media}
-                uri={item.media}
-                startPaused
-                active={focused && !suspended && playing === item.id}
-                onActivate={() => setPlaying(item.id)}
-              />
-            )}
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => open(item)}
-              style={{ minHeight: 40, justifyContent: 'center' }}
-            >
-              <Sans size={12} color={t.textMute}>
-                {item.likes} likes · {item.comments} comments
-              </Sans>
-            </Pressable>
-          </View>
-        );
-      }}
+      renderItem={({ item }) =>
+        renderProfileRow({
+          item,
+          t,
+          date,
+          open,
+          focused,
+          suspended,
+          playing,
+          setPlaying,
+          outingRole: section === 'Attended' ? 'Attended' : 'Hosted',
+        })
+      }
       ListFooterComponent={
         loading ? (
           <ActivityIndicator
@@ -288,6 +378,8 @@ function PagedList({
               ? 'Not following anyone yet.'
               : section === 'Outings'
               ? 'No hosted outings yet.'
+              : section === 'Attended'
+              ? 'No attended outings yet.'
               : 'No ' + section.toLowerCase() + ' yet.'}
           </Sans>
         ) : null
@@ -313,20 +405,34 @@ function Content({
   owner,
   viewer,
   header,
+  renderHeader,
   onPost,
   onOuting,
   onPerson,
   onMyOutings,
   visitorSummary,
   onSummaryRefresh,
+  showExtendedTabs = false,
+  attendedCount = 0,
+  attendedFallback = [],
+  savedItems = [],
+  tabRequest,
+  onTabChange,
   focused,
 }: ProfileContentProps & { owner: string; focused: boolean }) {
   const { t } = useTheme();
-  const [section, setSection] = useState<'Posts' | 'Outings'>('Posts');
+  const [section, setSection] = useState<'Posts' | 'Hosted' | 'Attended' | 'Saved'>('Posts');
   const [connections, setConnections] = useState<'Followers' | 'Following' | null>(null);
+  const [connectionQuery, setConnectionQuery] = useState('');
   const [localSummary, setSummary] = useState<ProfileSummary | null>(null);
   const [failed, setFailed] = useState(false),
     [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (tabRequest) {
+      setSection(tabRequest.tab);
+      onTabChange?.(tabRequest.tab);
+    }
+  }, [onTabChange, tabRequest]);
   useEffect(() => {
     let active = true;
     setFailed(false);
@@ -359,62 +465,96 @@ function Content({
       onPerson(item.id);
     }
   };
+  const tabs = useMemo(
+    () =>
+      showExtendedTabs
+        ? (['Posts', 'Hosted', 'Attended', 'Saved'] as const)
+        : (['Posts', 'Hosted'] as const),
+    [showExtendedTabs],
+  );
+  const tabResponder = useMemo(() => {
+    if (!PanResponder?.create) return { panHandlers: {} };
+    return PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => {
+        if (g.numberActiveTouches !== 1) return false;
+        if (Math.abs(g.dx) <= 14 || Math.abs(g.dx) <= 1.5 * Math.abs(g.dy)) return false;
+        const idx = tabs.indexOf(section as never);
+        const nextIdx = idx + (g.dx < 0 ? 1 : -1);
+        return nextIdx >= 0 && nextIdx < tabs.length;
+      },
+      onPanResponderRelease: (_, g) => {
+        if ((Math.abs(g.dx) < 30 && Math.abs(g.vx) < 0.3) || Math.abs(g.dx) < 1.3 * Math.abs(g.dy)) return;
+        const idx = tabs.indexOf(section as never);
+        const nextTab = tabs[idx + (g.dx < 0 ? 1 : -1)];
+        if (nextTab) {
+          setSection(nextTab);
+          onTabChange?.(nextTab);
+        }
+      },
+    });
+  }, [onTabChange, section, tabs]);
+  const tabLabel = (tab: (typeof tabs)[number]) => {
+    if (tab === 'Posts') return `Posts${summary ? ` (${summary.posts_count})` : ''}`;
+    if (tab === 'Hosted') return `${showExtendedTabs ? 'Hosted' : 'Outings'}${summary ? (showExtendedTabs ? ` (${summary.hosted_count})` : `  ${summary.hosted_count}`) : ''}`;
+    if (tab === 'Attended') return `Attended (${attendedCount})`;
+    return `Saved${savedItems.length ? ` (${savedItems.length})` : ''}`;
+  };
   const listHeader = (
     <View>
-      {header}
-      {summary && (
-        <View
-          style={{
-            paddingHorizontal: 18,
-            flexDirection: 'row',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: 16,
-          }}
-        >
-          {(['Followers', 'Following'] as const).map(kind =>
-            owner !== viewer ? (
-              <Sans key={kind} weight="700" color={t.text}>
-                {kind === 'Followers' ? summary.followers_count : summary.following_count}{' '}
-                {kind.toLowerCase()}
-              </Sans>
-            ) : (
-              <Pressable
-                key={kind}
-                accessibilityRole="button"
-                onPress={() => setConnections(kind)}
-                style={{ minHeight: 44, justifyContent: 'center' }}
-              >
-                <Sans weight="700" color={t.text}>
-                  {kind === 'Followers' ? summary.followers_count : summary.following_count}{' '}
-                  {kind.toLowerCase()}
+      {renderHeader ? renderHeader({ summary, openConnections: setConnections }) : (
+        <>
+          {header}
+          {summary && (
+            <View
+              style={{
+                paddingHorizontal: 18,
+                flexDirection: 'row',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 16,
+              }}
+            >
+              {(['Followers', 'Following'] as const).map(kind => (
+                <Pressable
+                  key={kind}
+                  accessibilityRole="button"
+                  onPress={() => { setConnectionQuery(''); setConnections(kind); }}
+                  style={{ minHeight: 44, justifyContent: 'center' }}
+                >
+                  <Sans weight="700" color={t.text}>
+                    {kind === 'Followers' ? summary.followers_count : summary.following_count}{' '}
+                    {kind.toLowerCase()}
+                  </Sans>
+                </Pressable>
+              ))}
+              {Number.isFinite(Date.parse(summary.joined_at)) && (
+                <Sans size={12} color={t.textMute}>
+                  Joined {new Date(summary.joined_at).getFullYear()}
                 </Sans>
-              </Pressable>
-            ),
+              )}
+            </View>
           )}
-          {Number.isFinite(Date.parse(summary.joined_at)) && (
-            <Sans size={12} color={t.textMute}>
-              Joined {new Date(summary.joined_at).getFullYear()}
-            </Sans>
-          )}
-        </View>
+        </>
       )}
       {failed && <Action label="Retry profile stats" onPress={refresh} />}
       <View
         style={{
           flexDirection: 'row',
           paddingHorizontal: 18,
-          borderBottomWidth: 1,
-          borderColor: t.border,
-          gap: 20,
+          borderBottomWidth: 2,
+          borderColor: t.borderHi,
+          gap: showExtendedTabs ? 16 : 20,
         }}
       >
-        {(['Posts', 'Outings'] as const).map(tab => (
+        {tabs.map(tab => (
           <Pressable
             key={tab}
             accessibilityRole="tab"
             accessibilityState={{ selected: tab === section }}
-            onPress={() => setSection(tab)}
+            onPress={() => {
+              setSection(tab);
+              onTabChange?.(tab);
+            }}
             style={{
               minHeight: 48,
               justifyContent: 'center',
@@ -422,38 +562,88 @@ function Content({
               borderColor: section === tab ? t.accent : 'transparent',
             }}
           >
-            <Sans weight="700" color={section === tab ? t.text : t.textMute}>
-              {tab}
-              {summary ? '  ' + (tab === 'Posts' ? summary.posts_count : summary.hosted_count) : ''}
+            <Sans size={showExtendedTabs ? 13 : 14} weight="700" color={section === tab ? t.text : t.textMute}>
+              {tabLabel(tab)}
             </Sans>
           </Pressable>
         ))}
       </View>
-      {section === 'Outings' && onMyOutings && <Action label="Manage my outings" onPress={onMyOutings} />}
+      {section === 'Hosted' && onMyOutings && <Action label="Manage my outings" onPress={onMyOutings} />}
     </View>
   );
   return (
-    <>
-      <PagedList
-        key={section}
-        owner={owner}
-        section={section}
-        header={listHeader}
-        open={open}
-        revision={revision}
-        onRefresh={refresh}
-        suspended={!!connections}
-        focused={focused}
-        privateUntilVerified={owner !== viewer}
-      />
+    <View style={{ flex: 1 }} {...tabResponder.panHandlers}>
+      {section === 'Saved' ? (
+        <StaticList
+          key="Saved"
+          items={savedItems}
+          header={listHeader}
+          open={open}
+          emptyLabel="No saved posts yet."
+          focused={focused}
+          suspended={!!connections}
+        />
+      ) : section === 'Attended' && attendedFallback.length > 0 && attendedCount === attendedFallback.length ? (
+        <StaticList
+          key="AttendedFallback"
+          items={attendedFallback}
+          header={listHeader}
+          open={open}
+          emptyLabel="No attended outings yet."
+          focused={focused}
+          suspended={!!connections}
+          outingRole="Attended"
+        />
+      ) : (
+        <PagedList
+          key={section}
+          owner={owner}
+          section={section === 'Hosted' ? 'Outings' : section}
+          header={listHeader}
+          open={open}
+          revision={revision}
+          onRefresh={refresh}
+          suspended={!!connections}
+          focused={focused}
+          privateUntilVerified={owner !== viewer}
+        />
+      )}
       {connections && focused && (
-        <Modal visible animationType="none" onRequestClose={() => setConnections(null)}>
+        <Modal visible animationType="none" onRequestClose={() => { setConnections(null); setConnectionQuery(''); }}>
           <View style={{ flex: 1, backgroundColor: t.bg }}>
-            <Header title={connections} back onBack={() => setConnections(null)} showNotification={false} />
-            <PagedList owner={owner} section={connections} open={open} />
+            <Header title={connections} back onBack={() => { setConnections(null); setConnectionQuery(''); }} showNotification={false} />
+            <View style={{ paddingHorizontal: 18, paddingVertical: 12, borderBottomWidth: 2, borderBottomColor: t.borderHi }}>
+              <TextInput
+                accessibilityLabel={`Search ${connections.toLowerCase()}`}
+                value={connectionQuery}
+                onChangeText={setConnectionQuery}
+                placeholder={`Search ${connections.toLowerCase()}…`}
+                placeholderTextColor={t.textMute}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={{
+                  minHeight: 44,
+                  paddingHorizontal: 14,
+                  borderRadius: 12,
+                  borderWidth: 2,
+                  borderColor: t.borderHi,
+                  backgroundColor: t.surface,
+                  color: t.text,
+                  fontFamily: 'DMSans_500Medium',
+                  fontSize: 14,
+                }}
+              />
+            </View>
+            <PagedList
+              key={`${connections}:${connectionQuery.trim()}`}
+              owner={owner}
+              section={connections}
+              query={connectionQuery}
+              open={open}
+            />
           </View>
         </Modal>
       )}
-    </>
+    </View>
   );
 }

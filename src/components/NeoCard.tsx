@@ -21,13 +21,9 @@ export function NeoCard({ children, style, onPress, invert }: NeoCardProps) {
         {
           backgroundColor: invert ? t.invBg : t.surface,
           borderWidth: 2,
-          borderColor: invert ? t.inv : t.border,
-          borderRadius: 0,
-          shadowColor: invert ? t.bg : t.shadow,
-          shadowOffset: { width: 4, height: 4 },
-          shadowOpacity: 1,
-          shadowRadius: 0,
-          elevation: 4,
+          borderBottomWidth: 5,
+          borderColor: invert ? t.inv : t.borderHi,
+          borderRadius: 16,
         },
         style,
       ]}
