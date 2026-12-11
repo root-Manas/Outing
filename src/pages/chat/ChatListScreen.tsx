@@ -117,14 +117,14 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header title="Messages" showNotification={false} />
-      <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: t.border }}>
+      <View style={{ flexDirection: 'row', borderBottomWidth: 2, borderBottomColor: t.borderHi }}>
         {tabs.map((item) => {
           const active = tab === item.key;
           return (
             <Pressable
               key={item.key}
               onPress={() => { setTab(item.key); setSearch(''); }}
-              style={{ flex: 1, alignItems: 'center', paddingVertical: 14, borderBottomWidth: 2, borderBottomColor: active ? t.text : 'transparent' }}
+              style={{ flex: 1, alignItems: 'center', paddingVertical: 14, borderBottomWidth: 2.5, borderBottomColor: active ? t.borderHi : 'transparent' }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Syne size={13} style={{ color: active ? t.text : t.textDim }}>{item.label}</Syne>
@@ -144,15 +144,16 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
             value={search}
             onChangeText={setSearch}
             placeholder={tab === 'all' ? 'Search all chats' : 'Search groups'}
-            placeholderTextColor={t.textDim}
+            placeholderTextColor={t.textMute}
             style={{
               flex: 1,
               backgroundColor: t.surface,
-              borderWidth: 1,
-              borderColor: t.border,
-              borderRadius: 999,
-              paddingHorizontal: 16,
-              paddingVertical: 10,
+              borderWidth: 2,
+              borderBottomWidth: 4,
+              borderColor: t.borderHi,
+              borderRadius: 12,
+              paddingHorizontal: 14,
+              minHeight: 46,
               color: t.text,
               fontFamily: 'DMSans_500Medium',
               fontSize: 14,
@@ -163,8 +164,8 @@ export function ChatListScreen({ onOpenThread, navigation }: ChatListScreenProps
         <FlatList
           ListHeaderComponent={tab === 'groups' && !search.trim() ? (
             <Pressable accessibilityRole="button" onPress={() => navigation.navigate('CreateChatGroup')}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
-              <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: t.text, alignItems: 'center', justifyContent: 'center' }}>
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 16, marginBottom: 10, padding: 12, borderRadius: 14, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, backgroundColor: t.surface }}>
+              <View style={{ width: 46, height: 46, borderRadius: 10, backgroundColor: t.invBg, alignItems: 'center', justifyContent: 'center' }}>
                 <Sans size={22} weight="700" color={t.bg}>+</Sans>
               </View>
               <Syne size={14} style={{ color: t.text }}>Create New Group</Syne>

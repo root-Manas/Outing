@@ -3,17 +3,20 @@ import { View, Text, Pressable, Modal, ScrollView } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { useTheme } from '../../theme/ThemeContext.tsx';
 import { Header } from '../../components/Header.tsx';
-import { Sans } from '../../components/Wordmark.tsx';
+import { LoadingPlaceholder } from '../../components/LoadingPlaceholder.tsx';
+import { Sans, Syne } from '../../components/Wordmark.tsx';
 import { NeoBtn } from '../../components/NeoBtn.tsx';
 import { ProfileContent } from '../../components/profile/ProfileContent.tsx';
 import { ProfileIdentity } from '../../components/profile/ProfileIdentity.tsx';
+import { profileLevel } from '../../components/profile/ProfileRankSection.tsx';
+import { skillInfo } from '../../lib/catalog.ts';
 import { sp } from '../../theme/tokens.ts';
 
 import { CustomPrompt } from '../../components/CustomPrompt.tsx';
 import { normalizeMediaUrl, stableUserIdFromUuid, useAppStore } from '../../store/appStore.ts';
 import { isUuid, navigateToChatThread } from '../../app/routeHelpers.ts';
 import { applySocialAction } from '../../features/people/socialService.ts';
-import { profileSummary, type ProfileSummary } from '../../features/profile/profileContent.ts';
+import { profileSummary, userProfileStats, type ProfileSummary, type UserProfileStats } from '../../features/profile/profileContent.ts';
 import { supabase } from '../../lib/supabaseClient.ts';
 
 interface RemoteProfile {
@@ -25,6 +28,7 @@ interface RemoteProfile {
   avatarUrl: string;
   activities: string[];
   summary: ProfileSummary | null;
+  stats: UserProfileStats | null;
 }
 
 const userPublicProfileInFlight = new Map<string, Promise<RemoteProfile | null>>();
@@ -70,9 +74,13 @@ function UserProfile({ navigation, route, viewerUid, focused }: any) {
       if (!request) {
         request = (async () => {
           let summary: ProfileSummary | null = null;
+          let stats: UserProfileStats | null = null;
           let row;
           try {
-            summary = await profileSummary(uid);
+            [summary, stats] = await Promise.all([
+              profileSummary(uid),
+              userProfileStats(uid).catch(() => null),
+            ]);
             row = summary;
           } catch (error) {
             if ((error as {code?:string})?.code !== 'PGRST202') throw error;
@@ -82,7 +90,7 @@ function UserProfile({ navigation, route, viewerUid, focused }: any) {
           }
           if (!row) return null;
           return {
-            id: uid, summary,
+            id: uid, summary, stats,
             name: row?.name || row?.username || 'Member',
             username: row?.username || '',
             city: row?.city || '',
@@ -133,10 +141,15 @@ function UserProfile({ navigation, route, viewerUid, focused }: any) {
   if (routeUid && !isSelf && (blocked || (!loadingRemote && !remoteProfile))) {
     return (
       <View style={{ flex: 1, backgroundColor: t.bg }}>
-        <Header back onBack={() => navigation.goBack()} title="Profile" />
-        <View style={{ alignItems: 'center', padding: sp.lg, gap: sp.md }}>
-          <Sans size={14} color={t.textSub}>{blocked ? 'Profile unavailable.' : loadingRemote ? 'Loading profile...' : loadFailed ? 'Could not load this profile.' : 'Profile unavailable.'}</Sans>
-           {blocked && <NeoBtn small disabled={changing} onPress={async () => {
+        <Header back onBack={() => navigation.goBack()} title="Profile" showNotification={false} />
+        <View style={{ margin: sp.lg, padding: sp.lg, borderRadius: 16, borderWidth: 2, borderBottomWidth: 5, borderColor: t.borderHi, backgroundColor: t.surface, alignItems: 'center', gap: sp.md }}>
+          <Syne size={18} style={{ color: t.text }}>
+            {blocked ? 'Profile blocked' : loadFailed ? 'Could not load profile' : 'Profile unavailable'}
+          </Syne>
+          <Sans size={14} color={t.textSub}>
+            {blocked ? 'Unblock this member to view their profile.' : loadFailed ? 'Check your connection and try again.' : 'This profile is private or unavailable.'}
+          </Sans>
+          {blocked && <NeoBtn small disabled={changing} onPress={async () => {
             setChanging(true);
             setUnblockFailed(false);
             const saved = await applySocialAction(viewerUid, routeUid, 'unblock');
@@ -144,67 +157,188 @@ function UserProfile({ navigation, route, viewerUid, focused }: any) {
             setUnblockFailed(!saved);
           }}>Unblock</NeoBtn>}
           {blocked && unblockFailed && <Sans color={t.danger}>Could not unblock this member. Try again.</Sans>}
-          {!blocked && loadFailed && !loadingRemote ? <NeoBtn small onPress={() => setAttempt((value) => value + 1)}>Retry</NeoBtn> : null}
+          {!blocked && loadFailed && !loadingRemote ? <NeoBtn small invert onPress={() => setAttempt((value) => value + 1)}>Retry</NeoBtn> : null}
         </View>
       </View>
     );
   }
 
-  const identity = <ProfileIdentity name={user.name} username={isSelf ? profile.username : remoteProfile?.username}
-          city={isSelf ? profile.city : remoteProfile?.city} bio={isSelf ? profile.bio : remoteProfile?.bio}
+  const renderIdentity = (
+    summary?: ProfileSummary | null,
+    openConnections?: (kind: 'Followers' | 'Following') => void,
+  ) => {
+    const joinedYear = summary && Number.isFinite(Date.parse(summary.joined_at))
+      ? new Date(summary.joined_at).getFullYear()
+      : null;
+    const fallbackPoints = summary ? summary.hosted_count * 50 + summary.posts_count * 15 : 0;
+    const visitorPoints = isSelf
+      ? profile.points
+      : Math.max(remoteProfile?.stats?.points ?? 0, fallbackPoints);
+    const visitorLevel = profileLevel(visitorPoints);
+    const visitorSkill = isSelf
+      ? profile.skill
+      : remoteProfile?.stats?.skill_level ||
+        (visitorPoints >= 1200 ? 'legend'
+          : visitorPoints >= 700 ? 'elite'
+          : visitorPoints >= 350 ? 'advanced'
+          : visitorPoints >= 150 ? 'intermediate'
+          : visitorPoints >= 50 ? 'explorer'
+          : 'newcomer');
+    const tier = skillInfo(visitorSkill);
+    const progressPct = Math.min(100, Math.max(0, Math.round(((visitorPoints - (visitorLevel - 1) * 100) / 100) * 100)));
+    const visitorSessions = isSelf
+      ? profile.sessions
+      : Math.max(remoteProfile?.stats?.sessions ?? 0, summary?.hosted_count ?? 0);
+    return (
+      <View>
+        <ProfileIdentity
+          name={user.name}
+          username={isSelf ? profile.username : remoteProfile?.username}
+          city={isSelf ? profile.city : remoteProfile?.city}
+          bio={isSelf ? profile.bio : remoteProfile?.bio}
           avatarUrl={isSelf ? profile.avatarUrl : remoteProfile?.avatarUrl}
-          activities={isSelf ? profile.activities : remoteProfile?.activities}>
-          {!isSelf && <View style={{flexDirection:'row',gap:sp.sm}}>
-          <NeoBtn
-            full
-            small
-            disabled={changing || isSelf || !routeUid || blocked}
-            onPress={async () => {
-              setChanging(true);
-              const action = followState === 'following' ? 'unfollow' : 'follow';
-              const saved = await applySocialAction(viewerUid, routeUid, action);
-              setChanging(false);
-              if (!saved) setPrompt({ visible: true, title: 'Update failed', message: 'Your follow status could not be changed.' });
-            }}
-            style={{ flex: 1 }}
-          >
-            {followState === 'following' ? 'Following' : followState === 'requested' ? 'Requested' : 'Follow'}
-          </NeoBtn>
-          <NeoBtn invert small disabled={isSelf || blocked || !routeUid || !canMessage} onPress={() => routeUid && navigateToChatThread(navigation, routeUid)} style={{ flex: 1 }}>
-            {blocked ? 'Blocked' : canMessage ? 'Message' : 'Chat unavailable'}
-          </NeoBtn>
-        </View>}</ProfileIdentity>;
+          activities={isSelf ? profile.activities : remoteProfile?.activities}
+          levelBadge={`LVL ${visitorLevel}`}
+          statsRow={summary ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 2, flexWrap: 'wrap' }}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={!openConnections}
+                onPress={() => openConnections?.('Followers')}
+                style={{ minHeight: 28, justifyContent: 'center' }}
+              >
+                <Sans size={13} color={t.textMute}>
+                  <Sans size={13} weight="700" color={t.text}>{summary.followers_count}</Sans> followers
+                </Sans>
+              </Pressable>
+              <View style={{ width: 1, height: 12, backgroundColor: t.borderHi }} />
+              <Pressable
+                accessibilityRole="button"
+                disabled={!openConnections}
+                onPress={() => openConnections?.('Following')}
+                style={{ minHeight: 28, justifyContent: 'center' }}
+              >
+                <Sans size={13} color={t.textMute}>
+                  <Sans size={13} weight="700" color={t.text}>{summary.following_count}</Sans> following
+                </Sans>
+              </Pressable>
+            </View>
+          ) : undefined}
+        >
+          {summary ? (
+            <View style={{ borderRadius: 16, borderWidth: 2, borderBottomWidth: 5, borderColor: t.borderHi, backgroundColor: t.surface, overflow: 'hidden' }}>
+              <View style={{ padding: 14, gap: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <View>
+                    <Sans size={10} weight="700" color={t.textMute} style={{ letterSpacing: 1 }}>RANK & XP</Sans>
+                    <Syne size={16} style={{ color: t.text }}>Level {visitorLevel} · {tier.label}</Syne>
+                  </View>
+                  <Sans size={12} weight="700" color={t.text}>{visitorPoints.toLocaleString()} XP</Sans>
+                </View>
+                <View style={{ height: 7, borderRadius: 4, borderWidth: 1.5, borderColor: t.borderHi, backgroundColor: t.surfaceHigh, overflow: 'hidden' }}>
+                  <View style={{ width: `${Math.max(progressPct, visitorPoints > 0 ? 4 : 0)}%`, height: '100%', backgroundColor: t.invBg }} />
+                </View>
+              </View>
+              <View style={{ flexDirection: 'row', borderTopWidth: 2, borderTopColor: t.borderHi, paddingVertical: 10 }}>
+                <View style={{ flex: 1, alignItems: 'center' }}>
+                  <Syne size={15} style={{ color: t.text }}>{visitorSessions}</Syne>
+                  <Sans size={10} color={t.textMute}>Sessions</Sans>
+                </View>
+                <View style={{ flex: 1, alignItems: 'center', borderLeftWidth: 2, borderRightWidth: 2, borderColor: t.borderHi }}>
+                  <Syne size={15} style={{ color: t.text }}>{summary.posts_count}</Syne>
+                  <Sans size={10} color={t.textMute}>Posts</Sans>
+                </View>
+                <View style={{ flex: 1, alignItems: 'center', borderRightWidth: 2, borderColor: t.borderHi }}>
+                  <Syne size={15} style={{ color: t.text }}>{summary.hosted_count}</Syne>
+                  <Sans size={10} color={t.textMute}>Hosted</Sans>
+                </View>
+                <View style={{ flex: 1, alignItems: 'center' }}>
+                  <Syne size={15} style={{ color: t.text }}>{joinedYear ?? '—'}</Syne>
+                  <Sans size={10} color={t.textMute}>Joined</Sans>
+                </View>
+              </View>
+            </View>
+          ) : null}
+
+          {!isSelf && (
+            <View style={{ flexDirection: 'row', gap: sp.sm }}>
+              <NeoBtn
+                full
+                small
+                invert={followState === 'follow'}
+                disabled={changing || isSelf || !routeUid || blocked}
+                onPress={async () => {
+                  setChanging(true);
+                  const action = followState === 'following' || followState === 'requested' ? 'unfollow' : 'follow';
+                  const saved = await applySocialAction(viewerUid, routeUid, action);
+                  setChanging(false);
+                  if (!saved) setPrompt({ visible: true, title: 'Update failed', message: 'Your follow status could not be changed.' });
+                }}
+                style={{ flex: 1 }}
+              >
+                {followState === 'following' ? 'Following' : followState === 'requested' ? 'Requested' : 'Follow'}
+              </NeoBtn>
+              <NeoBtn
+                invert={followState !== 'follow'}
+                small
+                disabled={isSelf || blocked || !routeUid || !canMessage}
+                onPress={() => routeUid && navigateToChatThread(navigation, routeUid)}
+                style={{ flex: 1 }}
+              >
+                {blocked ? 'Blocked' : canMessage ? 'Message' : 'Chat unavailable'}
+              </NeoBtn>
+            </View>
+          )}
+        </ProfileIdentity>
+      </View>
+    );
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header
         back
         onBack={() => navigation.goBack()}
-        title="Profile"
-        right={!isSelf &&
-          <Pressable accessibilityRole="button" accessibilityLabel="Profile actions" onPress={() => setMenuVisible(true)} style={{ padding: sp.sm }}>
-            <Text style={{ fontSize: 16, color: t.text }}>⋯</Text>
+        title={remoteProfile?.username ? `@${remoteProfile.username}` : 'Profile'}
+        showNotification={false}
+        right={!isSelf && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Profile actions"
+            onPress={() => setMenuVisible(true)}
+            style={{ width: 38, height: 38, borderRadius: 8, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, backgroundColor: t.surface, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Text style={{ fontSize: 16, fontWeight: '700', color: t.text }}>⋯</Text>
           </Pressable>
-        }
+        )}
       />
 
-      {loadingRemote && !isSelf && <Sans color={t.textMute} style={{padding:sp.lg}}>Loading profile�</Sans>}
-      <View style={{flex:1,opacity:loadingRemote && !isSelf ? 0 : 1}}
-        pointerEvents={loadingRemote && !isSelf ? 'none' : 'auto'}
-        importantForAccessibility={loadingRemote && !isSelf ? 'no-hide-descendants' : 'auto'}>
-      {remoteProfile && !isSelf && !remoteProfile.summary ? <ScrollView>{identity}</ScrollView> :
-      <ProfileContent viewer={viewerUid} owner={isSelf ? viewerUid : routeUid}
-        onPost={id => navigation.push('SharedItem', {kind:'post',id})}
-        onOuting={id => navigation.push('SharedItem', {kind:'outing',id})}
-        onPerson={id => navigation.push('UserDetails', {userUid:id})}
-        visitorSummary={isSelf ? undefined : remoteProfile?.summary ?? null}
-        onSummaryRefresh={isSelf ? undefined : () => setAttempt(value => value+1)}
-        header={identity} />}
-      </View>
+      {loadingRemote && !isSelf ? (
+        <LoadingPlaceholder variant="profile" label="Loading profile" />
+      ) : (
+        <View style={{ flex: 1 }}>
+          {remoteProfile && !isSelf && !remoteProfile.summary ? (
+            <ScrollView>{renderIdentity(null)}</ScrollView>
+          ) : (
+            <ProfileContent
+              viewer={viewerUid}
+              owner={isSelf ? viewerUid : routeUid}
+              onPost={id => navigation.push('SharedItem', { kind: 'post', id })}
+              onOuting={id => navigation.push('SharedItem', { kind: 'outing', id })}
+              onPerson={id => navigation.push('UserDetails', { userUid: id })}
+              visitorSummary={isSelf ? undefined : remoteProfile?.summary ?? null}
+              onSummaryRefresh={isSelf ? undefined : () => setAttempt(value => value + 1)}
+              header={null}
+              renderHeader={({ summary, openConnections }) => renderIdentity(summary, openConnections)}
+            />
+          )}
+        </View>
+      )}
 
       <Modal visible={menuVisible} transparent animationType="none" onRequestClose={() => setMenuVisible(false)}>
         <View style={{ flex: 1, backgroundColor: t.overlay, justifyContent: 'flex-end' }}>
           <Pressable style={{ flex: 1 }} onPress={() => setMenuVisible(false)} />
-          <View style={{ backgroundColor: t.bg, borderTopWidth: 2, borderTopColor: t.border, padding: sp.lg, gap: 8 }}>
+          <View style={{ backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTopWidth: 2, borderLeftWidth: 2, borderRightWidth: 2, borderColor: t.borderHi, padding: sp.lg, gap: 10 }}>
             <Pressable
               onPress={() => {
                 const status = muteUser(user.id);
@@ -215,9 +349,9 @@ function UserProfile({ navigation, route, viewerUid, focused }: any) {
                   message: 'You will see fewer interruptions from this user.',
                 });
               }}
-              style={{ borderWidth: 2, borderColor: t.border, paddingVertical: 12, backgroundColor: t.surface, alignItems: 'center' }}
+              style={{ borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, borderRadius: 10, paddingVertical: 13, backgroundColor: t.surface, alignItems: 'center' }}
             >
-              <Sans size={13} weight="700" color={t.text}>Mute</Sans>
+              <Sans size={14} weight="700" color={t.text}>Mute</Sans>
             </Pressable>
             <Pressable
               disabled={changing || !routeUid}
@@ -228,9 +362,9 @@ function UserProfile({ navigation, route, viewerUid, focused }: any) {
                 setMenuVisible(false);
                 if (!saved) setPrompt({ visible: true, title: 'Update failed', message: 'Your block settings could not be changed.' });
               }}
-              style={{ borderWidth: 2, borderColor: t.border, paddingVertical: 12, backgroundColor: t.surface, alignItems: 'center' }}
+              style={{ borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, borderRadius: 10, paddingVertical: 13, backgroundColor: t.surface, alignItems: 'center' }}
             >
-              <Sans size={13} weight="700" color={t.text}>{blocked ? 'Unblock' : 'Block'}</Sans>
+              <Sans size={14} weight="700" color={t.text}>{blocked ? 'Unblock' : 'Block'}</Sans>
             </Pressable>
             <Pressable
               disabled={!routeUid}
@@ -238,12 +372,12 @@ function UserProfile({ navigation, route, viewerUid, focused }: any) {
                 setMenuVisible(false);
                 navigation.navigate('Report', { kind: 'member', target: routeUid, label: user.name });
               }}
-              style={{ borderWidth: 2, borderColor: t.danger, paddingVertical: 12, backgroundColor: t.surface, alignItems: 'center' }}
+              style={{ borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.danger, borderRadius: 10, paddingVertical: 13, backgroundColor: t.surface, alignItems: 'center' }}
             >
-              <Sans size={13} weight="700" color={t.danger}>Report</Sans>
+              <Sans size={14} weight="700" color={t.danger}>Report</Sans>
             </Pressable>
-            <Pressable onPress={() => setMenuVisible(false)} style={{ borderWidth: 2, borderColor: t.border, paddingVertical: 12, backgroundColor: t.surfaceHigh, alignItems: 'center' }}>
-              <Sans size={13} weight="700" color={t.textDim}>Cancel</Sans>
+            <Pressable onPress={() => setMenuVisible(false)} style={{ borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, borderRadius: 10, paddingVertical: 13, backgroundColor: t.surfaceHigh, alignItems: 'center' }}>
+              <Sans size={14} weight="700" color={t.text}>Cancel</Sans>
             </Pressable>
           </View>
         </View>
@@ -260,4 +394,3 @@ function UserProfile({ navigation, route, viewerUid, focused }: any) {
     </View>
   );
 }
-

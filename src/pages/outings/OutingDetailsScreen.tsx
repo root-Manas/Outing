@@ -1,13 +1,16 @@
 import { socialProofLabel, useOutingSocialProof } from '../../features/outings/useOutingSocialProof.ts';
 import { PlaceLink } from '../../components/PlaceLink.tsx';
+import { MapPreviewCard } from '../../components/MapPreviewCard.tsx';
 import { OutingCalendar } from '../../components/outings/OutingCalendar.tsx';
 import { useOutingViewInterest } from '../../features/outings/useOutingViewInterest.ts';
 import { OutingVenueInput } from '../../components/outings/OutingVenueInput.tsx';
-import { savedVenue, venueCoordinates, venueError } from '../../features/outings/outingVenue.ts';
+import { outingVenue, savedVenue, venueCoordinates, venueError } from '../../features/outings/outingVenue.ts';
 import { daysToOutingLabel, localOutingSchedule, outingStart, validNewOutingDate } from '../../features/outings/outingSchedule.ts';
 import { shareContent } from '../../features/people/shareContent.ts';
 import React, { useEffect, useState } from 'react';
 import { View, ScrollView, Pressable, Modal, TextInput, Image } from 'react-native';
+import { launchImageLibrary } from 'react-native-image-picker';
+import { uploadMedia } from '../../features/media/uploadService.ts';
 import { useTheme } from '../../theme/ThemeContext.tsx';
 import { RelatedPlaceOutings } from '../../components/outings/RelatedPlaceOutings.tsx';
 import { OutingRoster } from '../../components/outings/OutingRoster.tsx';
@@ -25,10 +28,10 @@ import { leaveOuting, useOutingInvitations, joinOrRsvpOuting, getOutingRequests,
 import { useOutingClock } from '../../features/outings/useOutingClock.ts';
 import { useOutingOccupancy } from '../../features/outings/useOutingOccupancy.ts';
 import { useTransientNotice } from '../../hooks/useTransientNotice';
-import { editOuting } from '../../features/outings/outingLifecycle';
+import { editOuting, setOutingCover } from '../../features/outings/outingLifecycle';
 import { fetchPublicProfile } from '../../features/people/profileService';
 import { initials as toInitials } from '../../lib/format';
-import { useAppStore, type Outing } from '../../store/appStore.ts';
+import { rememberOutingCover, useAppStore, type Outing } from '../../store/appStore.ts';
 
 function OrganizerIdentity({ lookupUid, name, ownPhoto, onPress }: {
   lookupUid?: string; name: string; ownPhoto?: string; onPress: () => void;
@@ -101,6 +104,8 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const [editBusy, setEditBusy] = useState(false);
   const [loadingChat, setLoadingChat] = useState(false);
   const [editTitle, setEditTitle] = useState('');
+  const [editCover, setEditCover] = useState<{ uri: string; fileName?: string; mimeType?: string } | null>(null);
+  const [editCoverRemoved, setEditCoverRemoved] = useState(false);
   const [editSchedule, setEditSchedule] = useState(() => new Date());
   const [editLocation, setEditLocation] = useState('');
   const [editDetails, setEditDetails] = useState('');
@@ -154,6 +159,8 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const openEdit = () => {
     if (!outing) return;
     setEditTitle(outing.title);
+    setEditCover(null);
+    setEditCoverRemoved(false);
     setEditSchedule(outingStart(outing));
     setEditLocation(outing.location);
     setEditDetails(outing.outingDetails);
@@ -320,17 +327,42 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     }
     setEditBusy(true);
     try {
+      let nextCoverUrl: string | undefined = editCoverRemoved ? undefined : outing.coverUrl;
+      if (editCover?.uri) {
+        const uploaded = await uploadMedia(editCover.uri, undefined, 'posts', {
+          fileName: editCover.fileName,
+          mimeType: editCover.mimeType,
+          userId: sessionUid,
+        });
+        nextCoverUrl = uploaded.success && uploaded.url ? uploaded.url : editCover.uri;
+        rememberOutingCover(outing.id, nextCoverUrl);
+        if (sessionUid && uploaded.success && uploaded.url) {
+          await setOutingCover(outing.id, uploaded.url).catch(() => undefined);
+        }
+      } else if (editCoverRemoved && sessionUid) {
+        await setOutingCover(outing.id, '').catch(() => undefined);
+      }
       if (sessionUid) {
         await editOuting({
           outing_id: outing.id, title, start_time: editSchedule,
           location, details, private: editVisibility === 'private',
           join_mode: editJoinMode, capacity: max,
         });
+        useAppStore.setState((state) => ({
+          outings: state.outings.map((item) =>
+            item.id === outing.id ? { ...item, coverUrl: nextCoverUrl } : item,
+          ),
+        }));
         await useAppStore.getState().syncBackendData({ force: true }).catch(() => undefined);
       } else {
         const result = await updateOuting(outing.id, { title, activity: outing.activity, date: editDate, startTime: editSchedule.toISOString(),
           time: editTime, location, outingDetails: details, visibility: editVisibility, joinMode: editJoinMode, max });
         if (result.error) throw new Error(result.error);
+        useAppStore.setState((state) => ({
+          outings: state.outings.map((item) =>
+            item.id === outing.id ? { ...item, coverUrl: nextCoverUrl } : item,
+          ),
+        }));
       }
     } catch (error) {
       setNotice((error as { message?: string })?.message || 'Could not update outing.');
@@ -344,68 +376,89 @@ export function OutingDetailsScreen({ navigation, route }: any) {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: sp.lg, paddingVertical: 12, borderBottomWidth: 2, borderBottomColor: t.borderHi, backgroundColor: t.bg }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()} style={{ width: 38, height: 38, backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, borderRadius: 8, alignItems: 'center', justifyContent: 'center' }}>
+          <BackArrow color={t.text} />
+        </Pressable>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {!isHost && <Pressable accessibilityRole="button" accessibilityLabel="Report outing" onPress={() =>
+            navigation.navigate('Report', { kind: 'outing', target: String(outing.id), label: outing.title })}
+            style={{ minHeight: 38, paddingHorizontal: 10, justifyContent: 'center', borderRadius: 8, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, backgroundColor: t.surface }}><Sans size={12} weight="700" color={t.text}>Report</Sans></Pressable>}
+          <Pressable accessibilityRole="button" accessibilityLabel="Share outing" onPress={onShare} style={{ minHeight: 38, borderRadius: 8, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, backgroundColor: t.surface, justifyContent: 'center', paddingHorizontal: 12 }}>
+            <Sans size={12} weight="700" color={t.text}>Share</Sans>
+          </Pressable>
+          {isHost && !hasStarted ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Edit outing" onPress={openEdit} style={{ minWidth: 38, height: 38, paddingHorizontal: 12, backgroundColor: t.invBg, borderRadius: 8, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, alignItems: 'center', justifyContent: 'center' }}>
+              <Sans size={12} weight="700" color={t.inv}>Edit</Sans>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+
       <ScrollView onLayout={() => setLaidOut(true)} contentContainerStyle={{ paddingBottom: 110 }} bounces={false} showsVerticalScrollIndicator={false}>
-        <View style={{ paddingTop: 12, paddingBottom: 28, paddingHorizontal: sp.lg, backgroundColor: t.invBg }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: sp.xxl }}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => navigation.goBack()} style={{ width: 44, height: 44, backgroundColor: t.inv, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
-              <BackArrow color={t.invBg} />
-            </Pressable>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-            {!isHost && <Pressable accessibilityRole="button" accessibilityLabel="Report outing" onPress={() =>
-              navigation.navigate('Report', { kind: 'outing', target: String(outing.id), label: outing.title })}
-              style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: 'center' }}><Sans color={t.inv}>Report</Sans></Pressable>}
-            <Pressable accessibilityRole="button" accessibilityLabel="Share outing" onPress={onShare} style={{ minHeight: 44, borderRadius: 22, backgroundColor: t.inv, justifyContent: 'center', paddingHorizontal: 14 }}>
-              <Sans size={13} weight="700" color={t.invBg}>Share</Sans>
-            </Pressable>
-            {isHost && !hasStarted ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="Edit outing" onPress={openEdit} style={{ minWidth: 44, height: 44, paddingHorizontal: 12, backgroundColor: t.inv, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}>
-                <Sans size={13} weight="700" color={t.invBg}>Edit</Sans>
-              </Pressable>
-             ) : null}
+        <View style={{ margin: sp.lg, marginBottom: 0, backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 5, borderColor: t.borderHi, borderRadius: 16, overflow: 'hidden' }}>
+          {!!outing.coverUrl && (
+            <View style={{ height: 190, backgroundColor: t.surfaceHigh, borderBottomWidth: 2, borderBottomColor: t.borderHi }}>
+              <Image source={{ uri: outing.coverUrl }} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
             </View>
-          </View>
-
-          <View style={{ flexDirection: 'row', gap: sp.md, alignItems: 'flex-end' }}>
-            <View style={{ width: 70, height: 80, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center', borderRadius: 14 }}>
-              <Sans size={12} weight="700" color={t.accent} style={{ marginBottom: 2 }}>
-                {MONTH_SHORT[start.getMonth()]}
+          )}
+          <View style={{ padding: sp.md, flexDirection: 'row', gap: sp.md, alignItems: 'center' }}>
+            <View style={{ width: 64, height: 72, backgroundColor: t.invBg, alignItems: 'center', justifyContent: 'center', borderRadius: 10, borderWidth: 2, borderColor: t.borderHi }}>
+              <Sans size={11} weight="700" color={t.inv} style={{ marginBottom: 1 }}>
+                {MONTH_SHORT[start.getMonth()].toUpperCase()}
               </Sans>
-              <Syne size={28} style={{ color: t.text }}>{start.getDate()}</Syne>
+              <Syne size={26} style={{ color: t.inv }}>{start.getDate()}</Syne>
             </View>
 
-            <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 8 }}>
-                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.accent }} />
-                <View style={{ backgroundColor: t.inv, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 4 }}>
-                  <Sans size={10} weight="700" color={t.invBg}>
-                    {outing.visibility === 'private' ? 'Invite only' : outing.joinMode === 'host_review' ? 'Host approval' : 'Open to join'}
-                  </Sans>
-                </View>
+            <View style={{ flex: 1, gap: 6 }}>
+              <View style={{ alignSelf: 'flex-start', backgroundColor: t.surface, borderWidth: 2, borderColor: t.borderHi, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 }}>
+                <Sans size={10} weight="700" color={t.text}>
+                  {outing.visibility === 'private' ? 'Invite only' : outing.joinMode === 'host_review' ? 'Host approval' : 'Open to join'}
+                </Sans>
               </View>
-              <Syne size={31} style={{ color: t.inv, lineHeight: 36 }}>{outing.title}</Syne>
+              <Syne size={22} style={{ color: t.text, lineHeight: 26 }}>{outing.title}</Syne>
             </View>
           </View>
         </View>
 
-        <View style={{ margin: sp.lg, marginBottom: 0, gap: 14, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, borderRadius: 16, padding: sp.md }}>
+        <View style={{ margin: sp.lg, marginBottom: 0, gap: 14, backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, borderRadius: 14, padding: sp.md }}>
           <View style={{ gap: 3 }}>
-            <Sans size={12} color={t.textMute}>When</Sans>
+            <Sans size={11} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.8 }}>When</Sans>
             <Sans size={15} weight="600" color={t.text}>
               {start.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}{' at '}
               {start.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
             </Sans>
           </View>
-          <View style={{ gap: 3 }}>
-            <Sans size={12} color={t.textMute}>Location</Sans>
-            {outing.location && outing.location !== 'TBD'
-              ? <PlaceLink value={outing.location} color={t.text} size={15} />
-              : <Sans size={14} color={t.textMute}>Venue to be announced</Sans>}
+          <View style={{ gap: 8 }}>
+            <Sans size={11} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.8 }}>Location</Sans>
+            {outing.location && outing.location !== 'TBD' ? (() => {
+              const coords = venueCoordinates(outing.location) ?? outing.venuePoint;
+              return (
+                <View style={{ borderRadius: 12, borderWidth: 2, borderColor: t.borderHi, overflow: 'hidden', backgroundColor: t.surface }}>
+                  <View style={{ padding: 12 }}>
+                    <PlaceLink value={outing.location} color={t.text} size={15} />
+                  </View>
+                  {coords ? (
+                    <View style={{ borderTopWidth: 2, borderTopColor: t.borderHi }}>
+                      <MapPreviewCard
+                        embedded
+                        latitude={coords.latitude}
+                        longitude={coords.longitude}
+                        label={outingVenue(outing.location).label}
+                        mapsQuery={outing.location}
+                        height={145}
+                      />
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })() : <Sans size={14} color={t.textMute}>Venue to be announced</Sans>}
           </View>
         </View>
 
-        <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
+        <View style={{ padding: sp.lg, borderBottomWidth: 2, borderBottomColor: t.borderHi }}>
           <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>Organizer</Syne>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: t.surfaceHigh, padding: sp.md, borderRadius: 12, borderWidth: 1, borderColor: t.border }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: t.surface, padding: sp.md, borderRadius: 12, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi }}>
             <OrganizerIdentity key={JSON.stringify([sessionUid, outing.hostUserId, isHost, outing.createdBy])}
               lookupUid={sessionUid && !isHost ? outing.hostUserId : undefined}
               name={isHost ? profile.name || profile.username || outing.host || 'You' : outing.host || 'Member'}
@@ -423,19 +476,19 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           </View>
         </View>
 
-        {!!outing.outingDetails?.trim() && <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
+        {!!outing.outingDetails?.trim() && <View style={{ padding: sp.lg, borderBottomWidth: 2, borderBottomColor: t.borderHi }}>
           <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>Details</Syne>
           <Sans size={14} color={t.textSub} style={{ lineHeight: 22 }}>{outing.outingDetails}</Sans>
         </View>}
 
         <View style={{ paddingHorizontal: sp.lg, paddingTop: sp.lg, paddingBottom: sp.sm }}>
           <View style={{ flexDirection: 'row', gap: sp.sm }}>
-            <View style={{ flex: 1, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, borderRadius: 12, padding: sp.md }}>
+            <View style={{ flex: 1, backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, borderRadius: 12, padding: sp.md }}>
               <Sans size={10} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4 }}>Attendance</Sans>
               <Syne size={22} style={{ color: t.text }}>{outing.attendees} going</Syne>
               {!!followedGoing && <Sans size={12} color={t.textSub}>{socialProofLabel(followedGoing)}</Sans>}
             </View>
-            <View style={{ flex: 1, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, borderRadius: 12, padding: sp.md }}>
+            <View style={{ flex: 1, backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, borderRadius: 12, padding: sp.md }}>
               <Sans size={10} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4 }}>Days to outing</Sans>
               <Syne size={22} style={{ color: t.text }}>{daysToOutingLabel(start, new Date(now))}</Syne>
             </View>
@@ -567,7 +620,40 @@ export function OutingDetailsScreen({ navigation, route }: any) {
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: sp.lg, gap: sp.md, paddingBottom: sp.xxl }}>
               <View style={{ gap: 7 }}>
                 <Sans size={12} weight="700" color={t.textSub}>Title</Sans>
-                <TextInput accessibilityLabel="Outing title" value={editTitle} onChangeText={setEditTitle} placeholder="Title" placeholderTextColor={t.textDim} style={{ borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, backgroundColor: t.surface, fontFamily: 'Syne_0', fontSize: 16 }} />
+                <TextInput accessibilityLabel="Outing title" value={editTitle} onChangeText={setEditTitle} placeholder="Title" placeholderTextColor={t.textDim} style={{ borderRadius: 12, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, padding: 14, color: t.text, backgroundColor: t.surface, fontFamily: 'Syne_0', fontSize: 16 }} />
+              </View>
+              <View style={{ gap: 7 }}>
+                <Sans size={12} weight="700" color={t.textSub}>Cover image</Sans>
+                {(editCover?.uri || (!editCoverRemoved && outing.coverUrl)) ? (
+                  <View style={{ gap: 8 }}>
+                    <View style={{ borderRadius: 12, borderWidth: 2, borderColor: t.borderHi, overflow: 'hidden', height: 144, backgroundColor: t.surface }}>
+                      <Image source={{ uri: editCover?.uri || outing.coverUrl }} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
+                    </View>
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <Pressable accessibilityRole="button" onPress={() => {
+                        void launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, quality: 0.8, maxWidth: 1600, maxHeight: 1600 }).then(res => {
+                          const asset = res.assets?.[0];
+                          if (asset?.uri) { setEditCover({ uri: asset.uri, fileName: asset.fileName, mimeType: asset.type }); setEditCoverRemoved(false); }
+                        }).catch(() => undefined);
+                      }} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, backgroundColor: t.surface }}>
+                        <Sans size={12} weight="700" color={t.text}>Change cover</Sans>
+                      </Pressable>
+                      <Pressable accessibilityRole="button" onPress={() => { setEditCover(null); setEditCoverRemoved(true); }}
+                        style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, backgroundColor: t.surface }}>
+                        <Sans size={12} weight="700" color={t.danger}>Remove</Sans>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : (
+                  <Pressable accessibilityRole="button" onPress={() => {
+                    void launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, quality: 0.8, maxWidth: 1600, maxHeight: 1600 }).then(res => {
+                      const asset = res.assets?.[0];
+                      if (asset?.uri) { setEditCover({ uri: asset.uri, fileName: asset.fileName, mimeType: asset.type }); setEditCoverRemoved(false); }
+                    }).catch(() => undefined);
+                  }} style={{ padding: 14, borderRadius: 12, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, backgroundColor: t.surface, alignItems: 'center' }}>
+                    <Sans size={13} weight="700" color={t.text}>+ Add cover image</Sans>
+                  </Pressable>
+                )}
               </View>
               <View style={{ gap: 7 }}>
                 <Sans size={12} weight="700" color={t.textSub}>Date and time</Sans>

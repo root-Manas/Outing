@@ -124,7 +124,7 @@ function ProfileEditor({navigation, sessionUserId}: {navigation: any; sessionUse
           </View>
           <Pressable
             onPress={() => { void pickAvatar(); }}
-            style={{ marginTop: 10, borderWidth: 1, borderRadius: 12, borderColor: t.border, paddingVertical: 8, paddingHorizontal: 14 }}
+            style={{ marginTop: 10, borderWidth: 2, borderBottomWidth: 3.5, borderRadius: 8, borderColor: t.borderHi, backgroundColor: t.surface, paddingVertical: 8, paddingHorizontal: 14 }}
             disabled={saving}
           >
             <Sans size={12} weight="700" color={t.text}>{uploadingAvatar ? 'Uploading...' : 'Change Avatar'}</Sans>
@@ -139,7 +139,7 @@ function ProfileEditor({navigation, sessionUserId}: {navigation: any; sessionUse
             onChangeText={(name) => setForm((p) => ({ ...p, name }))}
             placeholder="Your Name"
             placeholderTextColor={t.textDim}
-            style={{ backgroundColor: t.surface, borderWidth: 1, borderRadius: 12, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
+            style={{ backgroundColor: t.surface, borderWidth: 2, borderRadius: 12, borderColor: t.borderHi, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
           />
 
           <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>CITY</Sans>
@@ -148,13 +148,13 @@ function ProfileEditor({navigation, sessionUserId}: {navigation: any; sessionUse
             onChangeText={(city) => setForm((p) => ({ ...p, city }))}
             placeholder="Your City"
             placeholderTextColor={t.textDim}
-            style={{ backgroundColor: t.surface, borderWidth: 1, borderRadius: 12, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
+            style={{ backgroundColor: t.surface, borderWidth: 2, borderRadius: 12, borderColor: t.borderHi, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 15, marginBottom: 12 }}
           />
 
           <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>USERNAME</Sans>
           <TextInput accessibilityLabel="Username" value={form.username} onChangeText={value => setForm(p => ({...p, username: value.toLowerCase()}))}
             maxLength={20} autoCapitalize="none" autoCorrect={false} style={{color: t.text, padding: sp.md, marginBottom: 12,
-              backgroundColor: t.surface, borderColor: t.border, borderWidth: 1, borderRadius: 12}} />
+              backgroundColor: t.surface, borderColor: t.borderHi, borderWidth: 2, borderRadius: 12}} />
           <Sans size={11} color={t.textDim} style={{ marginBottom: 6 }}>BIO</Sans>
           <TextInput
             value={form.bio}
@@ -163,7 +163,7 @@ function ProfileEditor({navigation, sessionUserId}: {navigation: any; sessionUse
             placeholderTextColor={t.textDim}
             multiline
             maxLength={160}
-            style={{ backgroundColor: t.surface, borderWidth: 1, borderRadius: 12, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 14, minHeight: 80, textAlignVertical: 'top' }}
+            style={{ backgroundColor: t.surface, borderWidth: 2, borderRadius: 12, borderColor: t.borderHi, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium', fontSize: 14, minHeight: 80, textAlignVertical: 'top' }}
           />
         </View>
 
@@ -186,9 +186,9 @@ function ProfileEditor({navigation, sessionUserId}: {navigation: any; sessionUse
         </View>
         <Pressable
           onPress={() => setActivityPickerVisible(true)}
-          style={{ borderWidth: 1, borderRadius: 12, borderColor: t.border, paddingVertical: 12, alignItems: 'center', marginBottom: sp.xl }}
+          style={{ borderWidth: 2, borderBottomWidth: 3.5, borderRadius: 10, borderColor: t.borderHi, backgroundColor: t.surface, paddingVertical: 12, alignItems: 'center', marginBottom: sp.xl }}
         >
-          <Sans size={13} weight="600" color={t.text}>Manage Activities ({form.activities.length})</Sans>
+          <Sans size={13} weight="700" color={t.text}>Manage Activities ({form.activities.length})</Sans>
         </Pressable>
 
         <ActivityBubblePicker

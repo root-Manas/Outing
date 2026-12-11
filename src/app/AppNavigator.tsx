@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, Pressable, Modal, Keyboard, Platform, PanResponder, useWindowDimensions } from 'react-native';
+import { View, Text, Pressable, Modal, Keyboard, Platform, PanResponder } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -36,8 +36,8 @@ function BottomTabBar({ state, navigation }: any) {
   const closeCreate = () => setCreateOpen(false);
   const activeTabName = tabs[state.index]?.name;
   const feedActions = [
-    { label: 'Post', run: () => navigation.navigate('FeedTab', { openComposer: true }) },
-    { label: 'Story', run: () => navigation.navigate('FeedTab', { openStory: true }) },
+    { label: 'Post', sub: 'Write a post, attach photo or video', run: () => navigation.navigate('FeedTab', { openComposer: true }) },
+    { label: 'Story', sub: 'Share a 24-hour photo or video with filters', run: () => navigation.navigate('FeedTab', { openStory: true }) },
   ];
 
   return (
@@ -48,10 +48,10 @@ function BottomTabBar({ state, navigation }: any) {
             onPress={(e) => e.stopPropagation()}
             style={{
               backgroundColor: t.bg,
-              borderTopLeftRadius: 24,
-              borderTopRightRadius: 24,
-              borderTopWidth: 1,
-              borderTopColor: t.border,
+              borderTopLeftRadius: 20,
+              borderTopRightRadius: 20,
+              borderTopWidth: 2,
+              borderTopColor: t.borderHi,
               paddingHorizontal: 18,
               paddingTop: 18,
               paddingBottom: 24 + insets.bottom,
@@ -66,8 +66,9 @@ function BottomTabBar({ state, navigation }: any) {
                 if (Platform.OS === 'ios') afterDismiss.current = action.run;
                 closeCreate();
                 if (Platform.OS !== 'ios') action.run();
-              }} style={{ backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.border, paddingVertical: 14, paddingHorizontal: 14 }}>
-                <Text style={{ fontFamily: 'Syne_0', fontSize: 14, color: t.text }}>{action.label}</Text>
+              }} style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, paddingVertical: 14, paddingHorizontal: 14, gap: 2 }}>
+                <Text style={{ fontFamily: 'Syne_0', fontSize: 15, color: t.text }}>{action.label}</Text>
+                <Text style={{ fontFamily: 'DMSans_400Regular', fontSize: 12, color: t.textMute }}>{action.sub}</Text>
               </Pressable>
             ))}
           </Pressable>
@@ -134,19 +135,18 @@ function BottomTabBar({ state, navigation }: any) {
 }
 
 function SwipeTab({ navigation, children }: { navigation: any; children: React.ReactNode }) {
-  const { width } = useWindowDimensions();
   const responder = useMemo(() => PanResponder.create({
-    onMoveShouldSetPanResponderCapture: (_, g) => {
-      if (Keyboard.isVisible() || g.numberActiveTouches !== 1 || Math.abs(g.dx) < 20 || Math.abs(g.dx) < 2.5 * Math.abs(g.dy)) return false;
-      return (g.dx > 0 && g.x0 <= 36) || (g.dx < 0 && g.x0 >= width - 36);
+    onMoveShouldSetPanResponder: (_, g) => {
+      if (Keyboard.isVisible() || g.numberActiveTouches !== 1) return false;
+      return Math.abs(g.dx) > 14 && Math.abs(g.dx) > 1.5 * Math.abs(g.dy);
     },
     onPanResponderRelease: (_, g) => {
-      if (Math.abs(g.dx) < 55 || Math.abs(g.dx) < 2 * Math.abs(g.dy)) return;
+      if ((Math.abs(g.dx) < 32 && Math.abs(g.vx) < 0.35) || Math.abs(g.dx) < 1.3 * Math.abs(g.dy)) return;
       const state = navigation.getState();
       const next = state.routes[state.index + (g.dx < 0 ? 1 : -1)];
       if (next) navigation.navigate(next.name);
     },
-  }), [navigation, width]);
+  }), [navigation]);
   return <View style={{ flex: 1 }} {...responder.panHandlers}>{children}</View>;
 }
 
@@ -175,6 +175,7 @@ export function AppNavigator() {
       headerShown: false, 
       animation: 'none',
       gestureEnabled: true,
+      fullScreenGestureEnabled: true,
       gestureDirection: 'horizontal'
     }}>
       <Stack.Screen name="Main" component={MainTabsScreen} />

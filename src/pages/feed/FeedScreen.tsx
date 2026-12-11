@@ -2,10 +2,13 @@ import { outingStart } from '../../features/outings/outingSchedule.ts';
 import { syncSavedPosts, useSavedPostList } from '../../features/feed/savedPosts.ts';
 import { FeedVideo } from '../../components/feed/FeedVideo.tsx';
 import { StoryRail } from '../../components/feed/StoryRail.tsx';
+import { FeedGlyph } from '../../components/feed/FeedGlyph.tsx';
 import { shareContent } from '../../features/people/shareContent.ts';
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { Alert, BackHandler, KeyboardAvoidingView, Platform, NativeModules, FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, ViewToken } from 'react-native';
+import { BackHandler, KeyboardAvoidingView, Platform, NativeModules, FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, ViewToken } from 'react-native';
+import { AppDialog, showAppAlert } from '../../components/AppDialog.tsx';
 import { FeedPostCard, type CommentSort } from './FeedPostCard.tsx';
+import { LoadingPlaceholder } from '../../components/LoadingPlaceholder.tsx';
 import { sp } from '../../theme/tokens.ts';
 import { useTheme } from '../../theme/ThemeContext.tsx';
 import { useActivityCatalog } from '../../features/activities/activityService.ts';
@@ -13,7 +16,7 @@ import { ActivityBubblePicker } from '../../components/ActivityBubblePicker.tsx'
 import { NeoBtn } from '../../components/NeoBtn.tsx';
 import { Header } from '../../components/Header.tsx';
 import { Syne, Sans } from '../../components/Wordmark.tsx';
-import { useAppStore, type FeedComment, Post, stableUserIdFromUuid } from '../../store/appStore.ts';
+import { normalizeMediaUrl, useAppStore, type FeedComment, Post, stableUserIdFromUuid } from '../../store/appStore.ts';
 import { useOutingInvitations, joinOrRsvpOuting } from '../../features/outings/outingAttendance.ts';
 import { uploadMedia } from '../../features/media/uploadService.ts';
 import { PostPhotoEditor } from '../../components/feed/PostPhotoEditor.tsx';
@@ -23,7 +26,7 @@ import { Validation } from '../../lib/validation.ts';
 import { pickComposerMedia, type MediaSource } from '../../features/media/captureMedia.ts';
 import { MediaSourceOptions } from '../../components/MediaSourceOptions.tsx';
 import { ComposerMediaKind, ComposerMode, getComposerValidationError } from '../../features/feed/feedComposerValidation.ts';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useTransientNotice } from '../../hooks/useTransientNotice';
 import { useIsFocused } from '@react-navigation/native';
 
@@ -75,6 +78,7 @@ export function FeedScreen({ route, navigation }: any) {
 
   const [storyOpen, setStoryOpen] = useState(false);
   const [composeVisible, setComposeVisible] = useState(false);
+  const [discardPromptVisible, setDiscardPromptVisible] = useState(false);
   const [area, setArea] = useState<PostArea>();
   const [geoStatus, setGeoStatus] = useState<'locating' | 'off' | 'ready' | 'unavailable'>('off');
   const [editingCrop, setEditingCrop] = useState(false);
@@ -217,11 +221,14 @@ export function FeedScreen({ route, navigation }: any) {
         retryCollection();
         return;
       }
-      const [, feedLoaded] = await Promise.all([
+      const [backend, feed] = await Promise.allSettled([
         syncBackendData({ force: true }),
         fetchFeed(undefined, undefined, { force: true }),
       ]);
-      if (!feedLoaded) pushNotice('Could not refresh feed.');
+      if (feed.status === 'fulfilled' && feed.value === 'superseded') return;
+      if (backend.status === 'rejected' || feed.status === 'rejected' || feed.value === 'failed') {
+        pushNotice('Could not refresh feed.');
+      }
     } catch {
       pushNotice('Could not refresh feed.');
     } finally {
@@ -243,11 +250,7 @@ export function FeedScreen({ route, navigation }: any) {
   const closeComposer = () => {
     if (busy.current) return;
     if (draft.trim() || selectedMedia || selectedOutingId !== null) {
-      Alert.alert('Save draft?', 'Keep your unsent post draft for later or discard it?', [
-        { text: 'Keep draft', onPress: () => { setComposeVisible(false); setComposerError(''); } },
-        { text: 'Discard', style: 'destructive', onPress: () => { setComposeVisible(false); resetComposer(); } },
-        { text: 'Cancel', style: 'cancel' },
-      ]);
+      setDiscardPromptVisible(true);
       return;
     }
     setComposeVisible(false);
@@ -336,21 +339,31 @@ export function FeedScreen({ route, navigation }: any) {
       const result = await pickComposerMedia(source, { includeBase64: false, includeExtra: false });
       if (result.didCancel) return;
       const asset = result.assets?.[0];
-      if (!asset?.uri || !asset.type || !/^(image|video)\//.test(asset.type)) throw Error();
-      const kind = asset.type.startsWith('video/') ? 'video' : 'image';
+      if (!asset?.uri) throw Error();
+      const mime = (asset.type || '').toLowerCase();
+      const nameHint = (asset.fileName || asset.uri || '').toLowerCase();
+      const isVideo = mime.startsWith('video/') || /\.(mp4|mov|m4v|webm)(\?|$)/i.test(nameHint);
+      const isImage = mime.startsWith('image/') || (!mime && !isVideo);
+      if (!isVideo && !isImage) throw Error();
+      const kind: 'image' | 'video' = isVideo ? 'video' : 'image';
       void locateAttachment();
-      const uri: string = await NativeModules.OutingPostMedia.prepare(asset.uri, kind, 'Original');
-      if (!isMountedRef.current) {
-        NativeModules.OutingPostMedia.discard(uri);
-        return;
-      }
-      const aspect = kind === 'image' ? await new Promise<number>(resolve => Image.getSize(uri,(w,h) => resolve(h > 0 ? w/h : 1), () => resolve(1))) : 1;
-      if (!isMountedRef.current) {
-        NativeModules.OutingPostMedia.discard(uri);
-        return;
-      }
-      setSelectedMedia({ uri, originalUri: asset.uri, filter: 'Original', kind, aspect, crop: entirePhoto,
-        mimeType: kind === 'image' ? 'image/jpeg' : 'video/mp4', name: kind === 'image' ? 'photo.jpg' : 'video.mp4' });
+      const uri = asset.uri;
+      const aspect = kind === 'image'
+        ? (asset.width && asset.height && asset.height > 0
+            ? asset.width / asset.height
+            : await new Promise<number>(resolve => Image.getSize(uri, (w, h) => resolve(h > 0 ? w / h : 1), () => resolve(1))))
+        : 1;
+      if (!isMountedRef.current) return;
+      setSelectedMedia({
+        uri,
+        originalUri: uri,
+        filter: 'Original',
+        kind,
+        aspect,
+        crop: entirePhoto,
+        mimeType: asset.type || (kind === 'image' ? 'image/jpeg' : 'video/mp4'),
+        name: asset.fileName || (kind === 'image' ? 'photo.jpg' : 'video.mp4'),
+      });
     } catch (cause) { setComposerError(cause instanceof Error && cause.message ? cause.message : 'Could not open this file. Choose another photo or video.'); }
     finally { busy.current = false; setIsPickingMedia(false); }
   };
@@ -631,11 +644,50 @@ export function FeedScreen({ route, navigation }: any) {
         windowSize={5}
         ListHeaderComponent={<>
           {session?.user?.id ? <StoryRail key={session.user.id} owner={session.user.id} onOverlayChange={setStoryOpen} openPicker={!!route?.params?.openStory} onPickerOpened={consumeStoryRequest} /> : null}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 10, paddingBottom: 14 }}>
+          {session?.user?.id ? (
+            <View style={{ marginTop: 10, marginBottom: 4, padding: 12, borderRadius: 14, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, backgroundColor: t.surface, gap: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={{ width: 38, height: 38, borderRadius: 10, borderWidth: 2, borderColor: t.borderHi, backgroundColor: t.invBg, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
+                  {normalizeMediaUrl(profile.avatarUrl) ? (
+                    <Image source={{ uri: normalizeMediaUrl(profile.avatarUrl) }} style={{ width: '100%', height: '100%' }} />
+                  ) : (
+                    <Syne size={13} style={{ color: t.inv }}>
+                      {(profile.name || '').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || profile.initials || 'U'}
+                    </Syne>
+                  )}
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Compose post"
+                  onPress={() => setComposeVisible(true)}
+                  style={{ flex: 1, minHeight: 40, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, borderWidth: 2, borderColor: t.border, backgroundColor: t.surfaceHigh }}
+                >
+                  <Sans size={14} color={t.textMute}>What's happening?</Sans>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Add media post"
+                  onPress={() => { setComposeVisible(true); requestAnimationFrame(() => { void chooseMedia('library'); }); }}
+                  style={{ width: 40, height: 40, borderRadius: 10, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, backgroundColor: t.surface, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <FeedGlyph name="media" color={t.text} size={18} />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setComposeVisible(true)}
+                  style={{ paddingHorizontal: 14, height: 40, borderRadius: 10, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, backgroundColor: t.invBg, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <Sans size={12} weight="700" color={t.inv}>Post</Sans>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 10, paddingBottom: 14 }}>
             {feedFilters.map(filter => <Pressable key={filter} accessibilityRole="button" accessibilityState={{ selected: filter === feedFilter }}
-              onPress={() => { if (filter !== feedFilter) { setActivePostId(null); setFeedFilter(filter); } }} style={{ minHeight: 44, paddingHorizontal: 15, borderRadius: 22,
-                justifyContent: 'center', backgroundColor: filter === feedFilter ? t.text : t.surfaceHigh }}>
-              <Sans weight="700" size={13} color={filter === feedFilter ? t.bg : t.textSub}>{filter}</Sans>
+              onPress={() => { if (filter !== feedFilter) { setActivePostId(null); setFeedFilter(filter); } }} style={{ minHeight: 40, paddingHorizontal: 14, borderRadius: 8,
+                borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi,
+                justifyContent: 'center', backgroundColor: filter === feedFilter ? t.invBg : t.surface }}>
+              <Sans weight="700" size={12} color={filter === feedFilter ? t.inv : t.text}>{filter}</Sans>
             </Pressable>)}
           </ScrollView>
         </>}
@@ -646,24 +698,26 @@ export function FeedScreen({ route, navigation }: any) {
           <Pressable accessibilityRole="button" onPress={() => setSavedLimit(n => n + 50)} style={actionStyle}>
             <Sans color={t.textSub}>Load more saved posts</Sans>
           </Pressable> : null}
-        ListEmptyComponent={(
+        ListEmptyComponent={feedFilter === 'Saved' && collectionBusy ? (
+          <LoadingPlaceholder variant="feed" label="Loading saved posts" />
+        ) : (
           <View style={{ alignItems: 'center', paddingVertical: 60 }}>
 
-            <Syne size={16} style={{ color: t.text, marginBottom: 4 }}>{feedFilter === 'Saved' && collectionBusy ? 'Loading saved posts…' :
-              feedFilter === 'Saved' && collectionError ? 'Couldn’t load saved posts' : emptyFeed[feedFilter]}</Syne>
-            {!(feedFilter === 'Saved' && collectionBusy) && <Pressable accessibilityRole="button" onPress={() => {
+            <Syne size={16} style={{ color: t.text, marginBottom: 4 }}>{feedFilter === 'Saved' && collectionError ? 'Couldn’t load saved posts' : emptyFeed[feedFilter]}</Syne>
+            <Pressable accessibilityRole="button" onPress={() => {
               if (feedFilter === 'Saved' && collectionError) retryCollection();
               else if (feedFilter === 'For you') setComposeVisible(true);
               else setFeedFilter('For you');
             }} style={actionStyle}>
-              <Sans size={14} color={t.accent}>{feedFilter === 'Saved' && collectionError ? 'Retry' : feedFilter === 'For you' ? 'Create a post' : 'See all posts'}</Sans>
-            </Pressable>}
+              <Sans size={14} weight="700" color={t.text}>{feedFilter === 'Saved' && collectionError ? 'Retry' : feedFilter === 'For you' ? 'Create a post' : 'See all posts'}</Sans>
+            </Pressable>
           </View>
         )}
       />
 
-      <Modal visible={composeVisible} animationType="none" onRequestClose={closeComposer}>
-        <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
+      <Modal visible={composeVisible} presentationStyle="fullScreen" statusBarTranslucent navigationBarTranslucent animationType="none" onRequestClose={closeComposer}>
+        <SafeAreaProvider style={{ backgroundColor: t.bg }}>
+          <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: t.bg }}>
           <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
             <View
               style={{
@@ -672,38 +726,43 @@ export function FeedScreen({ route, navigation }: any) {
                 justifyContent: 'space-between',
                 paddingHorizontal: 16,
                 paddingVertical: 10,
-                borderBottomWidth: 1,
-                borderColor: t.border,
+                borderBottomWidth: 2,
+                borderColor: t.borderHi,
+                gap: 10,
               }}
             >
               <Pressable
                 accessibilityRole="button"
                 disabled={isPublishing || isPickingMedia}
                 onPress={closeComposer}
-                hitSlop={8}
+                style={{ paddingHorizontal: 10, minHeight: 34, justifyContent: 'center', borderRadius: 8, borderWidth: 2, borderBottomWidth: 3, borderColor: t.borderHi, backgroundColor: t.surface }}
               >
-                <Sans color={t.textMute}>Cancel</Sans>
+                <Sans size={12} weight="700" color={t.text}>Cancel</Sans>
               </Pressable>
-              <Syne size={20} style={{ color: t.text }}>
-                New post
-              </Syne>
+
+              <Syne size={17} style={{ color: t.text }}>New post</Syne>
+
               <Pressable
                 accessibilityRole="button"
                 disabled={!canPublish || isPublishing}
                 onPress={() => void submitPost()}
                 style={{
-                  paddingVertical: 9,
+                  paddingVertical: 7,
                   paddingHorizontal: 16,
-                  borderRadius: 20,
-                  backgroundColor: t.text,
+                  borderRadius: 8,
+                  borderWidth: 2,
+                  borderBottomWidth: 3.5,
+                  borderColor: t.borderHi,
+                  backgroundColor: t.invBg,
                   opacity: !canPublish || isPublishing ? 0.45 : 1,
                 }}
               >
-                <Sans size={13} weight="700" color={t.bg}>
+                <Sans size={12} weight="700" color={t.inv}>
                   {isPublishing ? (uploadPercent == null ? 'Saving…' : uploadPercent + '%') : 'Publish'}
                 </Sans>
               </Pressable>
             </View>
+
             {isPublishing && uploadPercent !== null && (
               <View
                 accessibilityRole="progressbar"
@@ -713,9 +772,58 @@ export function FeedScreen({ route, navigation }: any) {
                 <View style={{ height: 3, width: `${uploadPercent}%`, backgroundColor: t.accent }} />
               </View>
             )}
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 32 }}>
+
+            <ScrollView scrollEnabled={!editingCrop} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
+              <View style={{ paddingHorizontal: 16, paddingTop: 14, gap: 12 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <View style={{ width: 40, height: 40, borderRadius: 10, borderWidth: 2, borderColor: t.borderHi, backgroundColor: t.invBg, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
+                    {normalizeMediaUrl(profile.avatarUrl) ? (
+                      <Image source={{ uri: normalizeMediaUrl(profile.avatarUrl) }} style={{ width: '100%', height: '100%' }} />
+                    ) : (
+                      <Syne size={14} style={{ color: t.inv }}>
+                        {(profile.name || '').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || profile.initials || 'U'}
+                      </Syne>
+                    )}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Syne size={14} style={{ color: t.text }}>{profile.name || 'You'}</Syne>
+                    <Sans size={11} color={t.textMute}>
+                      {composerMode === 'outing' && selectedOutingId
+                        ? `Tagging: ${visibleOutings.find(o => o.id === selectedOutingId)?.title || 'Outing'}`
+                        : `Activity: ${activityCatalog.find(a => a.id === selectedActivity)?.label || 'Choose'}`}
+                    </Sans>
+                  </View>
+                </View>
+
+                <TextInput
+                    value={draft}
+                    onChangeText={setDraft}
+                    editable={!isPublishing}
+                    multiline
+                    maxLength={500}
+                    autoFocus={!selectedMedia}
+                    placeholder="What's happening?"
+                    accessibilityLabel="Caption"
+                    placeholderTextColor={t.textMute}
+                    style={{
+                      minHeight: 88,
+                      fontFamily: 'DMSans_1',
+                      color: t.text,
+                      fontSize: 18,
+                      lineHeight: 24,
+                      textAlignVertical: 'top',
+                    }}
+                  />
+
+                {composerError ? (
+                  <Sans color={t.danger} size={13}>
+                    {composerError}
+                  </Sans>
+                ) : null}
+              </View>
+
               {selectedMedia ? (
-                <>
+                <View style={{ marginTop: 8 }}>
                   {selectedMedia.kind === 'image' ? (
                     <PostPhotoEditor
                       source={selectedMedia.originalUri}
@@ -736,17 +844,18 @@ export function FeedScreen({ route, navigation }: any) {
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       paddingHorizontal: 16,
-                      paddingVertical: 7,
-                      borderBottomWidth: 1,
-                      borderColor: t.border,
+                      paddingVertical: 10,
+                      borderBottomWidth: 2,
+                      borderColor: t.borderHi,
+                      gap: 8,
                     }}
                   >
                     <Pressable
                       disabled={isPickingMedia || isPublishing}
-                      onPress={() => void chooseMedia()}
-                      hitSlop={7}
+                      onPress={() => void chooseMedia('library')}
+                      style={{ paddingHorizontal: 12, minHeight: 34, justifyContent: 'center', borderRadius: 8, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, backgroundColor: t.surface }}
                     >
-                      <Sans size={13} weight="700" color={t.text}>
+                      <Sans size={12} weight="700" color={t.text}>
                         Replace {selectedMedia.kind === 'image' ? 'photo' : 'video'}
                       </Sans>
                     </Pressable>
@@ -758,157 +867,144 @@ export function FeedScreen({ route, navigation }: any) {
                         setGeoStatus('off');
                         setSelectedMedia(null);
                       }}
-                      hitSlop={7}
+                      style={{ paddingHorizontal: 12, minHeight: 34, justifyContent: 'center', borderRadius: 8, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, backgroundColor: t.surface }}
                     >
-                      <Sans size={13} color={t.textMute}>
+                      <Sans size={12} weight="700" color={t.danger}>
                         Remove
                       </Sans>
                     </Pressable>
                   </View>
-                </>
-              ) : (
+                </View>
+              ) : isPickingMedia ? (
                 <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
-                  <MediaSourceOptions choose={source => { void chooseMedia(source); }} disabled={isPickingMedia || isPublishing} />
+                  <LoadingPlaceholder compact label="Preparing media" />
+                </View>
+              ) : null}
+
+              {composerMode === 'outing' && !selectedOutingId && (
+                <View style={{ paddingHorizontal: 16, paddingTop: 10 }}>
+                  {outingOptions.length ? (
+                    <FlatList
+                      horizontal
+                      data={outingOptions}
+                      keyExtractor={o => String(o.id)}
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{ gap: 8, paddingVertical: 6 }}
+                      renderItem={({ item: o }) => (
+                        <Pressable
+                          onPress={() => setSelectedOutingId(o.id)}
+                          style={{ width: 180, padding: 12, backgroundColor: t.surface, borderRadius: 12, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi }}
+                        >
+                          <Syne size={13} style={{ color: t.text }} numberOfLines={1}>
+                            {o.title}
+                          </Syne>
+                          <Sans size={12} color={t.textMute}>
+                            {o.date} · {o.time}
+                          </Sans>
+                        </Pressable>
+                      )}
+                    />
+                  ) : (
+                    <Sans size={13} color={t.textMute}>
+                      No upcoming outings.
+                    </Sans>
+                  )}
                 </View>
               )}
-              <View style={{ paddingHorizontal: 18, paddingTop: 14 }}>
-                <TextInput
-                  value={draft}
-                  onChangeText={setDraft}
-                  editable={!isPublishing}
-                  multiline
-                  maxLength={500}
-                  placeholder="Share a thought or caption…"
-                  accessibilityLabel="Caption"
-                  placeholderTextColor={t.textMute}
-                  style={{
-                    minHeight: 76,
-                    fontFamily: 'DMSans_1',
-                    color: t.text,
-                    fontSize: 17,
-                    textAlignVertical: 'top',
-                  }}
-                />
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 4 }}>
-                  <Sans size={11} color={draft.length >= 480 ? t.danger : t.textMute}>
-                    {draft.length}/500
-                  </Sans>
-                </View>
-                {composerError ? (
-                  <Sans color={t.danger} size={13}>
-                    {composerError}
-                  </Sans>
-                ) : null}
-                <View style={{ marginTop: 8, borderTopWidth: 1, borderColor: t.border }}>
-                  {selectedMedia && (
-                    <Pressable
-                      disabled={isPublishing}
-                      onPress={() => {
-                        if (geoStatus === 'ready' || geoStatus === 'locating') {
-                          ++geoRevision.current;
-                          setArea(undefined);
-                          setGeoStatus('off');
-                        } else void locateAttachment();
-                      }}
-                      style={{
-                        flexDirection: 'row',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        paddingVertical: 14,
-                        borderBottomWidth: 1,
-                        borderColor: t.border,
-                      }}
-                    >
-                      <Sans size={14} color={t.text}>
-                        {geoStatus === 'locating' ? 'Finding area…' : area ? postAreaLabel(area) : 'Add location'}
-                      </Sans>
-                      <Sans size={12} color={t.textMute}>
-                        {geoStatus === 'locating'
-                          ? 'Skip'
-                          : area
-                          ? 'Remove'
-                          : geoStatus === 'unavailable'
-                          ? 'Retry'
-                          : '＋'}
-                      </Sans>
-                    </Pressable>
-                  )}
-                  {composerMode !== 'outing' && (
-                    <Pressable
-                      disabled={isPublishing}
-                      onPress={() => setShowFeedActivityPicker(true)}
-                      style={{
-                        flexDirection: 'row',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        paddingVertical: 14,
-                        borderBottomWidth: 1,
-                        borderColor: t.border,
-                      }}
-                    >
-                      <Sans size={14} color={t.text}>
-                        Activity
-                      </Sans>
-                      <Sans size={13} weight="700" color={t.textSub}>
-                        {activityCatalog.find(a => a.id === selectedActivity)?.label || 'Choose'} ›
-                      </Sans>
-                    </Pressable>
-                  )}
+            </ScrollView>
+
+            <View style={{ borderTopWidth: 2, borderTopColor: t.borderHi, backgroundColor: t.surface, paddingHorizontal: 14, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Choose media"
+                  disabled={isPickingMedia || isPublishing}
+                  onPress={() => void chooseMedia('library')}
+                  style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 2, borderBottomWidth: 3, borderColor: t.borderHi, backgroundColor: t.surface }}
+                >
+                  <FeedGlyph name="media" color={t.text} size={18} />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Take photo"
+                  disabled={isPickingMedia || isPublishing}
+                  onPress={() => void chooseMedia('photo')}
+                  style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 2, borderBottomWidth: 3, borderColor: t.borderHi, backgroundColor: t.surface }}
+                >
+                  <FeedGlyph name="camera" color={t.text} size={18} />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Record video"
+                  disabled={isPickingMedia || isPublishing}
+                  onPress={() => void chooseMedia('video')}
+                  style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 2, borderBottomWidth: 3, borderColor: t.borderHi, backgroundColor: t.surface }}
+                >
+                  <FeedGlyph name="video" color={t.text} size={18} />
+                </Pressable>
+                {selectedMedia && (
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Toggle location"
+                    disabled={isPublishing}
+                    onPress={() => {
+                      if (geoStatus === 'ready' || geoStatus === 'locating') {
+                        ++geoRevision.current;
+                        setArea(undefined);
+                        setGeoStatus('off');
+                      } else void locateAttachment();
+                    }}
+                    style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 2, borderBottomWidth: 3, borderColor: t.borderHi, backgroundColor: area ? t.invBg : t.surface }}
+                  >
+                    <FeedGlyph name="pin" color={area ? t.inv : t.text} size={18} />
+                  </Pressable>
+                )}
+                <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Tag outing"
                     disabled={isPublishing}
                     onPress={() => {
                       setComposerMode(composerMode === 'outing' ? 'post' : 'outing');
                       setSelectedOutingId(null);
                     }}
-                    style={{
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      paddingVertical: 14,
-                      borderBottomWidth: 1,
-                      borderColor: t.border,
-                    }}
+                    style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 2, borderBottomWidth: 3, borderColor: t.borderHi, backgroundColor: composerMode === 'outing' ? t.invBg : t.surface }}
                   >
-                    <Sans size={14} color={t.text}>
-                      {selectedOutingId
-                        ? visibleOutings.find(o => o.id === selectedOutingId)?.title || 'Tagged outing'
-                        : 'Tag an outing'}
-                    </Sans>
-                    <Sans size={13} color={t.textMute}>
-                      {composerMode === 'outing' ? 'Remove' : '＋'}
+                    <FeedGlyph name="calendar" color={composerMode === 'outing' ? t.inv : t.text} size={18} />
+                  </Pressable>
+              </View>
+
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                {composerMode !== 'outing' && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Choose activity"
+                    disabled={isPublishing}
+                    onPress={() => setShowFeedActivityPicker(true)}
+                    style={{ paddingHorizontal: 10, minHeight: 34, justifyContent: 'center', borderRadius: 8, borderWidth: 2, borderBottomWidth: 3, borderColor: t.borderHi, backgroundColor: t.surface, maxWidth: 110 }}
+                  >
+                    <Sans size={11} weight="700" color={t.text} numberOfLines={1}>
+                      {activityCatalog.find(a => a.id === selectedActivity)?.label || 'Activity'}
                     </Sans>
                   </Pressable>
-                  {composerMode === 'outing' &&
-                    !selectedOutingId &&
-                    (outingOptions.length ? (
-                      <FlatList
-                        horizontal
-                        data={outingOptions}
-                        keyExtractor={o => String(o.id)}
-                        showsHorizontalScrollIndicator={false}
-                        contentContainerStyle={{ gap: 8, paddingVertical: 10 }}
-                        renderItem={({ item: o }) => (
-                          <Pressable
-                            onPress={() => setSelectedOutingId(o.id)}
-                            style={{ width: 180, padding: 12, backgroundColor: t.surfaceHigh, borderRadius: 8 }}
-                          >
-                            <Syne size={13} style={{ color: t.text }} numberOfLines={1}>
-                              {o.title}
-                            </Syne>
-                            <Sans size={12} color={t.textMute}>
-                              {o.date} · {o.time}
-                            </Sans>
-                          </Pressable>
-                        )}
-                      />
-                    ) : (
-                      <Sans size={13} color={t.textMute}>
-                        No upcoming outings.
-                      </Sans>
-                    ))}
-                </View>
+                )}
+                <Sans size={11} weight="700" color={draft.length >= 480 ? t.danger : t.textMute}>
+                    {draft.length}/500
+                  </Sans>
               </View>
-            </ScrollView>
+            </View>
+
+            <AppDialog
+              inline
+              visible={discardPromptVisible}
+              title="Save draft?"
+              message="Keep your unsent post draft for later or discard it?"
+              onDismiss={() => setDiscardPromptVisible(false)}
+              buttons={[
+                { text: 'Keep draft', onPress: () => { setComposeVisible(false); setComposerError(''); } },
+                { text: 'Discard', style: 'destructive', onPress: () => { setComposeVisible(false); resetComposer(); } },
+                { text: 'Cancel', style: 'cancel' },
+              ]}
+            />
             <ActivityBubblePicker
               modal
               visible={showFeedActivityPicker}
@@ -922,7 +1018,8 @@ export function FeedScreen({ route, navigation }: any) {
               title="Choose activity"
             />
           </KeyboardAvoidingView>
-        </SafeAreaView>
+          </SafeAreaView>
+        </SafeAreaProvider>
       </Modal>
 
       <Modal visible={consentVisible} transparent animationType="none" onRequestClose={() => { if (!joining) setConsentVisible(false); }}>
@@ -989,7 +1086,7 @@ export function FeedScreen({ route, navigation }: any) {
                   onPress={() => {
                     const target = overflowTarget.post;
                     setOverflowTarget(null);
-                    Alert.alert('Delete post?', 'This cannot be undone.', [
+                    showAppAlert('Delete post?', 'This cannot be undone.', [
                       { text: 'Cancel', style: 'cancel' },
                       {
                         text: 'Delete',

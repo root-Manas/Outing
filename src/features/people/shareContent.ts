@@ -1,4 +1,5 @@
-import { Alert, Platform, Share } from 'react-native';
+import { Platform, Share } from 'react-native';
+import { showAppAlert } from '../../components/AppDialog.tsx';
 import { makeShareUrl, type ShareKind } from './shareTarget.ts';
 import { optedInRecommendationOwner, recordRecommendationShare } from '../outings/recommendationPreferences.ts';
 
@@ -13,6 +14,6 @@ export async function shareContent(kind: ShareKind, id?: string | number, captio
       void recordRecommendationShare(owner, kind, Number(id), platform).catch(() => {});
     }
   } catch (error) {
-    Alert.alert('Could not share', error instanceof Error ? error.message : 'Please try again.');
+    showAppAlert('Could not share', error instanceof Error ? error.message : 'Please try again.');
   }
 }

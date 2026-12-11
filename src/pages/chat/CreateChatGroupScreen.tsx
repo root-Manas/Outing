@@ -70,21 +70,21 @@ export function CreateChatGroupScreen({ navigation }: any) {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header back onBack={() => navigation.goBack()} title="Create Chat Group" />
 
-      <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border, gap: 8 }}>
+      <View style={{ padding: sp.lg, borderBottomWidth: 2, borderBottomColor: t.borderHi, gap: 8 }}>
         <TextInput
           value={name}
           onChangeText={setName}
           placeholder="Group name (optional)"
           placeholderTextColor={t.textDim}
           maxLength={60}
-          style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium' }}
+          style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.borderHi, borderRadius: 12, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium' }}
         />
         <TextInput
           value={query}
           onChangeText={setQuery}
           placeholder="Search members..."
           placeholderTextColor={t.textDim}
-          style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium' }}
+          style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.borderHi, borderRadius: 12, padding: sp.md, color: t.text, fontFamily: 'DMSans_500Medium' }}
         />
         <Sans size={11} color={t.textDim} style={{ textTransform: 'uppercase', letterSpacing: 1 }}>
           Members selected: {validSelected.length}
@@ -110,31 +110,33 @@ export function CreateChatGroupScreen({ navigation }: any) {
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                backgroundColor: chosen ? t.surfaceHigh : t.surface,
+                backgroundColor: chosen ? t.invBg : t.surface,
                 borderWidth: 2,
-                borderColor: chosen ? t.text : t.border,
+                borderBottomWidth: 3.5,
+                borderColor: t.borderHi,
+                borderRadius: 12,
                 paddingHorizontal: sp.md,
                 paddingVertical: 12,
                 marginBottom: 8,
               }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <View style={{ width: 34, height: 34, borderWidth: 2, borderColor: t.border, alignItems: 'center', justifyContent: 'center', backgroundColor: t.bg }}>
+                <View style={{ width: 34, height: 34, borderRadius: 8, borderWidth: 2, borderColor: chosen ? t.inv : t.borderHi, alignItems: 'center', justifyContent: 'center', backgroundColor: t.surface }}>
                   <Syne size={11} style={{ color: t.text }}>{person.name.slice(0, 2).toUpperCase()}</Syne>
                 </View>
                 <View>
-                  <Syne size={13} style={{ color: t.text, marginBottom: 2 }}>{person.name}</Syne>
-                  <Sans size={11} color={t.textDim}>{person.activities.slice(0, 2).join(' · ') || 'No activities set'}</Sans>
+                  <Syne size={13} style={{ color: chosen ? t.inv : t.text, marginBottom: 2 }}>{person.name}</Syne>
+                  <Sans size={11} color={chosen ? t.inv : t.textMute}>{person.activities.slice(0, 2).join(' · ') || 'No activities set'}</Sans>
                 </View>
               </View>
-              <Sans size={11} weight="700" color={chosen ? t.text : t.textDim}>{chosen ? 'Added' : 'Add'}</Sans>
+              <Sans size={11} weight="700" color={chosen ? t.inv : t.text}>{chosen ? 'Added' : 'Add'}</Sans>
             </Pressable>
           );
         })}
       </ScrollView>
 
-      <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: sp.lg, borderTopWidth: 2, borderTopColor: t.border, backgroundColor: t.bg }}>
-        <NeoBtn full onPress={create} disabled={validSelected.length < 1 || isCreating}>
+      <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: sp.lg, borderTopWidth: 2, borderTopColor: t.borderHi, backgroundColor: t.bg }}>
+        <NeoBtn full invert onPress={create} disabled={validSelected.length < 1 || isCreating}>
           {isCreating ? 'Creating…' : 'Create Chat Group →'}
         </NeoBtn>
       </View>

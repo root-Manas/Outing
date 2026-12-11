@@ -120,6 +120,48 @@ async function reverseGeocode(latitude: number, longitude: number): Promise<stri
   }
 }
 
+const placeCache = new Map<string, string>();
+
+export async function reverseGeocodePlace(latitude: number, longitude: number): Promise<string> {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return '';
+  const key = `${latitude.toFixed(4)},${longitude.toFixed(4)}`;
+  const hit = placeCache.get(key);
+  if (hit) return hit;
+
+  const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(latitude))}&lon=${encodeURIComponent(String(longitude))}&zoom=16&addressdetails=1`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json', 'User-Agent': 'Outing-App/1.0 (https://outing.app)' },
+    });
+    if (!response.ok) return '';
+    const json = await response.json();
+    const address = json?.address || {};
+    const primary =
+      address.amenity ||
+      address.leisure ||
+      address.park ||
+      address.tourism ||
+      address.building ||
+      address.road ||
+      address.neighbourhood ||
+      address.suburb ||
+      address.quarter ||
+      '';
+    const city = address.city || address.town || address.village || address.state_district || address.state || '';
+    const parts = [primary, city].filter((p: string, i: number, arr: string[]) => !!p && arr.indexOf(p) === i);
+    const label = parts.join(', ') || (typeof json?.name === 'string' ? json.name : '') || '';
+    if (label) placeCache.set(key, label);
+    return label;
+  } catch {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 
 export async function getResolvedCurrentLocation(fallbackCity?: string, onCoordinates?: (fix: Coordinates) => void): Promise<ResolvedLocation> {
   const cached = getCachedLocation();

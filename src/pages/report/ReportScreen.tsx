@@ -54,15 +54,15 @@ export function ReportScreen({ route, navigation }: any) {
           {['Safety concern','Spam or scam','Inappropriate content','Other'].map(item =>
             <Pressable key={item} accessibilityRole="radio" accessibilityState={{ checked: category === item }}
               disabled={busy} onPress={() => setCategory(item)}
-              style={{ padding: 12, borderWidth: 1, borderRadius: 12, borderColor: category === item ? t.accent : t.border }}>
-              <Sans color={t.text}>{item}</Sans>
+              style={{ padding: 12, borderWidth: 2, borderBottomWidth: 3.5, borderRadius: 10, backgroundColor: category === item ? t.invBg : t.surface, borderColor: t.borderHi }}>
+              <Sans weight="700" color={category === item ? t.inv : t.text}>{item}</Sans>
             </Pressable>)}
         </View>}
         <Sans weight="700" color={t.text}>{issue ? 'What went wrong?' : 'Details'}</Sans>
         <TextInput accessibilityLabel="Report details" multiline editable={!busy} maxLength={2000} value={details}
           onChangeText={setDetails} placeholder={issue || category === 'Other' ? 'Describe what happened' : 'Additional context (optional)'}
-          placeholderTextColor={t.textDim} style={{ minHeight: 112, textAlignVertical: 'top', borderWidth: 1,
-            borderColor: t.border, borderRadius: 12, color: t.text, padding: 12 }} />
+          placeholderTextColor={t.textDim} style={{ minHeight: 112, textAlignVertical: 'top', borderWidth: 2,
+            borderColor: t.borderHi, borderRadius: 12, backgroundColor: t.surface, color: t.text, padding: 12 }} />
         {!!error && <Sans color={t.danger}>{error}</Sans>}
         <NeoBtn disabled={busy || !valid} onPress={submit}>{busy ? 'Sending…' : 'Send report'}</NeoBtn>
       </>}

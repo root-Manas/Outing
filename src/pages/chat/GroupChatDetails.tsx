@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Image, Modal, NativeModules, Pressable, ScrollView, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { launchImageLibrary, type Asset } from 'react-native-image-picker';
+import { useNavigation } from '@react-navigation/native';
 import { ChatAvatar } from '../../components/chat/ChatComponents.tsx';
 import { Header } from '../../components/Header.tsx';
 import { Sans, Syne } from '../../components/Wordmark.tsx';
@@ -13,6 +14,7 @@ import { useTheme } from '../../theme/ThemeContext.tsx';
 
 export function GroupChatDetails({ group, onClose }: { group: ChatGroupThread; onClose: () => void }) {
   const { t } = useTheme();
+  const navigation = useNavigation<any>();
   const account = useAppStore(state => state.session?.user?.id);
   const currentUserId = useAppStore(state => state.currentUserId);
   const [editing, setEditing] = useState(false);
@@ -30,6 +32,15 @@ export function GroupChatDetails({ group, onClose }: { group: ChatGroupThread; o
   const conversationId = group.backendConversationId;
   const isOwner = !!account && account === group.hostUid && !!conversationId;
   const host = group.hostUid === account ? currentUserId : group.hostUid ? stableUserIdFromUuid(group.hostUid) : undefined;
+  const memberUidByNum = new Map<number, string>();
+  for (const uid of group.memberUserUids || []) {
+    memberUidByNum.set(stableUserIdFromUuid(uid), uid);
+  }
+  const openMemberProfile = (memberId: number) => {
+    const uid = memberId === currentUserId ? account : memberUidByNum.get(memberId);
+    onClose();
+    navigation.navigate('UserDetails', uid ? { userUid: uid } : { userId: memberId });
+  };
   const initials = toInitials(group.name);
   const fieldStyle = { borderRadius: 14, backgroundColor: t.surfaceHigh, padding: 14, color: t.text };
   const close = () => {
@@ -83,8 +94,9 @@ export function GroupChatDetails({ group, onClose }: { group: ChatGroupThread; o
     finally { saving.current = false; setBusy(false); }
   };
   return (
-    <Modal visible animationType="none" onRequestClose={close}>
-      <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
+    <Modal visible presentationStyle="fullScreen" statusBarTranslucent navigationBarTranslucent animationType="none" onRequestClose={close}>
+      <SafeAreaProvider style={{ backgroundColor: t.bg }}>
+        <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: t.bg }}>
         <Header title={editing ? 'Edit group' : 'Group details'} back onBack={close} showNotification={false}
           right={isOwner && <Pressable accessibilityRole="button" accessibilityLabel={editing ? 'Save changes' : 'Edit group'}
             disabled={editing && (!name.trim() || busy)}
@@ -108,17 +120,54 @@ export function GroupChatDetails({ group, onClose }: { group: ChatGroupThread; o
           </> : <>
             {group.description ? <Sans color={t.textSub}>{group.description}</Sans> : null}
             <Syne size={17} style={{ color: t.text }}>Members ({group.memberIds.length})</Syne>
-            {group.memberIds.map(id => (
-              <View key={id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 }}>
-                <ChatAvatar initials={(group.memberNames?.[id] || 'M').slice(0, 1).toUpperCase()} size={36} t={t} />
-                <Sans style={{ flex: 1 }}>{id === currentUserId ? 'You' : group.memberNames?.[id] || 'Member'}</Sans>
-                {id === host && <Sans size={12} color={t.textMute}>Owner</Sans>}
-              </View>
-            ))}
+            {group.memberIds.map(id => {
+              const memberName = id === currentUserId ? 'You' : group.memberNames?.[id] || 'Member';
+              return (
+                <Pressable
+                  key={id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`View ${memberName} profile`}
+                  onPress={() => openMemberProfile(id)}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 12,
+                    minHeight: 54,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    borderRadius: 12,
+                    borderWidth: 2,
+                    borderBottomWidth: 3.5,
+                    borderColor: t.borderHi,
+                    backgroundColor: t.surface,
+                  }}
+                >
+                  <ChatAvatar initials={(group.memberNames?.[id] || 'M').slice(0, 1).toUpperCase()} size={36} t={t} />
+                  <View style={{ flex: 1 }}>
+                    <Sans weight="700" color={t.text}>{memberName}</Sans>
+                    {id === host ? <Sans size={11} color={t.textMute}>Owner</Sans> : null}
+                  </View>
+                  <View
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 8,
+                      borderWidth: 2,
+                      borderBottomWidth: 3,
+                      borderColor: t.borderHi,
+                      backgroundColor: t.invBg,
+                    }}
+                  >
+                    <Sans size={11} weight="700" color={t.inv}>Profile</Sans>
+                  </View>
+                </Pressable>
+              );
+            })}
           </>}
           {notice ? <Sans color={t.danger}>{notice}</Sans> : null}
         </ScrollView>
-      </SafeAreaView>
+        </SafeAreaView>
+      </SafeAreaProvider>
     </Modal>
   );
 }

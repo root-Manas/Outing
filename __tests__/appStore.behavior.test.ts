@@ -812,8 +812,8 @@ describe('feed RPC outcomes and Saved-only mutations', () => {
   it('reports feed RPC failures and successful empty refreshes', async () => {
     const rpc = supabase.rpc as jest.Mock;
     rpc.mockResolvedValueOnce({error: {message: 'offline'}}).mockResolvedValueOnce({data: [], error: null});
-    await expect(useAppStore.getState().fetchFeed(undefined, undefined, {force: true})).resolves.toBe(false);
-    await expect(useAppStore.getState().fetchFeed(undefined, undefined, {force: true})).resolves.toBe(true);
+    await expect(useAppStore.getState().fetchFeed(undefined, undefined, {force: true})).resolves.toBe('failed');
+    await expect(useAppStore.getState().fetchFeed(undefined, undefined, {force: true})).resolves.toBe('loaded');
     expect(rpc).toHaveBeenLastCalledWith('get_feed_v1', expect.objectContaining({p_user_id: owner}));
   });
 
@@ -829,7 +829,7 @@ describe('feed RPC outcomes and Saved-only mutations', () => {
     expect(rpc).toHaveBeenCalledTimes(1);
     const refreshed = fetchFeed(lat, lng, {force: true});
     expect(rpc).toHaveBeenCalledTimes(2);
-    await expect(refreshed).resolves.toBe(true);
+    await expect(refreshed).resolves.toBe('loaded');
     expect(rpc).toHaveBeenLastCalledWith('get_feed_v1', expect.objectContaining({p_lat: lat, p_lng: lng}));
     finishOld({data: [{id: 8, text: 'Stale'}], error: null});
     await Promise.all([old, shared]);
@@ -846,9 +846,9 @@ describe('feed RPC outcomes and Saved-only mutations', () => {
     useAppStore.setState({session: {user: {id: 'new-owner'}} as any});
     const next = fetchFeed(1, 2);
     expect(rpc).toHaveBeenLastCalledWith('get_feed_v1', expect.objectContaining({p_user_id: 'new-owner'}));
-    await expect(next).resolves.toBe(true);
+    await expect(next).resolves.toBe('loaded');
     finishOld({data: [{id: 8}], error: null});
-    await expect(old).resolves.toBe(false);
+    await expect(old).resolves.toBe('superseded');
     expect(useAppStore.getState().posts.map(item => item.id)).toEqual([12]);
   });
 

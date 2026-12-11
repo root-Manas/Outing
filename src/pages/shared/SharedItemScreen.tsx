@@ -6,7 +6,7 @@ import { NeoBtn } from '../../components/NeoBtn.tsx';
 import { Sans } from '../../components/Wordmark.tsx';
 import { supabase } from '../../lib/supabaseClient.ts';
 import { useTheme } from '../../theme/ThemeContext.tsx';
-import { mapAttendanceStatus, localOutingSchedule, normalizeMediaUrl, parseOutingDescription, stableUserIdFromUuid, useAppStore,
+import { getRememberedOutingCover, mapAttendanceStatus, localOutingSchedule, normalizeMediaUrl, parseOutingDescription, rememberOutingCover, stableUserIdFromUuid, useAppStore,
   type Group, type Outing, type Post } from '../../store/appStore.ts';
 
 function replaceItem<T extends { id: number }>(items: T[], item: T) {
@@ -15,7 +15,7 @@ function replaceItem<T extends { id: number }>(items: T[], item: T) {
 
 export function SharedItemScreen({ route, navigation }: any) {
   const { t } = useTheme();
-  const { kind, id, fromNotification } = route.params;
+  const { kind, id, fromNotification, coverUrl: routeCoverUrl } = route.params;
   const uid = useAppStore(state => state.session?.user.id);
   const [status, setStatus] = useState<'loading' | 'missing' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -45,9 +45,15 @@ export function SharedItemScreen({ route, navigation }: any) {
         const member = useAppStore.getState().currentUserId;
         const attendance = membership.data ? mapAttendanceStatus(membership.data.status) : null;
         const description = parseOutingDescription(data.description);
+        if (routeCoverUrl) rememberOutingCover(id, routeCoverUrl);
+        const resolvedCoverUrl = normalizeMediaUrl(data.cover_url || data.coverUrl || routeCoverUrl)
+          || useAppStore.getState().outings.find(item => item.id === id)?.coverUrl
+          || getRememberedOutingCover(id)
+          || undefined;
         const event: Outing = { id, title: data.title, activity: data.activity_id, group: data.group_name || 'Group',
           groupId: data.group_id, host: data.host_name, hostUserId: data.host_id, createdBy: stableUserIdFromUuid(data.host_id),
           ...localOutingSchedule(data.start_time), location: data.location_name || description.location || 'TBD',
+          coverUrl: resolvedCoverUrl,
           attendees: data.attendance_count, max: data.max_attendees, visibility: data.is_private ? 'private' : 'public',
           joinMode: data.join_mode, invitedUserIds: attendance === 'invited' ? [member] : [],
           outingDetails: description.details };
@@ -73,7 +79,7 @@ export function SharedItemScreen({ route, navigation }: any) {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header back onBack={() => navigation.goBack()} title="Shared link" showNotification={false} />
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 16 }}>
-        {status === 'loading' ? <LoadingPlaceholder label="Loading shared item" /> : (
+        {status === 'loading' ? <LoadingPlaceholder variant="feed" label="Loading shared item" /> : (
           <Sans color={t.text}>{status === 'missing' ? 'This item is unavailable to your account.' : 'Could not load this link.'}</Sans>
         )}
         {status === 'error' ? <NeoBtn onPress={() => setAttempt(value => value + 1)}>Retry</NeoBtn> : null}
