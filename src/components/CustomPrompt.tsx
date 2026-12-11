@@ -39,32 +39,33 @@ export function CustomPrompt({
         <Pressable style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }} onPress={onClose || onSecondary} />
 
         <View style={{
-          backgroundColor: t.bg,
+          backgroundColor: t.surface,
           width: '100%',
-          borderWidth: 2, borderColor: t.border,
-          shadowColor: t.shadow, shadowOffset: { width: 4, height: 4 }, shadowOpacity: 1, shadowRadius: 0, elevation: 5,
+          borderRadius: 16,
+          borderWidth: 2,
+          borderBottomWidth: 5,
+          borderColor: t.borderHi,
+          overflow: 'hidden',
         }}>
-          <View style={{ height: 4, backgroundColor: t.text, width: '100%' }} />
-
           <View style={{ padding: sp.lg }}>
             <Syne size={20} style={{ color: t.text, marginBottom: sp.sm }}>{title}</Syne>
-            <Sans size={14} color={t.textDim} style={{ lineHeight: 20 }}>{message}</Sans>
+            <Sans size={14} color={t.textSub} style={{ lineHeight: 20 }}>{message}</Sans>
           </View>
 
-          <View style={{ flexDirection: 'row', borderTopWidth: 2, borderTopColor: t.border }}>
+          <View style={{ flexDirection: 'row', borderTopWidth: 2, borderTopColor: t.borderHi }}>
             {secondaryAction && (
               <Pressable
                 onPress={onSecondary}
-                style={{ flex: 1, paddingVertical: 16, alignItems: 'center', borderRightWidth: 2, borderRightColor: t.border, backgroundColor: t.surface }}
+                style={{ flex: 1, paddingVertical: 15, alignItems: 'center', borderRightWidth: 2, borderRightColor: t.borderHi, backgroundColor: t.surface }}
               >
-                <Sans size={14} weight="700" color={t.textMute}>{secondaryAction}</Sans>
+                <Sans size={14} weight="700" color={t.text}>{secondaryAction}</Sans>
               </Pressable>
             )}
             <Pressable
               onPress={onPrimary}
-              style={{ flex: 1, paddingVertical: 16, alignItems: 'center', backgroundColor: t.text }}
+              style={{ flex: 1, paddingVertical: 15, alignItems: 'center', backgroundColor: t.invBg }}
             >
-              <Sans size={14} weight="700" color={t.bg}>{primaryAction}</Sans>
+              <Sans size={14} weight="700" color={t.inv}>{primaryAction}</Sans>
             </Pressable>
           </View>
         </View>

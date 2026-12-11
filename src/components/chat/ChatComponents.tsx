@@ -91,8 +91,15 @@ export const ThreadRow = React.memo(function ThreadRow({ name, avatar, preview, 
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
-        paddingHorizontal: 16,
-        paddingVertical: 14,
+        marginHorizontal: 16,
+        marginBottom: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        borderRadius: 14,
+        borderWidth: 2,
+        borderBottomWidth: 4,
+        borderColor: t.borderHi,
+        backgroundColor: t.surface,
       }}
     >
       <ChatAvatar initials={avatar} photoId={photoId} conversationId={conversationId} size={52} online={online} t={t} />
@@ -104,11 +111,11 @@ export const ThreadRow = React.memo(function ThreadRow({ name, avatar, preview, 
           {muted ? <Text style={{ fontSize: 10 }}>🔕</Text> : null}
           <Sans size={11} color={unreadCount > 0 ? t.text : t.textDim}>{time}</Sans>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Sans
             size={13}
             weight={unreadCount > 0 ? '600' : '400'}
-            color={unreadCount > 0 ? t.text : t.textDim}
+            color={unreadCount > 0 ? t.text : t.textMute}
             numberOfLines={1}
             style={{ flex: 1 }}
           >
@@ -117,21 +124,41 @@ export const ThreadRow = React.memo(function ThreadRow({ name, avatar, preview, 
           {unreadCount > 0 ? (
             <View
               style={{
-                backgroundColor: t.text,
+                backgroundColor: t.invBg,
                 borderRadius: 999,
                 minWidth: 20,
                 height: 20,
                 alignItems: 'center',
                 justifyContent: 'center',
                 paddingHorizontal: 6,
-                marginLeft: 8,
               }}
             >
-              <Sans size={10} weight="700" color={t.bg}>{unreadCount}</Sans>
+              <Sans size={10} weight="700" color={t.inv}>{unreadCount}</Sans>
             </View>
           ) : null}
         </View>
       </View>
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${unreadCount > 0 ? 'Reply to' : 'Open'} ${name}`}
+        onPress={onPress}
+        style={{
+          minHeight: 34,
+          paddingHorizontal: 12,
+          borderRadius: 8,
+          borderWidth: 2,
+          borderBottomWidth: 3.5,
+          borderColor: t.borderHi,
+          backgroundColor: unreadCount > 0 ? t.invBg : t.surface,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Sans size={11} weight="700" color={unreadCount > 0 ? t.inv : t.text}>
+          {unreadCount > 0 ? 'Reply' : 'Open'}
+        </Sans>
+      </Pressable>
     </Pressable>
   );
 });

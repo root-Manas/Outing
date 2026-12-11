@@ -39,7 +39,7 @@ import { FeedGlyph } from './FeedGlyph.tsx';
 import { PlaceLink } from '../PlaceLink.tsx';
 import { Sans, Syne } from '../Wordmark.tsx';
 
-export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }: { owner: string; onOverlayChange?: (open: boolean) => void; openPicker?: boolean; onPickerOpened?: () => void }) {
+export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened, refreshKey }: { owner: string; onOverlayChange?: (open: boolean) => void; openPicker?: boolean; onPickerOpened?: () => void; refreshKey?: number }) {
   const { t } = useTheme();
   const focused = useIsFocused();
   const [stories, setStories] = useState<Story[]>([]);
@@ -210,6 +210,9 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
       locking.current = false;
     }
   }, []);
+  useEffect(() => {
+    if (refreshKey) void reload();
+  }, [refreshKey, reload]);
   useEffect(() => {
     if (openPicker) {
       onPickerOpened?.();
@@ -439,9 +442,9 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
                   accessibilityRole="button"
                   onPress={() => setEditingPhoto(v => !v)}
                   disabled={busy || cropMode}
-                  style={styles.action}
+                  style={[styles.action, { borderRadius: 8, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, backgroundColor: t.surface, paddingHorizontal: 12 }]}
                 >
-                  <Sans size={14} color={t.text}>
+                  <Sans size={13} weight="700" color={t.text}>
                     {editingPhoto ? 'Done editing' : 'Edit'}
                   </Sans>
                 </Pressable>
@@ -450,9 +453,9 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
                 accessibilityRole="button"
                 onPress={close}
                 disabled={busy}
-                style={styles.action}
+                style={[styles.action, { borderRadius: 8, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, backgroundColor: t.surface, paddingHorizontal: 12 }]}
               >
-                <Sans size={14} color={t.text}>
+                <Sans size={13} weight="700" color={t.text}>
                   Close
                 </Sans>
               </Pressable>
@@ -660,9 +663,9 @@ export function StoryRail({ owner, onOverlayChange, openPicker, onPickerOpened }
                     accessibilityRole="button"
                     onPress={() => void save()}
                     disabled={busy || editorBusy || cropMode}
-                    style={[styles.action, { backgroundColor: t.invBg }]}
+                    style={[styles.action, { backgroundColor: t.invBg, borderRadius: 8, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, paddingHorizontal: 14 }]}
                   >
-                    <Sans size={14} color={t.inv}>
+                    <Sans size={13} weight="700" color={t.inv}>
                       {busy
                         ? percent === null
                           ? 'Preparing…'

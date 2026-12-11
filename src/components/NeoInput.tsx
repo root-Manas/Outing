@@ -37,7 +37,9 @@ export function NeoInput({
         {
           backgroundColor: t.surface,
           borderWidth: 2,
-          borderColor: focused ? t.text : t.border,
+          borderColor: focused ? t.borderHi : t.border,
+          borderRadius: 12,
+          overflow: 'hidden',
           flexDirection: 'row',
           alignItems: 'stretch',
         },

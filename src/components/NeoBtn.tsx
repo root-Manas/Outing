@@ -20,7 +20,7 @@ export function NeoBtn({ children, onPress, disabled, invert, small, full, dange
 
   const bg  = danger ? t.danger : invert ? t.invBg  : t.surface;
   const fg  = danger ? t.inv    : invert ? t.inv    : t.text;
-  const bdr = danger ? t.danger : invert ? t.inv    : t.border;
+  const bdr = danger ? t.danger : t.borderHi;
 
   return (
     <Pressable
@@ -31,26 +31,18 @@ export function NeoBtn({ children, onPress, disabled, invert, small, full, dange
         {
           backgroundColor: bg,
           borderWidth: 2,
+          borderBottomWidth: pressed || danger ? 2 : small ? 3.5 : 4,
           borderColor: bdr,
-          borderRadius: 0,
-          paddingVertical: small ? 9 : 15,
+          borderRadius: 8,
+          paddingVertical: small ? 9 : 14,
           paddingHorizontal: small ? 16 : 24,
-          opacity: disabled ? 0.3 : 1,
+          opacity: disabled ? 0.35 : 1,
           width: full ? '100%' : undefined,
           alignSelf: full ? 'stretch' : 'flex-start',
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'center',
           gap: 8,
-          ...(pressed || danger
-            ? {}
-            : {
-                shadowColor: invert ? t.bg : t.shadow,
-                shadowOffset: { width: small ? 2 : 4, height: small ? 2 : 4 },
-                shadowOpacity: 1,
-                shadowRadius: 0,
-                elevation: small ? 2 : 4,
-              }),
         },
         style,
       ]}

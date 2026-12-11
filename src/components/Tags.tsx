@@ -16,11 +16,12 @@ export function ActTag({ id }: { id: string }) {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 4,
-        backgroundColor: t.surfaceHigh,
-        borderWidth: 1,
-        borderColor: t.border,
-        paddingHorizontal: 6,
-        paddingVertical: 3,
+        backgroundColor: t.surface,
+        borderWidth: 2,
+        borderColor: t.borderHi,
+        borderRadius: 6,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
       }}
     >
       <Sans size={10}>{activity?.emoji || '•'}</Sans>
@@ -38,11 +39,12 @@ export function SkillTag({ level }: { level: string }) {
   return (
     <View
       style={{
-        backgroundColor: t.surfaceHigh,
-        borderWidth: 1,
-        borderColor: t.border,
-        paddingHorizontal: 6,
-        paddingVertical: 3,
+        backgroundColor: t.surface,
+        borderWidth: 2,
+        borderColor: t.borderHi,
+        borderRadius: 6,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
       }}
     >
       <Sans size={10} weight="700" color={t.textSub}>
