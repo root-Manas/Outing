@@ -1,8 +1,10 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useTheme } from '../theme/ThemeContext.tsx';
 
 export type ShimmerVariant = 'outing' | 'feed' | 'profile' | 'list' | 'settings' | 'inline';
+
+const ShimmerBox = Animated?.View ?? View;
 
 export function LoadingPlaceholder({
   label = 'Loading',
@@ -16,9 +18,10 @@ export function LoadingPlaceholder({
   style?: StyleProp<ViewStyle>;
 }) {
   const { t } = useTheme();
-  const pulse = useRef(new Animated.Value(0.35)).current;
+  const pulse = useRef(Animated?.Value ? new Animated.Value(0.35) : 0.5).current;
 
   useEffect(() => {
+    if (!Animated?.loop || !Animated?.sequence || !Animated?.timing || typeof pulse === 'number') return;
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, { toValue: 0.85, duration: 700, useNativeDriver: true }),
@@ -38,8 +41,8 @@ export function LoadingPlaceholder({
         accessibilityState={{ busy: true }}
         style={[styles.compactWrap, style]}
       >
-        <Animated.View style={[styles.compactLineWide, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
-        <Animated.View style={[styles.compactLineShort, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+        <ShimmerBox style={[styles.compactLineWide, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
+        <ShimmerBox style={[styles.compactLineShort, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
       </View>
     );
   }
@@ -53,7 +56,7 @@ export function LoadingPlaceholder({
         accessibilityState={{ busy: true }}
         style={[styles.settingsWrap, style]}
       >
-        <Animated.View style={[styles.sectionEyebrow, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+        <ShimmerBox style={[styles.sectionEyebrow, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
         <View style={[styles.settingsCard, { backgroundColor: t.surface, borderColor: t.borderHi }]}>
           {[0, 1, 2, 3].map(idx => (
             <View
@@ -64,10 +67,10 @@ export function LoadingPlaceholder({
               ]}
             >
               <View style={styles.listText}>
-                <Animated.View style={[styles.barTitle, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
-                <Animated.View style={[styles.barSub, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+                <ShimmerBox style={[styles.barTitle, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+                <ShimmerBox style={[styles.barSub, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
               </View>
-              <Animated.View style={[styles.togglePill, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
+              <ShimmerBox style={[styles.togglePill, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
             </View>
           ))}
         </View>
@@ -86,13 +89,13 @@ export function LoadingPlaceholder({
       >
         {[0, 1, 2, 3].map(idx => (
           <View key={idx} style={[styles.listRow, { backgroundColor: t.surface, borderColor: t.borderHi }]}>
-            <Animated.View style={[styles.searchBadge, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
+            <ShimmerBox style={[styles.searchBadge, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
             <View style={styles.listText}>
-              <Animated.View style={[styles.listTitle, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
-              <Animated.View style={[styles.listSub, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
-              <Animated.View style={[styles.listVenue, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+              <ShimmerBox style={[styles.listTitle, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+              <ShimmerBox style={[styles.listSub, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+              <ShimmerBox style={[styles.listVenue, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
             </View>
-            <Animated.View style={[styles.ctaPill, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
+            <ShimmerBox style={[styles.ctaPill, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
           </View>
         ))}
       </View>
@@ -110,28 +113,28 @@ export function LoadingPlaceholder({
       >
         <View style={styles.profileIdentity}>
           <View style={styles.profileHead}>
-            <Animated.View style={[styles.profileAvatar, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
+            <ShimmerBox style={[styles.profileAvatar, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
             <View style={styles.profileNames}>
-              <Animated.View style={[styles.profileNameBar, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
-              <Animated.View style={[styles.barSub, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
-              <Animated.View style={[styles.profileStatsBar, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+              <ShimmerBox style={[styles.profileNameBar, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+              <ShimmerBox style={[styles.barSub, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+              <ShimmerBox style={[styles.profileStatsBar, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
             </View>
           </View>
           <View style={styles.profileTags}>
-            <Animated.View style={[styles.tagPill, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
-            <Animated.View style={[styles.tagPillWide, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
-            <Animated.View style={[styles.tagPill, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
+            <ShimmerBox style={[styles.tagPill, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
+            <ShimmerBox style={[styles.tagPillWide, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
+            <ShimmerBox style={[styles.tagPill, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
           </View>
         </View>
         <View style={[styles.xpCard, { backgroundColor: t.surface, borderColor: t.borderHi }]}>
           <View style={styles.cardTop}>
-            <Animated.View style={[styles.barShort, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
-            <Animated.View style={[styles.barShort, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+            <ShimmerBox style={[styles.barShort, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+            <ShimmerBox style={[styles.barShort, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
           </View>
-          <Animated.View style={[styles.xpBar, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+          <ShimmerBox style={[styles.xpBar, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
           <View style={styles.xpStatsGrid}>
             {[0, 1, 2, 3].map(idx => (
-              <Animated.View key={idx} style={[styles.xpStatCell, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
+              <ShimmerBox key={idx} style={[styles.xpStatCell, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
             ))}
           </View>
         </View>
@@ -151,18 +154,18 @@ export function LoadingPlaceholder({
         {[0, 1].map(idx => (
           <View key={idx} style={[styles.feedCard, { backgroundColor: t.surface, borderColor: t.borderHi }]}>
             <View style={styles.feedHeader}>
-              <Animated.View style={[styles.feedAvatar, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
+              <ShimmerBox style={[styles.feedAvatar, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
               <View style={styles.listText}>
-                <Animated.View style={[styles.feedAuthorBar, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
-                <Animated.View style={[styles.barSub, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+                <ShimmerBox style={[styles.feedAuthorBar, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+                <ShimmerBox style={[styles.barSub, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
               </View>
             </View>
-            <Animated.View style={[styles.feedMedia, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+            <ShimmerBox style={[styles.feedMedia, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
             <View style={styles.feedActions}>
-              <Animated.View style={[styles.actionPill, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
-              <Animated.View style={[styles.actionPill, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+              <ShimmerBox style={[styles.actionPill, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+              <ShimmerBox style={[styles.actionPill, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
               <View style={{ flex: 1 }} />
-              <Animated.View style={[styles.savePill, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+              <ShimmerBox style={[styles.savePill, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
             </View>
           </View>
         ))}
@@ -182,28 +185,28 @@ export function LoadingPlaceholder({
         <View key={idx} style={[styles.outingCard, { backgroundColor: t.surface, borderColor: t.borderHi }]}>
           <View style={styles.outingTopRow}>
             <View style={styles.outingBadgesLeft}>
-              <Animated.View style={[styles.dateChip, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
-              <Animated.View style={[styles.timeChip, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
+              <ShimmerBox style={[styles.dateChip, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+              <ShimmerBox style={[styles.timeChip, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
             </View>
-            <Animated.View style={[styles.activityChip, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
+            <ShimmerBox style={[styles.activityChip, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
           </View>
           <View style={styles.outingBody}>
-            <Animated.View style={[styles.outingTitleBar, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
-            <Animated.View style={[styles.outingHostBar, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+            <ShimmerBox style={[styles.outingTitleBar, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+            <ShimmerBox style={[styles.outingHostBar, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
             <View style={[styles.venueBox, { backgroundColor: t.surface, borderColor: t.borderHi }]}>
               <View style={styles.venueTextCol}>
-                <Animated.View style={[styles.venueEyebrow, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
-                <Animated.View style={[styles.venueLine, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
-                <Animated.View style={[styles.venueSub, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+                <ShimmerBox style={[styles.venueEyebrow, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+                <ShimmerBox style={[styles.venueLine, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+                <ShimmerBox style={[styles.venueSub, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
               </View>
-              <Animated.View style={[styles.spotsChip, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+              <ShimmerBox style={[styles.spotsChip, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
             </View>
           </View>
           <View style={[styles.outingFooter, { borderTopColor: t.borderHi, backgroundColor: t.surface }]}>
-            <Animated.View style={[styles.barShort, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
+            <ShimmerBox style={[styles.barShort, { backgroundColor: t.surfaceHigh, opacity: pulse }]} />
             <View style={styles.outingFooterBtns}>
-              <Animated.View style={[styles.shareBtnBox, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
-              <Animated.View style={[styles.joinBtnBox, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
+              <ShimmerBox style={[styles.shareBtnBox, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
+              <ShimmerBox style={[styles.joinBtnBox, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi, opacity: pulse }]} />
             </View>
           </View>
         </View>
@@ -212,7 +215,7 @@ export function LoadingPlaceholder({
   );
 }
 
-const styles = StyleSheet.create({
+const styles: Record<string, ViewStyle> = {
   compactWrap: { alignSelf: 'stretch', padding: 4, gap: 4 },
   compactLineWide: { height: 6, width: 28, borderRadius: 4, borderWidth: 1 },
   compactLineShort: { height: 5, width: 18, borderRadius: 3 },
@@ -353,4 +356,4 @@ const styles = StyleSheet.create({
   barTitle: { width: '68%', height: 17, borderRadius: 5 },
   barSub: { width: '44%', height: 12, borderRadius: 4 },
   barShort: { width: 64, height: 14, borderRadius: 4 },
-});
+};

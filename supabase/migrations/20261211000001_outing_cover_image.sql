@@ -1,6 +1,6 @@
 ALTER TABLE public.outings ADD COLUMN IF NOT EXISTS cover_url text;
 
-CREATE FUNCTION outing_access_private.set_outing_cover(p_outing bigint, p_cover_url text)
+CREATE OR REPLACE FUNCTION outing_access_private.set_outing_cover(p_outing bigint, p_cover_url text)
 RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
@@ -16,7 +16,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION public.set_outing_cover_v1(p_outing bigint, p_cover_url text)
+CREATE OR REPLACE FUNCTION public.set_outing_cover_v1(p_outing bigint, p_cover_url text)
 RETURNS void
 LANGUAGE sql SECURITY INVOKER SET search_path = '' AS $$
   SELECT outing_access_private.set_outing_cover(p_outing, p_cover_url);

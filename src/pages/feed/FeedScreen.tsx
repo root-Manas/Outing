@@ -23,6 +23,8 @@ import { PostPhotoEditor } from '../../components/feed/PostPhotoEditor.tsx';
 import { postAreaLabel, entirePhoto, photoFilterMatrix, type CropRegion, type PostPhotoFilter, type PostArea } from '../../features/media/postMedia.ts';
 import { readMediaArea } from '../../features/media/mediaArea.ts';
 import { Validation } from '../../lib/validation.ts';
+import { feedPreviewUrl } from '../../features/media/feedPreview.ts';
+import { checkTextSafetyLocal, moderateContent } from '../../features/moderation/contentModeration.ts';
 import { pickComposerMedia, type MediaSource } from '../../features/media/captureMedia.ts';
 import { MediaSourceOptions } from '../../components/MediaSourceOptions.tsx';
 import { ComposerMediaKind, ComposerMode, getComposerValidationError } from '../../features/feed/feedComposerValidation.ts';
@@ -283,6 +285,8 @@ export function FeedScreen({ route, navigation }: any) {
 
     const owner = session?.user?.id;
     if (!owner) { setComposerError('Sign in to publish.'); return; }
+    const preCheck = checkTextSafetyLocal(draft);
+    if (!preCheck.allowed) { setComposerError(preCheck.reason || 'Content blocked.'); return; }
     busy.current = true;
     setUploadPercent(null); setComposerError(''); setIsPublishing(true);
     try {
@@ -308,6 +312,19 @@ export function FeedScreen({ route, navigation }: any) {
           setComposerError(result.error || 'Could not upload this file. Try again.');
           return;
         }
+      }
+
+      const modCheck = await moderateContent({
+        text: draft.trim(),
+        imageUrl: selectedMedia?.kind === 'image'
+          ? uploadedUrl
+          : selectedMedia?.kind === 'video'
+            ? feedPreviewUrl(uploadedUrl, owner)
+            : undefined,
+      });
+      if (!modCheck.allowed) {
+        setComposerError(modCheck.reason || 'Content blocked by safety guidelines.');
+        return;
       }
 
       const nextPost: Post = {
@@ -354,6 +371,8 @@ export function FeedScreen({ route, navigation }: any) {
             : await new Promise<number>(resolve => Image.getSize(uri, (w, h) => resolve(h > 0 ? w / h : 1), () => resolve(1))))
         : 1;
       if (!isMountedRef.current) return;
+      const rawMime = (asset.type || '').toLowerCase();
+      const normalizedMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
       setSelectedMedia({
         uri,
         originalUri: uri,
@@ -361,7 +380,7 @@ export function FeedScreen({ route, navigation }: any) {
         kind,
         aspect,
         crop: entirePhoto,
-        mimeType: asset.type || (kind === 'image' ? 'image/jpeg' : 'video/mp4'),
+        mimeType: normalizedMime || (kind === 'image' ? 'image/jpeg' : 'video/mp4'),
         name: asset.fileName || (kind === 'image' ? 'photo.jpg' : 'video.mp4'),
       });
     } catch (cause) { setComposerError(cause instanceof Error && cause.message ? cause.message : 'Could not open this file. Choose another photo or video.'); }
@@ -406,6 +425,8 @@ export function FeedScreen({ route, navigation }: any) {
     const draftText = commentDraftsRef.current[postId] || '';
     const v = Validation.commentText(draftText);
     if (!v.isValid) { pushNotice(v.error!); return; }
+    const commentCheck = checkTextSafetyLocal(draftText);
+    if (!commentCheck.allowed) { pushNotice(commentCheck.reason || 'Comment blocked.'); return; }
     submittingReply.current = true;
     setIsSubmittingComment(true);
     try {
@@ -648,8 +669,8 @@ export function FeedScreen({ route, navigation }: any) {
             <View style={{ marginTop: 10, marginBottom: 4, padding: 12, borderRadius: 14, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, backgroundColor: t.surface, gap: 10 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <View style={{ width: 38, height: 38, borderRadius: 10, borderWidth: 2, borderColor: t.borderHi, backgroundColor: t.invBg, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
-                  {normalizeMediaUrl(profile.avatarUrl) ? (
-                    <Image source={{ uri: normalizeMediaUrl(profile.avatarUrl) }} style={{ width: '100%', height: '100%' }} />
+                  {(typeof normalizeMediaUrl === 'function' ? normalizeMediaUrl(profile.avatarUrl) : profile.avatarUrl) ? (
+                    <Image source={{ uri: typeof normalizeMediaUrl === 'function' ? normalizeMediaUrl(profile.avatarUrl) : profile.avatarUrl }} style={{ width: '100%', height: '100%' }} />
                   ) : (
                     <Syne size={13} style={{ color: t.inv }}>
                       {(profile.name || '').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || profile.initials || 'U'}
@@ -777,8 +798,8 @@ export function FeedScreen({ route, navigation }: any) {
               <View style={{ paddingHorizontal: 16, paddingTop: 14, gap: 12 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <View style={{ width: 40, height: 40, borderRadius: 10, borderWidth: 2, borderColor: t.borderHi, backgroundColor: t.invBg, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
-                    {normalizeMediaUrl(profile.avatarUrl) ? (
-                      <Image source={{ uri: normalizeMediaUrl(profile.avatarUrl) }} style={{ width: '100%', height: '100%' }} />
+                    {(typeof normalizeMediaUrl === 'function' ? normalizeMediaUrl(profile.avatarUrl) : profile.avatarUrl) ? (
+                      <Image source={{ uri: typeof normalizeMediaUrl === 'function' ? normalizeMediaUrl(profile.avatarUrl) : profile.avatarUrl }} style={{ width: '100%', height: '100%' }} />
                     ) : (
                       <Syne size={14} style={{ color: t.inv }}>
                         {(profile.name || '').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || profile.initials || 'U'}

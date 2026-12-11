@@ -52,6 +52,10 @@ export function MapPreviewCard({
   const needsResolve = !label || /^pinned location$/i.test(label.trim());
 
   useEffect(() => {
+    setTileErrors(0);
+  }, [latitude, longitude, zoom]);
+
+  useEffect(() => {
     setResolvedLabel('');
     if (!valid || !needsResolve) return;
     let active = true;
@@ -162,6 +166,20 @@ export function MapPreviewCard({
             <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: t.inv }} />
           </View>
           <View style={{ width: 4, height: 8, backgroundColor: t.invBg, marginTop: -2 }} />
+        </View>
+
+        <View
+          style={{
+            position: 'absolute',
+            left: 8,
+            bottom: 8,
+            paddingHorizontal: 6,
+            paddingVertical: 2,
+            borderRadius: 4,
+            backgroundColor: 'rgba(255,255,255,0.88)',
+          }}
+        >
+          <Sans size={9} weight="600" color="#000000">© OpenStreetMap</Sans>
         </View>
 
         <View

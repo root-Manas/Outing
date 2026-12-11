@@ -14,7 +14,9 @@ export function mapDiscoveryCard(row: DiscoveryRow, owner: string, member: numbe
     id: row.id, title: row.title, host: row.host_name || undefined, hostUserId: row.host_id,
     createdBy: row.host_id === owner ? member : stableUserIdFromUuid(row.host_id), startsAt: row.start_time,
     ...localOutingSchedule(row.start_time), activity: row.activity_id,
-    coverUrl: normalizeMediaUrl(row.cover_url) || getRememberedOutingCover(row.id) || undefined,
+    coverUrl: row.cover_url === null
+      ? undefined
+      : (normalizeMediaUrl(row.cover_url) || getRememberedOutingCover(row.id) || undefined),
     group: '', groupId: row.group_id || 0,
     venuePoint: typeof row.venue_latitude === 'number' && Number.isFinite(row.venue_latitude) &&
       typeof row.venue_longitude === 'number' && Number.isFinite(row.venue_longitude) &&

@@ -86,6 +86,8 @@ export function Header({ title, back, onBack, right, wordmark, showNotification 
         {right}
         {showNotification && (
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
             onPress={() => navigation.navigate('Notifications')}
             style={{
               borderWidth: 2,

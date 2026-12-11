@@ -1,7 +1,7 @@
 import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
 
-const isAndroid = Platform.OS === 'android';
-const sdkVersion = Number(Platform.Version);
+const isAndroid = Platform?.OS === 'android';
+const sdkVersion = Number(Platform?.Version ?? 0);
 
 export type PermissionCheckResult = 'granted' | 'denied' | 'blocked';
 

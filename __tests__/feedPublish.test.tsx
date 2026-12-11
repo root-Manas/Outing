@@ -11,7 +11,7 @@ jest.mock('react-native', () => ({
   AppState: { currentState: 'active', addEventListener: () => ({ remove: jest.fn() }) },
   Keyboard: { addListener: () => ({ remove: jest.fn() }) }, BackHandler: { addEventListener: () => ({ remove: jest.fn() }) }, Platform: { OS: 'android' }, StyleSheet: { create: (x: object) => x, absoluteFill: {} },
 }));
-jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ bottom: 0 }) }));
+jest.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: 'SafeAreaProvider', SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ bottom: 0 }) }));
 jest.mock('react-native-image-picker', () => ({}));
 jest.mock('react-native-video', () => ({ __esModule: true, default: 'Video', BufferingStrategyType: { DEPENDING_ON_MEMORY: 'DependingOnMemory' } }));
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
