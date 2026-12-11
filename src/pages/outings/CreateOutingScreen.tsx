@@ -2,7 +2,8 @@ import { OutingVenueInput } from '../../components/outings/OutingVenueInput.tsx'
 import { savedVenue, venueError } from '../../features/outings/outingVenue.ts';
 import React, { useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { BackHandler, Keyboard, View, ScrollView, Text, TextInput, Pressable } from 'react-native';
+import { BackHandler, Image, Keyboard, View, ScrollView, Text, TextInput, Pressable } from 'react-native';
+import { launchImageLibrary } from 'react-native-image-picker';
 import { useTheme } from '../../theme/ThemeContext.tsx';
 import { OutingCalendar } from '../../components/outings/OutingCalendar.tsx';
 import { Header } from '../../components/Header.tsx';
@@ -11,10 +12,11 @@ import { NeoBtn } from '../../components/NeoBtn.tsx';
 import { resolveActivityIds, useActivityCatalog } from '../../features/activities/activityService.ts';
 import { ActivityBubblePicker } from '../../components/ActivityBubblePicker.tsx';
 import { CustomPrompt } from '../../components/CustomPrompt.tsx';
-import { useAppStore } from '../../store/appStore.ts';
+import { uploadMedia } from '../../features/media/uploadService.ts';
+import { rememberOutingCover, useAppStore } from '../../store/appStore.ts';
 import { OutingInvitePeople, type InviteChoice } from '../../components/outings/OutingInvitePeople.tsx';
 import { outingScheduleWindow, validNewOutingDate } from '../../features/outings/outingSchedule.ts';
-import { createOuting } from '../../features/outings/outingLifecycle';
+import { createOuting, setOutingCover } from '../../features/outings/outingLifecycle';
 import { Validation } from '../../lib/validation.ts';
 
 type AccessType = 'public_open' | 'public_review';
@@ -29,22 +31,6 @@ function fmtDate(d: Date) { return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${
 function fmtTime(d: Date) { return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
 function Label({ children, t }: { children: string; t: any }) {
   return <Sans size={11} weight="700" color={t.textSub} style={{ marginBottom: 8, letterSpacing: 1.2, textTransform: 'uppercase' }}>{children}</Sans>;
-}
-
-function StepIndicator({ steps, current, t, onBackTo }: { onBackTo: (key: Step) => void; steps: { key: Step; label: string }[]; current: Step; t: any }) {
-  const currentIdx = steps.findIndex(s => s.key === current);
-  return (
-    <View style={{ flexDirection: 'row', backgroundColor: t.invBg, paddingHorizontal: 20, paddingVertical: 6, gap: 12 }}>
-      {steps.map((s, i) => (
-        <Pressable key={s.key} accessibilityRole="button" accessibilityLabel={s.label} accessibilityState={{ selected: i === currentIdx, disabled: i >= currentIdx }} disabled={i >= currentIdx} onPress={() => onBackTo(s.key)} style={{ flex: 1, gap: 6, minHeight: 48, justifyContent: 'center' }}>
-          <View style={{ height: 3, borderRadius: 2, backgroundColor: i === currentIdx ? t.accent : t.inv, opacity: i > currentIdx ? 0.35 : 1 }} />
-          <Sans size={11} weight={i === currentIdx ? '700' : '500'} color={t.inv} style={{ letterSpacing: 0.5 }}>
-            {s.label.toUpperCase()}
-          </Sans>
-        </Pressable>
-      ))}
-    </View>
-  );
 }
 
 export function CreateOutingScreen({ navigation }: any) {
@@ -62,6 +48,7 @@ export function CreateOutingScreen({ navigation }: any) {
 
   const [step, setStep] = useState<Step>('create');
   const [form, setForm] = useState({ title: '', activity: 'coffee', groupName: '', location: '', outingDetails: '', capacity: '20' });
+  const [coverPhoto, setCoverPhoto] = useState<{ uri: string; fileName?: string; mimeType?: string } | null>(null);
   const [dateTime, setDateTime] = useState(() => { const { min } = outingScheduleWindow(); min.setHours(9); return min; });
   const [activityPickerVisible, setActivityPickerVisible] = useState(false);
   const [access, setAccess] = useState<AccessType>('public_open');
@@ -170,8 +157,27 @@ export function CreateOutingScreen({ navigation }: any) {
         invited_user_ids: showInviteBlock ? invitedUsers : [],
         invited_group_ids: showInviteBlock ? selectedGroupIds : [],
       });
+      let uploadedCoverUrl: string | undefined;
+      if (coverPhoto?.uri) {
+        const uploaded = await uploadMedia(coverPhoto.uri, undefined, 'posts', {
+          fileName: coverPhoto.fileName,
+          mimeType: coverPhoto.mimeType,
+          userId: currentUserUid,
+        });
+        const resolvedCover = uploaded.success && uploaded.url ? uploaded.url : coverPhoto.uri;
+        uploadedCoverUrl = resolvedCover;
+        rememberOutingCover(outingId, resolvedCover);
+        if (uploaded.success && uploaded.url) {
+          await setOutingCover(outingId, uploaded.url).catch(() => undefined);
+        }
+        useAppStore.setState((state) => ({
+          outings: state.outings.map((item) =>
+            item.id === outingId ? { ...item, coverUrl: resolvedCover } : item,
+          ),
+        }));
+      }
       void syncBackendData({ force: true }).catch(() => undefined);
-      navigation.replace('SharedItem', { kind: 'outing', id: outingId });
+      navigation.replace('SharedItem', { kind: 'outing', id: outingId, coverUrl: uploadedCoverUrl });
     } catch (error) {
       const message = (error as { message?: string })?.message || 'Please try again.';
       setPrompt({ visible: true, title: 'Could not publish outing', message });
@@ -186,8 +192,7 @@ export function CreateOutingScreen({ navigation }: any) {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <Header back onBack={back} title="New Outing" showNotification={false} />
-      <StepIndicator steps={steps} current={step} t={t} onBackTo={changeStep} />
+      <Header back onBack={back} title={step === 'access' ? 'Access & Capacity' : 'New Outing'} showNotification={false} />
 
       <ScrollView key={step} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, paddingBottom: 24 }}>
 
@@ -199,16 +204,40 @@ export function CreateOutingScreen({ navigation }: any) {
             <TextInput
               accessibilityLabel="Outing title" placeholder="e.g. Sunday Morning Run" placeholderTextColor={t.textDim} value={form.title}
               onChangeText={title => setForm(p => ({ ...p, title: title.slice(0, 80) }))} maxLength={80}
-              style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, fontFamily: 'Syne_0', fontSize: 16, marginBottom: 16 }}
+              style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 2, borderColor: t.borderHi, padding: 14, color: t.text, fontFamily: 'Syne_0', fontSize: 16, marginBottom: 16 }}
             />
             {form.title.length > 0 && !Validation.outingTitle(form.title).isValid && (
               <Sans size={11} color={t.danger} style={{ marginBottom: 12 }}>{Validation.outingTitle(form.title).error}</Sans>
             )}
 
+            <Label t={t}>Cover image (optional)</Label>
+            {coverPhoto ? (
+              <View style={{ marginBottom: 16, gap: 8 }}>
+                <View style={{ borderRadius: 12, borderWidth: 2, borderColor: t.borderHi, overflow: 'hidden', height: 144, backgroundColor: t.surface }}>
+                  <Image source={{ uri: coverPhoto.uri }} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
+                </View>
+                <Pressable accessibilityRole="button" onPress={() => setCoverPhoto(null)}
+                  style={{ alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, backgroundColor: t.surface }}>
+                  <Sans size={12} weight="700" color={t.text}>Remove cover</Sans>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable accessibilityRole="button" accessibilityLabel="Add outing cover image" onPress={() => {
+                void launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, quality: 0.8, maxWidth: 1600, maxHeight: 1600 }).then(res => {
+                  const asset = res.assets?.[0];
+                  if (asset?.uri) setCoverPhoto({ uri: asset.uri, fileName: asset.fileName, mimeType: asset.type });
+                }).catch(() => undefined);
+              }}
+                style={{ padding: 14, borderRadius: 12, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, backgroundColor: t.surface, marginBottom: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Sans size={14} weight="700" color={t.text}>Add cover image</Sans>
+                <Sans size={12} color={t.textMute}>Choose photo</Sans>
+              </Pressable>
+            )}
+
             <Label t={t}>Activity</Label>
             <Pressable
               accessibilityRole="button" accessibilityLabel="Choose activity" onPress={() => setActivityPickerVisible(true)}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, backgroundColor: form.activity ? t.text : t.surface, borderWidth: 1, borderColor: form.activity ? t.text : t.border, marginBottom: 16 }}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, backgroundColor: form.activity ? t.invBg : t.surface, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, marginBottom: 16 }}
             >
               {actObj ? <Text style={{ fontSize: 22 }}>{actObj.emoji}</Text> : null}
               <Sans size={14} weight="700" color={form.activity ? t.bg : t.textDim}>{actObj?.label || 'Select Activity'}</Sans>
@@ -235,14 +264,14 @@ export function CreateOutingScreen({ navigation }: any) {
               <TextInput
                 accessibilityLabel="Outing description" placeholder="What should people know?" placeholderTextColor={t.textDim} value={form.outingDetails}
                 onChangeText={v => setForm(p => ({ ...p, outingDetails: v.slice(0, 500) }))} maxLength={500} multiline
-                style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, fontFamily: 'DMSans_1', minHeight: 80, textAlignVertical: 'top', marginBottom: 16 }}
+                style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 2, borderColor: t.borderHi, padding: 14, color: t.text, fontFamily: 'DMSans_1', minHeight: 80, textAlignVertical: 'top', marginBottom: 16 }}
               />
 
               <Label t={t}>Group chat name</Label>
               <TextInput
                 accessibilityLabel="Group chat name" placeholder={form.title.trim() ? `${form.title.trim()} Crew` : 'e.g. Sunday Chess Crew'} placeholderTextColor={t.textDim} value={form.groupName}
                 onChangeText={v => setForm(p => ({ ...p, groupName: v.slice(0, 60) }))} maxLength={60}
-                style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 1, borderColor: t.border, padding: 14, color: t.text, fontFamily: 'DMSans_1', marginBottom: 8 }}
+                style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 2, borderColor: t.borderHi, padding: 14, color: t.text, fontFamily: 'DMSans_1', marginBottom: 8 }}
               />
             </View>
           </View>
@@ -253,7 +282,7 @@ export function CreateOutingScreen({ navigation }: any) {
             <Syne size={26} style={{ color: t.text, marginBottom: 20 }}>Set the rules</Syne>
             <Label t={t}>Who can join?</Label>
 
-            <View style={{ borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: t.border, marginBottom: 20 }}>
+            <View style={{ borderRadius: 14, overflow: 'hidden', borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, marginBottom: 20 }}>
               {([
                 { key: 'public_open', label: 'Open', sub: 'Anyone can find and join instantly.' },
                 { key: 'public_review', label: 'Host Approval', sub: 'Guests request a spot. People you invite can join directly.' },
@@ -279,7 +308,7 @@ export function CreateOutingScreen({ navigation }: any) {
             </View>
 
             <Label t={t}>Total capacity, including you</Label>
-            <View style={{ borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: t.border, marginBottom: 16 }}>
+            <View style={{ borderRadius: 14, overflow: 'hidden', borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, marginBottom: 16 }}>
               <View style={{ flexDirection: 'row' }}>
                 {[5, 10, 20, 50, 100].map((n, i, arr) => (
                   <Pressable key={n} accessibilityRole="button" accessibilityLabel={n + ' total spots'} accessibilityState={{ selected: form.capacity === String(n) }} onPress={() => setForm(p => ({ ...p, capacity: String(n) }))}
@@ -315,7 +344,7 @@ export function CreateOutingScreen({ navigation }: any) {
             </Pressable>
             {invitesOpen && <View>
               <Label t={t}>Your groups</Label>
-              <View style={{ borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: t.border, marginBottom: 16 }}>
+              <View style={{ borderRadius: 14, overflow: 'hidden', borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, marginBottom: 16 }}>
                 {myGroups.length === 0 ? (
                   <View style={{ padding: 14 }}><Sans size={12} color={t.textDim}>No groups yet.</Sans></View>
                 ) : myGroups.map((g, i) => {
@@ -341,9 +370,9 @@ export function CreateOutingScreen({ navigation }: any) {
         )}
       </ScrollView>
 
-      <View style={{ borderTopWidth: 1, borderTopColor: t.border, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: t.bg }}>
+      <View style={{ borderTopWidth: 2, borderTopColor: t.borderHi, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: t.bg }}>
         {!!formError && <View accessibilityLiveRegion="polite"><Sans size={13} color={t.danger} style={{ marginBottom: 8 }}>{formError}</Sans></View>}
-        <NeoBtn full onPress={next} disabled={publishing}>
+        <NeoBtn full invert onPress={next} disabled={publishing}>
           {publishing ? 'Publishing…' : step === 'access' ? 'Publish outing' : 'Choose access'}
         </NeoBtn>
       </View>

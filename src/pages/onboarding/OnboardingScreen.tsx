@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { View, ScrollView, Pressable, Linking, BackHandler } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext.tsx';
 import { NeoBtn } from '../../components/NeoBtn.tsx';
+import { MapPreviewCard } from '../../components/MapPreviewCard.tsx';
 import { ActivityBubblePicker } from '../../components/ActivityBubblePicker.tsx';
 import { NeoInput } from '../../components/NeoInput.tsx';
 import { Syne, Sans } from '../../components/Wordmark.tsx';
@@ -302,38 +303,38 @@ export function OnboardingScreen() {
   };
 
   const errorBanner = error ? (
-    <View style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.danger, padding: 12, marginBottom: 16 }}>
+    <View style={{ backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 4, borderColor: t.danger, borderRadius: 12, padding: 12, marginBottom: 16 }}>
       <Sans size={12} weight="600" color={t.danger}>{error}</Sans>
     </View>
   ) : null;
 
   const TOTAL = 5;
   const progressBar = (
-    <View style={{ paddingHorizontal: 18, paddingVertical: 12, backgroundColor: t.bg, borderBottomWidth: 2, borderBottomColor: t.border, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={5} disabled={isSending || isCheckingUsername} onPress={back} style={{ backgroundColor: 'transparent', borderWidth: 2, borderColor: t.border, width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={{ paddingHorizontal: 18, paddingVertical: 12, backgroundColor: t.surface, borderBottomWidth: 2, borderBottomColor: t.borderHi, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={5} disabled={isSending || isCheckingUsername} onPress={back} style={{ backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, borderRadius: 8, width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
         <View style={{ width: 10, height: 10, marginLeft: 4, borderLeftWidth: 2, borderBottomWidth: 2, borderColor: t.text, transform: [{ rotate: '45deg' }] }} />
       </Pressable>
-      <View style={{ flex: 1, height: 2, backgroundColor: t.border }}>
-        <View style={{ width: `${(step / TOTAL) * 100}%`, height: '100%', backgroundColor: t.text }} />
+      <View style={{ flex: 1, height: 6, borderRadius: 4, borderWidth: 1.5, borderColor: t.borderHi, backgroundColor: t.surfaceHigh, overflow: 'hidden' }}>
+        <View style={{ width: `${(step / TOTAL) * 100}%`, height: '100%', backgroundColor: t.invBg }} />
       </View>
-      <Sans size={10} color={t.textDim}>{step} of {TOTAL}</Sans>
+      <Sans size={11} weight="700" color={t.text}>{step} of {TOTAL}</Sans>
     </View>
   );
 
   const renderSplash = () => (
-    <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 48 }}>
-      <Syne size={64} style={{ color: t.text, marginBottom: 16 }}>Outing.</Syne>
-      <View style={{ width: 56, height: 3, backgroundColor: t.text, marginBottom: 24 }} />
-      <Sans size={17} weight="400" color={t.textMute} style={{ lineHeight: 30, marginBottom: 48 }}>
-        One more for badminton? A walk before work? Find your people and make a plan nearby.
-      </Sans>
-      <NeoBtn full onPress={() => { next(); }}>Get Started</NeoBtn>
-      <View style={{ height: 14 }} />
-      <Pressable onPress={() => { setStep(99); }} style={{ alignItems: 'center', paddingVertical: 8 }}>
-        <Sans size={14} weight="700" color={t.text}>Already have an account? Log in</Sans>
-      </Pressable>
+    <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 48 }}>
+      <View style={{ backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 5, borderColor: t.borderHi, borderRadius: 16, padding: 24 }}>
+        <Syne size={56} style={{ color: t.text, marginBottom: 14 }}>Outing.</Syne>
+        <View style={{ width: 56, height: 3, backgroundColor: t.borderHi, marginBottom: 20 }} />
+        <Sans size={17} weight="500" color={t.textSub} style={{ lineHeight: 26, marginBottom: 32 }}>
+          Real plans, real people. Meet up nearby.
+        </Sans>
+        <NeoBtn full invert onPress={() => { next(); }}>Get Started</NeoBtn>
+        <View style={{ height: 12 }} />
+        <NeoBtn full onPress={() => { setStep(99); }}>Log in</NeoBtn>
+      </View>
       <View style={{ marginTop: 18 }}>
-        <Sans size={12} color={t.textDim} style={{ textAlign: 'center' }}>Free to join · Community-first</Sans>
+        <Sans size={12} color={t.textMute} style={{ textAlign: 'center' }}>Free to join · Community-first</Sans>
       </View>
     </View>
   );
@@ -361,7 +362,7 @@ export function OnboardingScreen() {
         }} style={{ alignSelf: 'flex-end', paddingVertical: 12 }}>
           <Sans size={14} weight="700" color={t.text}>Forgot password?</Sans>
         </Pressable>
-        <NeoBtn full onPress={handleLogin} disabled={!vEmail.isValid || !form.password || isSending}>
+        <NeoBtn full invert onPress={handleLogin} disabled={!vEmail.isValid || !form.password || isSending}>
           {isSending ? 'Signing in...' : 'Log In'}
         </NeoBtn>
 
@@ -418,13 +419,13 @@ export function OnboardingScreen() {
         <SLabel>Phone Number</SLabel>
         <Pressable
           onPress={() => setCountryDropdownOpen((prev) => !prev)}
-          style={{ backgroundColor: t.surface, borderWidth: 2, borderColor: t.border, paddingHorizontal: 12, paddingVertical: 12, marginBottom: 10 }}
+          style={{ backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 12, marginBottom: 10 }}
         >
           <Sans size={14} weight="700" color={t.text}>{selectedCountry.label} ({selectedCountry.dialCode})</Sans>
-          <Sans size={11} color={t.textDim}>Tap to change country</Sans>
+          <Sans size={11} color={t.textMute}>Tap to change country</Sans>
         </Pressable>
         {countryDropdownOpen ? (
-          <ScrollView style={{ borderWidth: 2, borderColor: t.border, marginBottom: 10, maxHeight: 220 }}>
+          <ScrollView style={{ borderWidth: 2, borderColor: t.borderHi, borderRadius: 10, marginBottom: 10, maxHeight: 220 }}>
             {getCountryOptions().map((country) => (
               <Pressable
                 key={country.code}
@@ -453,7 +454,7 @@ export function OnboardingScreen() {
         ) : null}
 
         <View style={{ height: 24 }} />
-        <NeoBtn full onPress={handleSignUp} disabled={!vEmail.isValid || !vPass.isValid || !isSignupPhoneValid || isSending}>
+        <NeoBtn full invert onPress={handleSignUp} disabled={!vEmail.isValid || !vPass.isValid || !isSignupPhoneValid || isSending}>
           {isSending ? 'Creating...' : 'Create Account →'}
         </NeoBtn>
 
@@ -499,12 +500,12 @@ export function OnboardingScreen() {
               key={g}
               onPress={() => set('gender', g)}
               style={{
-                paddingHorizontal: 20, paddingVertical: 10,
-                backgroundColor: form.gender === g ? t.text : t.surface,
-                borderWidth: 2, borderColor: t.border
+                paddingHorizontal: 18, paddingVertical: 10,
+                backgroundColor: form.gender === g ? t.invBg : t.surface,
+                borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, borderRadius: 8,
               }}
             >
-              <Sans size={14} weight="600" color={form.gender === g ? t.bg : t.textSub}>{g.charAt(0).toUpperCase() + g.slice(1)}</Sans>
+              <Sans size={14} weight="700" color={form.gender === g ? t.inv : t.text}>{g.charAt(0).toUpperCase() + g.slice(1)}</Sans>
             </Pressable>
           ))}
         </View>
@@ -520,19 +521,34 @@ export function OnboardingScreen() {
   const renderContactLoc = () => {
     const hasCurrentLocation = typeof form.latitude === 'number' && typeof form.longitude === 'number';
     return (
-      <View style={{ padding: 24, paddingTop: 40, gap: 18 }}>
+      <ScrollView contentContainerStyle={{ padding: 24, paddingTop: 40, gap: 16 }}>
         <Syne size={32} style={{ color: t.text }}>Your location</Syne>
         <Sans size={14} color={t.textMute}>Use your device location to find outings nearby.</Sans>
         {errorBanner}
-        {hasCurrentLocation && <Sans size={18} color={t.text}>{form.city || 'Device location found'}</Sans>}
+        {hasCurrentLocation && typeof form.latitude === 'number' && typeof form.longitude === 'number' && (
+          <MapPreviewCard
+            latitude={form.latitude}
+            longitude={form.longitude}
+            label={form.city || 'Device location found'}
+            zoom={13}
+            height={180}
+          />
+        )}
         {locationError && <Sans size={14} color={t.danger}>{locationError}</Sans>}
         {locationGateSettings && <NeoBtn full onPress={() => { void Linking.openSettings(); }}>Open settings</NeoBtn>}
-        {hasCurrentLocation
-          ? <NeoBtn full onPress={saveLocation} disabled={isSending}>{isSending ? 'Saving…' : 'Continue →'}</NeoBtn>
-          : <NeoBtn full disabled={isResolvingLocation} onPress={() => { void locate(true); }}>
-              {isResolvingLocation ? 'Locating…' : locationGateSettings ? 'Check again' : 'Use device location'}
-            </NeoBtn>}
-      </View>
+        {hasCurrentLocation ? (
+          <View style={{ gap: 10 }}>
+            <NeoBtn full invert onPress={saveLocation} disabled={isSending}>{isSending ? 'Saving…' : 'Continue →'}</NeoBtn>
+            <NeoBtn full disabled={isResolvingLocation || isSending} onPress={() => { void locate(true); }}>
+              {isResolvingLocation ? 'Updating…' : 'Refresh location'}
+            </NeoBtn>
+          </View>
+        ) : (
+          <NeoBtn full invert disabled={isResolvingLocation} onPress={() => { void locate(true); }}>
+            {isResolvingLocation ? 'Locating…' : locationGateSettings ? 'Check again' : 'Use device location'}
+          </NeoBtn>
+        )}
+      </ScrollView>
     );
   };
 
@@ -541,7 +557,7 @@ export function OnboardingScreen() {
       <ActivityBubblePicker selected={form.activities} onToggle={(id) => toggleAct(id)} title="What moves you?" />
       <View style={{ paddingHorizontal: 20, paddingBottom: 20, backgroundColor: t.bg }}>
         {errorBanner}
-        <NeoBtn full onPress={saveInterests} disabled={isSending || form.activities.length === 0}>
+        <NeoBtn full invert onPress={saveInterests} disabled={isSending || form.activities.length === 0}>
           {form.activities.length > 0 ? 'Explore Outing →' : 'Select at least one'}
         </NeoBtn>
       </View>

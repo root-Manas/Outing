@@ -137,7 +137,7 @@ export function MyOutingsScreen({ navigation }: any) {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header back onBack={() => navigation.goBack()} title="My Outings" showNotification={false} />
 
-      <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: t.border }}>
+      <View style={{ flexDirection: 'row', borderBottomWidth: 2, borderBottomColor: t.borderHi }}>
         {TABS.map((tab) => {
           const isActive = tab === activeTab;
           const count = data[tab].length;

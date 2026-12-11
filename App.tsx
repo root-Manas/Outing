@@ -15,6 +15,7 @@ import { startForegroundSync } from './src/features/session/foregroundSync.ts';
 import { watchAppSession } from './src/features/auth/appSession.ts';
 import { ErrorBoundary } from './src/components/ErrorBoundary.tsx';
 import { ErrorToast } from './src/components/ErrorToast.tsx';
+import { InAppAlertHost } from './src/components/AppDialog.tsx';
 import { SplashScreen } from './src/components/SplashScreen.tsx';
 import { LoadingPlaceholder } from './src/components/LoadingPlaceholder.tsx';
 import { installGlobalErrorHandlers } from './src/features/session/telemetryService.ts';
@@ -181,6 +182,7 @@ export default function App() {
     <ErrorBoundary>
       <AppContent />
       <ErrorToast />
+      <InAppAlertHost />
     </ErrorBoundary>
   );
 

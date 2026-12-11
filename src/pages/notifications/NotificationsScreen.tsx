@@ -55,12 +55,12 @@ export function NotificationsScreen({ navigation }: any) {
         <Sans size={12} weight="700" color={t.accent}>Read all</Sans>
       </Pressable>} />
     {!!notice && <Sans accessibilityRole="alert" color={t.textSub} style={{ padding: 16 }}>{notice}</Sans>}
-    <FlatList data={notifications} keyExtractor={item => typeof item.id === 'number' && item.id >= 0 ? 'local-' + item.id : 'remote-' + String(item.id).replace('-', '')} contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 40 }}
+    <FlatList data={notifications} keyExtractor={item => typeof item.id === 'number' && item.id >= 0 ? 'local-' + item.id : 'remote-' + String(item.id).replace('-', '')} contentContainerStyle={{ padding: 18, gap: 10, paddingBottom: 40 }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={t.text} />}
       ListEmptyComponent={<View style={{ paddingVertical: 40 }}><Sans size={16} weight="700" color={t.text}>No notifications yet</Sans></View>}
       renderItem={({ item }) => <Pressable accessibilityRole="button" accessibilityLabel={(item.read ? '' : 'Unread. ') + item.message}
-        onPress={() => void open(item)} style={({ pressed }) => ({ paddingVertical: 14, borderBottomWidth: 1,
-          borderColor: t.border, opacity: pressed ? 0.7 : 1, flexDirection: 'row', gap: 10, alignItems: 'flex-start' })}>
+        onPress={() => void open(item)} style={({ pressed }) => ({ padding: 14, borderRadius: 14, borderWidth: 2, borderBottomWidth: 4,
+          borderColor: t.borderHi, backgroundColor: t.surface, opacity: pressed ? 0.75 : 1, flexDirection: 'row', gap: 10, alignItems: 'flex-start' })}>
         <View style={{ width: 7, height: 7, marginTop: 6, borderRadius: 4, backgroundColor: item.read ? 'transparent' : t.accent }} />
         <View style={{ flex: 1, gap: 4 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>

@@ -117,3 +117,41 @@ it('pauses video during post actions and keeps a failed caption editable for ret
     expect(card().playing).toBe(true);
   } finally { await act(async () => screen.unmount()); }
 });
+
+
+it.each(['old success', 'old rejection', 'latest failure'])('pull-to-refresh only shows a current failure: %s', async scenario => {
+  const { useAppStore: actualStore } = jest.requireActual('../src/store/appStore.ts') as typeof import('../src/store/appStore.ts');
+  const { supabase } = jest.requireMock('../src/lib/supabaseClient.ts');
+  actualStore.setState({session: {user: {id: 'owner'}} as any, posts: []});
+  let screen!: ReactTestRenderer;
+  await act(async () => { screen = create(<FeedScreen navigation={{}} route={{}}/>); });
+  try {
+    mockState.fetchFeed.mockImplementation(actualStore.getState().fetchFeed);
+    let complete!: (data: any) => void;
+    let fail!: (error: Error) => void;
+    supabase.rpc.mockImplementationOnce(() => new Promise((resolve, reject) => { complete = resolve; fail = reject; }));
+    const list = () => screen.root.findByType(FlatList);
+    let gesture!: Promise<void>;
+    await act(async () => { gesture = list().props.onRefresh(); });
+    expect(list().props.refreshing).toBe(true);
+    if (scenario === 'latest failure') {
+      complete({error: {message: 'offline'}});
+    } else {
+      supabase.rpc.mockResolvedValueOnce({data: [{id: 104, text: 'Latest'}], error: null});
+      await act(async () => { await actualStore.getState().fetchFeed(10, 20, {force: true}); });
+      if (scenario === 'old rejection') fail(new Error('offline'));
+      else complete({data: [{id: 101, text: 'Stale'}], error: null});
+    }
+    await act(async () => { await gesture; });
+    expect(list().props.refreshing).toBe(false);
+    const errors = screen.root.findAllByProps({children: 'Could not refresh feed.'});
+    if (scenario === 'latest failure') expect(errors.length).toBeGreaterThan(0);
+    else {
+      expect(errors).toHaveLength(0);
+      expect(actualStore.getState().posts.map(post => post.id)).toEqual([104]);
+    }
+  } finally {
+    mockState.fetchFeed.mockReset();
+    await act(async () => screen.unmount());
+  }
+});

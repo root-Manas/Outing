@@ -288,3 +288,23 @@ Use the installed `$i-have-adhd` skill for responses by default unless Manas ask
 Review the proof. For each behavior change, inspect evidence from the affected path and state what the check demonstrates. A diff alone cannot establish that a fix works.
 
 Every correction is a check. Turn each correction into a repeatable test, assertion, or concrete verification step and run it before calling the issue fixed.
+
+## Release checks learned from PR 15
+
+I called feed and profile changes fixed after testing isolated operations. Those checks missed what a user saw when navigating back, editing a post outside the main feed, or starting another request. I also checked the account-deletion receipt without first tracing the request through staff resolution.
+
+- Return to a profile after loading several pages. Count the network requests and verify the header stays usable during refresh.
+- Open an owned post available only in Saved. Edit and delete it through the UI, verify ownership on the server, and finish a read started before the edit. Check the displayed caption and For You ordering.
+- Submit an account-deletion request as a user, find it as staff, and verify that resolution fails while its Auth account exists.
+- Start a feed request, pull to refresh, then change location or account. Deliver responses in reverse order. Check the displayed posts, spinner and error notice for both superseded requests and genuine failures.
+- Record the tested commit, reviewed commit, and APK digest. Verify the public download and signer against the reviewed candidate and last public release.
+
+In 1.1.5, a superseded refresh can still show a failure notice. The follow-up patch and its tests stayed outside the merged release.
+
+## Shipping and model use
+
+Prioritize the work that changes the user experience. Triage review findings by impact. Block a release for broken core flows, security or data-integrity risks, failed required checks, or an incompatible update. For a minor issue with an acceptable impact, record the symptom and its regression check in the next PR. Avoid requesting another full review for a minor follow-up. Respect the maintainer's merge decision.
+
+Use the local Bionic endpoint for bounded code generation, test cases, or a small second opinion when it saves work. In PowerShell, use `outing-local-code.ps1 "task with relevant excerpt"`. Verify generated behavior before integrating. Use Antigravity's installed Gemini Hydrogen agents when complex or independent work justifies its shared quota. Keep routine edits on the shortest effective path.
+
+When a delegated agent is working, wait for its completion notification. Use the time for independent work when available. Avoid repeated status checks.

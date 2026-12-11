@@ -134,6 +134,7 @@ export interface Post {
 
 export interface Outing extends EventItem {
   startTime?: string;
+  coverUrl?: string;
   venuePoint?: { latitude: number; longitude: number };
   discoveryOnly?: boolean;
   visibility: OutingVisibility;
@@ -296,6 +297,8 @@ export interface AppError {
   context?: string;
 }
 
+type FeedFetchResult = 'loaded' | 'superseded' | 'failed';
+
 interface AppState {
   currentUserId: number;
   currentUserUid?: string | null;
@@ -442,7 +445,7 @@ interface AppState {
   getMyPendingOutings: () => Outing[];
   getMyHostedOutings: () => Outing[];
   getMyPastOutings: () => Outing[];
-  fetchFeed: (lat?: number, lng?: number, options?: { force?: boolean }) => Promise<boolean>;
+  fetchFeed: (lat?: number, lng?: number, options?: { force?: boolean }) => Promise<FeedFetchResult>;
   fetchNearbyOutings: (lat: number, lng: number, radius_m?: number, options?: { force?: boolean }) => Promise<void>;
   signUpWithEmailPassword: (payload: { firstName: string; lastName: string; email: string; password: string; mobile: string }) => Promise<AuthResult & { signedIn?: boolean }>;
   signInWithEmailPassword: (email: string, password: string) => Promise<AuthResult>;
@@ -745,7 +748,7 @@ let lastBackendSyncAt = 0;
 const MIN_SYNC_INTERVAL_MS = 8000;
 let backendSyncTrailingTimer: ReturnType<typeof setTimeout> | null = null;
 let backendSyncPending = false;
-let feedFetchInFlight: { key: string; result: Promise<boolean> } | null = null;
+let feedFetchInFlight: { key: string; result: Promise<FeedFetchResult> } | null = null;
 let feedRequestSequence = 0;
 let lastFeedFetchAt = 0;
 let lastFeedFetchKey = '';
@@ -768,6 +771,13 @@ let chatMessagesRpcVersion: 3 | 2 | 1 | 0 | null = null;
 declare const process: { env: { FEED_MEDIA_ORIGIN?: string } };
 const feedMediaOrigin = process.env.FEED_MEDIA_ORIGIN?.trim();
 const originalMediaEndpoint = SUPABASE_URL + '/functions/v1/generate-upload-url';
+const localOutingCoverById = new Map<number, string>();
+export const rememberOutingCover = (outingId: number, url?: string | null) => {
+  const normalized = normalizeMediaUrl(url) || (url && /^file:|^content:|^https?:/i.test(url) ? url : '');
+  if (outingId > 0 && normalized) localOutingCoverById.set(outingId, normalized);
+};
+export const getRememberedOutingCover = (outingId: number) => localOutingCoverById.get(outingId);
+
 export const normalizeMediaUrl = (url?: string | null): string => {
   if (!url) return '';
   const oldPrefix = 'https://cdn.outing.app/';
@@ -885,6 +895,8 @@ export function mapAccountProfile(previous: ProfileSummary, row: any, activityRo
     name: row.name ?? '', firstName: row.first_name ?? '', lastName: row.last_name ?? '',
     username: row.username ?? '', city: row.city ?? '', bio: row.bio ?? '', mobile: row.phone ?? '',
     avatarUrl: normalizeMediaUrl(row.avatar_url) || '', age: row.age ?? undefined, gender: row.gender ?? '',
+    skill: row.skill_level ?? previous.skill,
+    points: typeof row.points === 'number' ? row.points : previous.points,
     latitude: typeof row.latitude === 'number' ? row.latitude : undefined,
     longitude: typeof row.longitude === 'number' ? row.longitude : undefined,
     email: email ?? previous.email,
@@ -2893,26 +2905,26 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       }
     }
     const sessionUserId = get().session?.user?.id;
-    if (!sessionUserId) return false;
+    if (!sessionUserId) return 'superseded';
     const force = !!options?.force;
     const key = `${sessionUserId}:${lat ?? 'na'}:${lng ?? 'na'}`;
     const now = Date.now();
     if (!force && feedFetchInFlight?.key === key) return feedFetchInFlight.result;
     if (!feedFetchInFlight && !force && key === lastFeedFetchKey && now - lastFeedFetchAt < MIN_FEED_FETCH_INTERVAL_MS && get().posts.length > 0) {
-      return true;
+      return 'loaded';
     }
 
     const revision = accountRevision;
     const sequence = ++feedRequestSequence;
     const isCurrent = () => sequence === feedRequestSequence && revision === accountRevision && get().session?.user?.id === sessionUserId;
-    const request = (async () => {
+    const request = (async (): Promise<FeedFetchResult> => {
       let { data, error } = await withAuthRetry(() => supabase.rpc('get_feed_v1', {
         p_user_id: sessionUserId,
         p_lat: lat ?? null,
         p_lng: lng ?? null,
         p_radius_m: 20000,
       }));
-      if (!isCurrent()) return false;
+      if (!isCurrent()) return 'superseded';
       if (error && (error as any).code === 'PGRST202') {
         const fallback = await supabase.rpc('get_feed', {
           p_user_id: sessionUserId,
@@ -2924,10 +2936,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         error = fallback.error as any;
       }
 
-      if (!isCurrent()) return false;
+      if (!isCurrent()) return 'superseded';
       if (error || !Array.isArray(data)) {
         console.error('Error fetching feed:', error);
-        return false;
+        return 'failed';
       }
 
       if (data) {
@@ -2963,10 +2975,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       }
       lastFeedFetchKey = key;
       lastFeedFetchAt = Date.now();
-      return true;
-    })().catch(error => {
+      return 'loaded';
+    })().catch((error): FeedFetchResult => {
+      if (!isCurrent()) return 'superseded';
       console.error('Error fetching feed:', error);
-      return false;
+      return 'failed';
     });
 
     feedFetchInFlight = {key, result: request};
@@ -3626,6 +3639,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             discoveryOnly: byId.get(Number(o.id))?.discoveryOnly ?? !byId.has(Number(o.id)),
             title: String(o.title || 'Outing'),
             activity: String(o.activity_id || 'other'),
+            coverUrl: normalizeMediaUrl(o.cover_url || o.coverUrl) || byId.get(Number(o.id))?.coverUrl || localOutingCoverById.get(Number(o.id)) || undefined,
             group: byId.get(Number(o.id))?.group || 'Group',
             groupId: Number(o.group_id || 0),
             ...schedule,
@@ -3752,6 +3766,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
               id: o.id,
               title: o.title,
               activity: o.activity_id || 'other',
+              coverUrl: normalizeMediaUrl(o.cover_url || o.coverUrl) || state.outings.find(previous => previous.id === o.id)?.coverUrl || localOutingCoverById.get(o.id) || undefined,
               group: groupName,
               groupId: o.group_id || 0,
               ...schedule,

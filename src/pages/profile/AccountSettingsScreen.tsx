@@ -1,5 +1,5 @@
 import React, {useCallback, useRef, useState} from 'react';
-import {ScrollView, View} from 'react-native';
+import {Linking, ScrollView, View} from 'react-native';
 import {useFocusEffect} from '@react-navigation/native';
 import {parsePhoneNumberFromString} from 'libphonenumber-js/min';
 import {LoadingPlaceholder} from '../../components/LoadingPlaceholder.tsx';
@@ -13,9 +13,10 @@ import {changeAccountCredential, sendPasswordChangeCode} from '../../features/pr
 import {getProfilePrivacy, setProfilePrivacy} from '../../features/profile/userSettings.ts';
 import {readRecommendationPreferences, setRecommendationPreferences} from '../../features/outings/recommendationPreferences.ts';
 import {applySocialAction} from '../../features/people/socialService.ts';
+import {invitePhoneContact} from '../../features/people/contactInvitation.ts';
 import {writeProfileEdits} from '../../features/people/profileService.ts';
-import {signOutDevice} from '../../features/notifications/pushRegistration.ts';
-import {SettingsRow, SettingsField} from './SettingsControls.tsx';
+import {checkDeviceEnrollment, setPushEnabled, signOutDevice} from '../../features/notifications/pushRegistration.ts';
+import {SettingsRow, SettingsField, SettingsSectionHeader} from './SettingsControls.tsx';
 
 const sections = {
   details: 'Personal details', email: 'Change email', password: 'Change password',
@@ -40,7 +41,7 @@ export function AccountSettingsScreen({navigation, route}: any) {
 }
 
 function AccountSettings({navigation, owner, section, retry}: {navigation: any; owner: string; section?: Section; retry: () => void}) {
-  const {t} = useTheme();
+  const {t, preference} = useTheme();
   const profile = useAppStore(s => s.profile);
   const email = useAppStore(s => s.session?.user.email);
   const [phone, setPhone] = useState(profile.mobile || '');
@@ -51,6 +52,9 @@ function AccountSettings({navigation, owner, section, retry}: {navigation: any; 
   const [confirm, setConfirm] = useState('');
   const [nonce, setNonce] = useState<string | null>(null);
   const [setting, setSetting] = useState<boolean | undefined>();
+  const [overviewPrivacy, setOverviewPrivacy] = useState<boolean | undefined>();
+  const [discoveryOn, setDiscoveryOn] = useState(false);
+  const [pushStatus, setPushStatus] = useState<'on' | 'off' | 'blocked'>('off');
   const [blocked, setBlocked] = useState<BlockedAccount[]>([]);
   const [after, setAfter] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<number | null>(null);
@@ -64,7 +68,18 @@ function AccountSettings({navigation, owner, section, retry}: {navigation: any; 
     mounted.current = true;
     setLoaded(false); setMessage('');
     async function load() {
-      if (section === 'privacy' || section === 'discovery') {
+      if (!section) {
+        const [priv, rec, push] = await Promise.all([
+          getProfilePrivacy(owner).catch(() => undefined),
+          readRecommendationPreferences(owner).catch(() => undefined),
+          checkDeviceEnrollment(owner).catch(() => 'off' as const),
+        ]);
+        if (active) {
+          if (priv !== undefined) setOverviewPrivacy(priv);
+          if (rec !== undefined) setDiscoveryOn(rec.enabled);
+          setPushStatus(push);
+        }
+      } else if (section === 'privacy' || section === 'discovery') {
         const enabled = section === 'privacy' ? await getProfilePrivacy(owner) : (await readRecommendationPreferences(owner)).enabled;
         if (active) setSetting(enabled);
       } else if (section === 'blocks') {
@@ -114,14 +129,84 @@ function AccountSettings({navigation, owner, section, retry}: {navigation: any; 
     }
     return 'Personal details saved.';
   }
+  const appearanceLabel = preference[0].toUpperCase() + preference.slice(1);
   return <View style={{flex:1, backgroundColor:t.bg}}>
-    <Header title={section ? sections[section] : 'Account settings'} back onBack={() => navigation.goBack()} showNotification={false}/>
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:20, paddingBottom:64, gap:8}}>
+    <Header title={section ? sections[section] : 'Settings'} back onBack={() => navigation.goBack()} showNotification={false}/>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{paddingHorizontal:20, paddingTop:8, paddingBottom:64}}>
       {!section && <>
-        {link('details')}{link('email', email)}{link('password')}
-        {link('privacy')}{link('discovery')}{link('blocks')}
-        {link('deletion')}{link('signout')}
-        <SettingsRow label="App preferences and help" action={() => navigation.navigate('DevicePreferences')}/>
+        <SettingsSectionHeader title="Account" />
+        <SettingsRow label="Personal details" detail="Phone, age, gender" action={() => navigation.push('AccountSettings', {section: 'details'})} />
+        {link('email', email)}
+        {link('password')}
+
+        <SettingsSectionHeader title="Privacy & Discovery" />
+        <SettingsRow
+          label="Profile visibility"
+          badge={overviewPrivacy === undefined ? undefined : overviewPrivacy ? 'Private' : 'Public'}
+          action={() => navigation.push('AccountSettings', {section: 'privacy'})}
+        />
+        <SettingsRow
+          label="Personalized discovery"
+          detail="Tailor nearby outings to your activity preferences"
+          action={() => {}}
+          toggle={{
+            value: discoveryOn,
+            disabled: busy,
+            onValueChange: (next) => {
+              setDiscoveryOn(next);
+              void run(async () => {
+                try {
+                  await setRecommendationPreferences(owner, next);
+                } catch (e) {
+                  if (mounted.current) setDiscoveryOn(!next);
+                  throw e;
+                }
+              });
+            },
+          }}
+        />
+        {link('blocks')}
+
+        <SettingsSectionHeader title="App Preferences" />
+        <SettingsRow label="Appearance" valueLabel={appearanceLabel} action={() => navigation.navigate('DevicePreferences')} />
+        <SettingsRow
+          label="Notifications"
+          detail={pushStatus === 'blocked' ? 'Blocked in system settings' : 'Push alerts for approvals, chats & reminders'}
+          action={() => {}}
+          toggle={{
+            value: pushStatus === 'on',
+            disabled: busy,
+            onValueChange: (next) => {
+              if (pushStatus === 'blocked') {
+                void run(() => Linking.openSettings());
+                return;
+              }
+              setPushStatus(next ? 'on' : 'off');
+              void run(async () => {
+                try {
+                  await setPushEnabled(owner, next);
+                } catch (e) {
+                  if (mounted.current) setPushStatus(next ? 'off' : 'on');
+                  throw e;
+                }
+              });
+            },
+          }}
+        />
+        <SettingsRow label="System permissions" detail="Camera, Location, Notifications" action={() => void run(Linking.openSettings)} />
+
+        <SettingsSectionHeader title="Support & Community" />
+        <SettingsRow label="Invite a contact" action={() => void run(async () => { await invitePhoneContact(); })} />
+        <SettingsRow label="Report an issue" action={() => navigation.navigate('Report', {kind: 'issue'})} />
+
+        <View style={{marginTop: 18}}>
+          <SettingsRow label="Sign out" action={() => navigation.push('AccountSettings', {section: 'signout'})} />
+          <SettingsRow label="Request account deletion" danger action={() => navigation.push('AccountSettings', {section: 'deletion'})} />
+        </View>
+
+        <View style={{alignItems: 'center', paddingTop: 28, paddingBottom: 12}}>
+          <Sans size={12} color={t.textMute}>Outing. v1.1.5</Sans>
+        </View>
       </>}
       {section === 'details' && <>
         <SettingsField label="Phone with country code" keyboardType="phone-pad" value={phone} onChangeText={setPhone}/>
@@ -193,7 +278,7 @@ function AccountSettings({navigation, owner, section, retry}: {navigation: any; 
       </>}
       {message ? <Sans accessibilityLiveRegion="polite" size={14} color={t.text}>{message}</Sans> : null}
       {!loaded && section && ['blocks','privacy','discovery','deletion'].includes(section) && !message &&
-        <LoadingPlaceholder label="Loading settings"/>}
+        <LoadingPlaceholder variant="settings" label="Loading settings"/>}
       {!loaded && message ? <SettingsRow label="Retry" action={retry}/> : null}
     </ScrollView>
   </View>;

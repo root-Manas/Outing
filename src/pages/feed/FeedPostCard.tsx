@@ -136,31 +136,33 @@ export const FeedPostCard = React.memo(function FeedPostCard({
     const vote = commentVotes[c.id] || 0;
     const score = c.score + vote;
     const kids = childrenByParent.get(c.id) ?? EMPTY_COMMENTS;
+    const isReply = depth > 0;
     return (
       <View
         key={c.id}
         style={[
           styles.commentNode,
-          depth > 0 && { borderLeftWidth: 2, borderLeftColor: t.border, paddingLeft: 12 },
-          depth > 0 && depth <= 3 && { marginLeft: 10 },
+          isReply && { borderLeftWidth: 2, borderLeftColor: t.borderHi, paddingLeft: 10, marginLeft: depth === 1 ? 8 : 4 },
         ]}
       >
-        <View style={styles.commentBody}>
+        <View style={[styles.commentBody, !isReply && { backgroundColor: t.surfaceHigh, borderRadius: 10, padding: 10 }]}>
           <View style={styles.commentHeader}>
-            <Syne size={12} style={{ color: t.text }}>{c.user}</Syne>
-            <Sans size={10} color={t.textDim}>{formatCommentTime(c.createdAt)}</Sans>
+            <Sans size={12} weight="700" color={t.text}>{c.user}</Sans>
+            <Sans size={11} color={t.textMute}>{formatCommentTime(c.createdAt)}</Sans>
           </View>
-          <Sans size={13} color={t.textSub} style={styles.commentText}>{c.text}</Sans>
+          <Sans size={14} color={t.text} style={styles.commentText}>{c.text}</Sans>
           <View style={styles.commentActions}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Upvote comment" accessibilityState={{ selected: vote === 1 }} onPress={() => onToggleCommentVote(c.id, 1)}>
-              <Sans size={12} weight={vote === 1 ? '700' : '400'} color={vote === 1 ? t.accent : t.textMute}>▲</Sans>
-            </Pressable>
-            <Sans size={12} weight="700" color={t.textSub}>{score}</Sans>
-            <Pressable accessibilityRole="button" accessibilityLabel="Downvote comment" accessibilityState={{ selected: vote === -1 }} onPress={() => onToggleCommentVote(c.id, -1)}>
-              <Sans size={12} weight={vote === -1 ? '700' : '400'} color={vote === -1 ? t.danger : t.textMute}>▼</Sans>
-            </Pressable>
-            <Pressable onPress={() => onSetReplyTo(post.id, c.id)}>
-              <Sans size={11} weight="600" color={t.textDim}>Reply</Sans>
+            <View style={[styles.votePill, { borderColor: t.borderHi, backgroundColor: t.surface }]}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Upvote comment" accessibilityState={{ selected: vote === 1 }} onPress={() => onToggleCommentVote(c.id, 1)} style={styles.voteBtn}>
+                <Sans size={11} weight="700" color={vote === 1 ? t.text : t.textMute}>▲</Sans>
+              </Pressable>
+              <Sans size={11} weight="700" color={t.text}>{score}</Sans>
+              <Pressable accessibilityRole="button" accessibilityLabel="Downvote comment" accessibilityState={{ selected: vote === -1 }} onPress={() => onToggleCommentVote(c.id, -1)} style={styles.voteBtn}>
+                <Sans size={11} weight="700" color={vote === -1 ? t.danger : t.textMute}>▼</Sans>
+              </Pressable>
+            </View>
+            <Pressable accessibilityRole="button" onPress={() => onSetReplyTo(post.id, c.id)} style={styles.replyLink}>
+              <Sans size={12} weight="700" color={t.text}>Reply</Sans>
             </Pressable>
           </View>
         </View>
@@ -172,7 +174,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
   const ctaDisabled = ctaLabel === '✓ Joined' || ctaLabel === '⌚ Requested';
 
   return (
-    <View style={[styles.card, { backgroundColor: t.surface, borderColor: t.border }]}>
+    <View style={[styles.card, { backgroundColor: t.surface, borderColor: t.borderHi }]}>
       <View style={styles.headerRow}>
         <Pressable
           accessibilityRole="button"
@@ -322,9 +324,9 @@ export const FeedPostCard = React.memo(function FeedPostCard({
       </View>
 
       {expanded && (
-        <View style={[styles.commentsSection, { borderTopColor: t.border }]}>
+        <View style={[styles.commentsSection, { borderTopColor: t.borderHi }]}>
           <View style={styles.commentsHeader}>
-            <Syne size={15} style={{ color: t.text }}>Replies</Syne>
+            <Syne size={15} style={{ color: t.text }}>Replies ({comments.length})</Syne>
             {comments.length > 1 && (
               <View style={styles.sortRow}>
                 {(['top', 'new'] as const).map((sort) => (
@@ -333,9 +335,9 @@ export const FeedPostCard = React.memo(function FeedPostCard({
                     accessibilityRole="button"
                     accessibilityState={{ selected: sort === commentSort }}
                     onPress={() => onChangeCommentSort(post.id, sort)}
-                    style={styles.sortBtn}
+                    style={[styles.sortBtn, sort === commentSort && { backgroundColor: t.invBg, borderRadius: 6 }]}
                   >
-                    <Sans size={12} weight="600" color={sort === commentSort ? t.accent : t.textMute}>
+                    <Sans size={11} weight="700" color={sort === commentSort ? t.inv : t.textMute}>
                       {sort === 'top' ? 'Top' : 'New'}
                     </Sans>
                   </Pressable>
@@ -348,8 +350,10 @@ export const FeedPostCard = React.memo(function FeedPostCard({
               accessibilityRole="button"
               accessibilityLabel="Cancel reply"
               onPress={() => onSetReplyTo(post.id, null)}
+              style={[styles.replyBanner, { backgroundColor: t.surfaceHigh, borderColor: t.borderHi }]}
             >
-              <Sans size={12} color={t.textMute}>Replying to {replyTarget.user} · Cancel</Sans>
+              <Sans size={12} weight="600" color={t.text}>Replying to {replyTarget.user}</Sans>
+              <Sans size={12} weight="700" color={t.textMute}>Cancel</Sans>
             </Pressable>
           )}
           <View style={styles.commentInputRow}>
@@ -361,7 +365,7 @@ export const FeedPostCard = React.memo(function FeedPostCard({
               placeholderTextColor={t.textMute}
               maxLength={300}
               multiline
-              style={[styles.commentInput, { backgroundColor: t.surfaceHigh, color: t.text }]}
+              style={[styles.commentInput, { backgroundColor: t.surface, borderWidth: 2, borderColor: t.borderHi, color: t.text }]}
             />
             <NeoBtn
               small
@@ -399,9 +403,10 @@ export const FeedPostCard = React.memo(function FeedPostCard({
 const styles = StyleSheet.create({
   card: {
     marginBottom: 18,
-    borderRadius: 22,
+    borderRadius: 16,
     overflow: 'hidden',
-    borderWidth: 1,
+    borderWidth: 2,
+    borderBottomWidth: 5,
   },
   headerRow: {
     flexDirection: 'row',
@@ -452,7 +457,8 @@ const styles = StyleSheet.create({
   outingCard: {
     marginHorizontal: 12,
     marginVertical: 6,
-    borderRadius: 14,
+    borderRadius: 12,
+    borderWidth: 2,
     padding: 12,
     gap: sp.sm,
     flexDirection: 'row',
@@ -477,9 +483,29 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   commentsSection: {
-    borderTopWidth: 1,
+    borderTopWidth: 2,
     padding: 14,
     gap: sp.sm,
+  },
+  votePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    gap: 6,
+    minHeight: 28,
+  },
+  voteBtn: { paddingHorizontal: 4, paddingVertical: 2 },
+  replyLink: { paddingHorizontal: 8, paddingVertical: 4 },
+  replyBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1.5,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
   commentsHeader: {
     flexDirection: 'row',

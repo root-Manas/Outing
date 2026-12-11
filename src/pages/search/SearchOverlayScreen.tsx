@@ -16,7 +16,8 @@ import { Syne, Sans } from '../../components/Wordmark.tsx';
 import { ActivityBubblePicker } from '../../components/ActivityBubblePicker.tsx';
 import { PlaceLink } from '../../components/PlaceLink.tsx';
 import { LoadingPlaceholder } from '../../components/LoadingPlaceholder.tsx';
-import { normalizeMediaUrl, useAppStore } from '../../store/appStore.ts';
+import { normalizeMediaUrl, stableUserIdFromUuid, useAppStore } from '../../store/appStore.ts';
+import { applySocialAction } from '../../features/people/socialService.ts';
 import { usePeopleSuggestions } from '../../features/people/usePeopleSuggestions.ts';
 import { usePeopleSearch } from '../../features/people/usePeopleSearch.ts';
 import { useActivityCatalog } from '../../features/activities/activityService.ts';
@@ -38,6 +39,47 @@ type Row = {
   time?: number;
   remote?: boolean;
 };
+
+function PersonFollowButton({ owner, targetUid }: { owner?: string | null; targetUid: string }) {
+  const { t } = useTheme();
+  const [busy, setBusy] = useState(false);
+  const followState = useAppStore(s => s.getFollowState(stableUserIdFromUuid(targetUid)));
+  if (!owner || owner === targetUid) return null;
+  const active = followState === 'following' || followState === 'requested';
+  const label = busy ? 'Saving…' : followState === 'following' ? 'Following' : followState === 'requested' ? 'Requested' : 'Follow';
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: busy, selected: active }}
+      disabled={busy}
+      onPress={e => {
+        e.stopPropagation();
+        if (busy) return;
+        setBusy(true);
+        const action = followState === 'following' || followState === 'requested' ? 'unfollow' : 'follow';
+        void applySocialAction(owner, targetUid, action).finally(() => setBusy(false));
+      }}
+      style={{
+        minHeight: 36,
+        minWidth: 84,
+        paddingHorizontal: 12,
+        borderRadius: 8,
+        borderWidth: 2,
+        borderBottomWidth: 3.5,
+        borderColor: t.borderHi,
+        backgroundColor: active ? t.surface : t.invBg,
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: busy ? 0.6 : 1,
+      }}
+    >
+      <Sans size={12} weight="700" color={active ? t.text : t.inv}>
+        {label}
+      </Sans>
+    </Pressable>
+  );
+}
 
 function PersonAvatar({ name, url }: { name: string; url?: string }) {
   const { t } = useTheme();
@@ -297,9 +339,12 @@ export function SearchOverlayScreen({ navigation }: any) {
             flexDirection: 'row',
             alignItems: 'center',
             gap: 12,
-            borderRadius: 24,
+            borderRadius: 12,
+            borderWidth: 2,
+            borderBottomWidth: 3.5,
+            borderColor: t.borderHi,
             paddingHorizontal: 14,
-            backgroundColor: t.surfaceHigh,
+            backgroundColor: t.surface,
           }}
         >
           <Svg accessible={false} width={20} height={20} viewBox="0 0 24 24">
@@ -354,8 +399,8 @@ export function SearchOverlayScreen({ navigation }: any) {
         <View
           style={{
             flexDirection: 'row',
-            borderBottomWidth: 1,
-            borderColor: t.border,
+            borderBottomWidth: 2,
+            borderColor: t.borderHi,
           }}
         >
           {filters.map(f => (
@@ -370,8 +415,8 @@ export function SearchOverlayScreen({ navigation }: any) {
                 minHeight: 44,
                 alignItems: 'center',
                 justifyContent: 'center',
-                borderBottomWidth: 2,
-                borderColor: f === filter ? t.accent : 'transparent',
+                borderBottomWidth: 2.5,
+                borderColor: f === filter ? t.borderHi : 'transparent',
               }}
             >
               <Sans
@@ -435,20 +480,21 @@ export function SearchOverlayScreen({ navigation }: any) {
                       accessibilityState={{ selected: a.id === activity }}
                       onPress={() => selectActivity(a.id)}
                       style={{
-                        minHeight: 40,
+                        minHeight: 38,
                         paddingHorizontal: 14,
                         justifyContent: 'center',
-                        borderRadius: 20,
-                        borderWidth: 1,
-                        borderColor: a.id === activity ? t.text : t.border,
+                        borderRadius: 8,
+                        borderWidth: 2,
+                        borderBottomWidth: 3.5,
+                        borderColor: t.borderHi,
                         backgroundColor:
                           a.id === activity ? t.invBg : t.surface,
                       }}
                     >
                       <Sans
-                        size={14}
-                        weight="600"
-                        color={a.id === activity ? t.inv : t.textSub}
+                        size={13}
+                        weight="700"
+                        color={a.id === activity ? t.inv : t.text}
                       >
                         {a.label}
                         {a.id === activity ? '  ×' : ''}
@@ -468,7 +514,10 @@ export function SearchOverlayScreen({ navigation }: any) {
                   gap: 12,
                   marginTop: 12,
                   padding: 18,
-                  borderRadius: 18,
+                  borderRadius: 16,
+                  borderWidth: 2,
+                  borderBottomWidth: 5,
+                  borderColor: t.borderHi,
                   backgroundColor: t.invBg,
                 }}
               >
@@ -525,8 +574,14 @@ export function SearchOverlayScreen({ navigation }: any) {
             style={{
               flexDirection: 'row',
               alignItems: 'center',
-              paddingHorizontal: 20,
-              paddingVertical: 14,
+              marginHorizontal: 18,
+              marginBottom: 10,
+              padding: 14,
+              borderRadius: 14,
+              borderWidth: 2,
+              borderBottomWidth: 4,
+              borderColor: t.borderHi,
+              backgroundColor: t.surface,
               gap: 12,
             }}
           >
@@ -536,18 +591,20 @@ export function SearchOverlayScreen({ navigation }: any) {
               <View
                 style={{
                   width: 46,
-                  borderRadius: 12,
-                  backgroundColor: t.surfaceHigh,
+                  borderRadius: 8,
+                  borderWidth: 2,
+                  borderColor: t.borderHi,
+                  backgroundColor: t.invBg,
                   alignItems: 'center',
                   paddingVertical: 5,
                 }}
               >
-                <Sans size={11} color={t.textSub}>
+                <Sans size={10} weight="700" color={t.inv}>
                   {new Date(item.time).toLocaleDateString(undefined, {
                     month: 'short',
-                  })}
+                  }).toUpperCase()}
                 </Sans>
-                <Syne size={19} style={{ color: t.text }}>
+                <Syne size={18} style={{ color: t.inv }}>
                   {new Date(item.time).getDate()}
                 </Syne>
               </View>
@@ -565,6 +622,9 @@ export function SearchOverlayScreen({ navigation }: any) {
                 <PlaceLink value={item.venue} size={13} color={t.textSub} />
               )}
             </View>
+            {item.kind === 'People' && (
+              <PersonFollowButton owner={uid} targetUid={String(item.id)} />
+            )}
           </Pressable>
         )}
         ListEmptyComponent={
@@ -599,7 +659,7 @@ export function SearchOverlayScreen({ navigation }: any) {
         ListFooterComponent={
           <View style={{ paddingHorizontal: 20 }}>
             {loading && (
-              <LoadingPlaceholder label="Loading search results" />
+              <LoadingPlaceholder variant="list" label="Loading search results" />
             )}
             {error && (
               <>

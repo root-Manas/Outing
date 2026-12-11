@@ -36,6 +36,14 @@ export async function createOuting(input: CreateOutingInput): Promise<number> {
   return id;
 }
 
+export async function setOutingCover(outingId: number, coverUrl: string): Promise<void> {
+  const { error } = await supabase.rpc('set_outing_cover_v1', {
+    p_outing: outingId,
+    p_cover_url: coverUrl,
+  });
+  if (error && error.code !== 'PGRST202') throw error;
+}
+
 export interface EditOutingInput {
   outing_id: number;
   title: string;

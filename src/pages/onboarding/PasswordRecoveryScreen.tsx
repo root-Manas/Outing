@@ -94,8 +94,8 @@ export function PasswordRecoveryScreen({ initialEmail, onClose }: {
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: t.bg }}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 24, paddingTop: 48, gap: 14 }}>
-        {step !== 'done' && <Pressable accessibilityRole="button" disabled={busy} onPress={leave} style={{ alignSelf: 'flex-start', paddingVertical: 6 }}>
-          <Sans size={14} color={t.textMute}>← Back to login</Sans>
+        {step !== 'done' && <Pressable accessibilityRole="button" disabled={busy} onPress={leave} style={{ alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 8, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, borderRadius: 8, backgroundColor: t.surface }}>
+          <Sans size={13} weight="700" color={t.text}>← Back to login</Sans>
         </Pressable>}
         <Syne size={32} style={{ color: t.text }}>{title}</Syne>
         <Sans size={14} color={t.textMute} style={{ lineHeight: 23, marginBottom: 8 }}>{body}</Sans>
@@ -105,8 +105,8 @@ export function PasswordRecoveryScreen({ initialEmail, onClose }: {
           <NeoInput value={password} onChangeText={setPassword} placeholder="New password" editable={!busy} secureTextEntry autoComplete="new-password" />
           <NeoInput value={confirmation} onChangeText={setConfirmation} placeholder="Confirm new password" editable={!busy} secureTextEntry autoComplete="new-password" />
         </>}
-        {!!error && <View accessibilityRole="alert"><Sans size={14} color={t.danger}>{error}</Sans></View>}
-        <NeoBtn full disabled={busy} onPress={step === 'done' ? leave : () => { void submit(); }}>
+        {!!error && <View accessibilityRole="alert" style={{ borderWidth: 2, borderColor: t.danger, borderRadius: 10, padding: 10, backgroundColor: t.surface }}><Sans size={13} weight="600" color={t.danger}>{error}</Sans></View>}
+        <NeoBtn full invert disabled={busy} onPress={step === 'done' ? leave : () => { void submit(); }}>
           {busy ? 'Please wait…' : { email: 'Send reset code', code: 'Verify code', password: 'Save password', done: 'Back to login' }[step]}
         </NeoBtn>
         {step === 'email' && <Pressable accessibilityRole="button" disabled={busy} onPress={() => {
