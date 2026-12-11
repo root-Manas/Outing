@@ -30,6 +30,7 @@ import {
 } from '../../store/appStore.ts';
 import { initials as toInitials } from '../../lib/format';
 import { isUuid } from '../../app/routeHelpers.ts';
+import { checkTextSafetyLocal } from '../../features/moderation/contentModeration.ts';
 
 type ThreadType = 'direct' | 'group' | 'user';
 type RetryThreadType = Exclude<ThreadType, 'user'>;
@@ -435,6 +436,8 @@ export function ChatThreadScreen({ type, id, onBack, initialDraft }: ChatThreadS
         ? [input.trim(), draftPlace.label, `https://www.google.com/maps?q=${draftPlace.latitude},${draftPlace.longitude}`].filter(Boolean).join('\n')
         : input.trim() || 'Photo';
       if (content.length > 2000) throw new Error('Shorten the message before sending.');
+      const msgCheck = checkTextSafetyLocal(content);
+      if (!msgCheck.allowed) throw new Error(msgCheck.reason || 'This message violates community guidelines.');
       if (draftAttachment) {
         attachmentSendInFlight.current = true;
         setSendingAttachment(true);

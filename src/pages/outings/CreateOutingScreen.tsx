@@ -18,6 +18,7 @@ import { OutingInvitePeople, type InviteChoice } from '../../components/outings/
 import { outingScheduleWindow, validNewOutingDate } from '../../features/outings/outingSchedule.ts';
 import { createOuting, setOutingCover } from '../../features/outings/outingLifecycle';
 import { Validation } from '../../lib/validation.ts';
+import { moderateContent } from '../../features/moderation/contentModeration.ts';
 
 type AccessType = 'public_open' | 'public_review';
 type Step = 'create' | 'access';
@@ -131,6 +132,11 @@ export function CreateOutingScreen({ navigation }: any) {
     publishLock.current = true;
     setPublishing(true);
     try {
+      const textMod = await moderateContent({ text: `${form.title.trim()} ${form.outingDetails.trim()}` });
+      if (!textMod.allowed) {
+        setPrompt({ visible: true, title: 'Outing blocked', message: textMod.reason || 'This text violates community guidelines.' });
+        return;
+      }
       if (__DEV__ && !currentUserUid) {
         const groupInvitees = (showInviteBlock ? selectedGroupIds : []).flatMap(id => groupMembers[id] || []);
         const { outingId } = createLocalOuting({
@@ -164,8 +170,15 @@ export function CreateOutingScreen({ navigation }: any) {
           mimeType: coverPhoto.mimeType,
           userId: currentUserUid,
         });
-        const resolvedCover = uploaded.success && uploaded.url ? uploaded.url : coverPhoto.uri;
-        uploadedCoverUrl = resolvedCover;
+        let resolvedCover = uploaded.success && uploaded.url ? uploaded.url : coverPhoto.uri;
+        if (uploaded.success && uploaded.url) {
+          const imgMod = await moderateContent({ imageUrl: uploaded.url });
+          if (!imgMod.allowed) {
+            setPrompt({ visible: true, title: 'Cover image blocked', message: imgMod.reason || 'Explicit cover images are not allowed.' });
+            resolvedCover = '';
+          }
+        }
+        uploadedCoverUrl = resolvedCover || undefined;
         rememberOutingCover(outingId, resolvedCover);
         if (uploaded.success && uploaded.url) {
           await setOutingCover(outingId, uploaded.url).catch(() => undefined);

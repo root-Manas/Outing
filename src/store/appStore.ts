@@ -3639,7 +3639,9 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             discoveryOnly: byId.get(Number(o.id))?.discoveryOnly ?? !byId.has(Number(o.id)),
             title: String(o.title || 'Outing'),
             activity: String(o.activity_id || 'other'),
-            coverUrl: normalizeMediaUrl(o.cover_url || o.coverUrl) || byId.get(Number(o.id))?.coverUrl || localOutingCoverById.get(Number(o.id)) || undefined,
+            coverUrl: o.cover_url === null
+              ? undefined
+              : (normalizeMediaUrl(o.cover_url || o.coverUrl) || byId.get(Number(o.id))?.coverUrl || localOutingCoverById.get(Number(o.id)) || undefined),
             group: byId.get(Number(o.id))?.group || 'Group',
             groupId: Number(o.group_id || 0),
             ...schedule,
@@ -3766,7 +3768,9 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
               id: o.id,
               title: o.title,
               activity: o.activity_id || 'other',
-              coverUrl: normalizeMediaUrl(o.cover_url || o.coverUrl) || state.outings.find(previous => previous.id === o.id)?.coverUrl || localOutingCoverById.get(o.id) || undefined,
+              coverUrl: o.cover_url === null
+                ? undefined
+                : (normalizeMediaUrl(o.cover_url || o.coverUrl) || state.outings.find(previous => previous.id === o.id)?.coverUrl || localOutingCoverById.get(o.id) || undefined),
               group: groupName,
               groupId: o.group_id || 0,
               ...schedule,

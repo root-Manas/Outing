@@ -21,6 +21,8 @@ jest.mock('../src/components/outings/OutingVenueInput.tsx', () => ({ OutingVenue
 jest.mock('../src/components/NeoBtn.tsx', () => ({ NeoBtn: 'NeoBtn' }));
 jest.mock('../src/components/Header.tsx', () => ({ Header: 'Header' }));
 jest.mock('react-native-svg', () => ({ __esModule: true, default: 'Svg', Path: 'Path' }));
+jest.mock('react-native-image-picker', () => ({ launchImageLibrary: jest.fn() }));
+jest.mock('../src/features/media/uploadService.ts', () => ({ uploadMedia: jest.fn() }));
 jest.mock('../src/components/Wordmark.tsx', () => ({ Sans: 'Sans', Syne: 'Syne' }));
 jest.mock('../src/theme/ThemeContext.tsx', () => ({ useTheme: () => ({ t: {} }) }));
 jest.mock('../src/features/outings/useOutingOccupancy.ts', () => ({ useOutingOccupancy: () => {} }));

@@ -12,7 +12,7 @@ UPDATE public.profiles p
 CREATE TEMP TABLE hosted_events AS
   WITH inserted AS (
     INSERT INTO public.outings(title, host_id, start_time, max_attendees, status, join_mode, is_private)
-    SELECT 'Hosted ' || n, (SELECT uid FROM members WHERE n = 1), now() - (n || ' days')::interval, 8, 'upcoming', 'instant', false
+    SELECT 'Hosted ' || n, (SELECT uid FROM members WHERE n = 1), now() + (n || ' days')::interval, 8, 'upcoming', 'instant', false
     FROM generate_series(1, 2) n
     RETURNING id, title
   ) SELECT * FROM inserted;
@@ -20,8 +20,8 @@ CREATE TEMP TABLE hosted_events AS
 CREATE TEMP TABLE peer_events AS
   WITH inserted AS (
     INSERT INTO public.outings(title, host_id, start_time, max_attendees, status, join_mode, is_private)
-    SELECT 'Peer ' || n, (SELECT uid FROM members WHERE n = 2), now() - (n || ' hours')::interval, 10,
-      CASE WHEN n = 23 THEN 'cancelled' ELSE 'upcoming' END, 'instant', false
+    SELECT 'Peer ' || n, (SELECT uid FROM members WHERE n = 2), now() + (n || ' hours')::interval, 10,
+      (CASE WHEN n = 23 THEN 'cancelled' ELSE 'upcoming' END)::public.outing_status, 'instant', false
     FROM generate_series(1, 23) n
     RETURNING id, title
   ) SELECT * FROM inserted;
@@ -44,6 +44,7 @@ SELECT ok(
   'anonymous cannot execute get_profile_attended_outings_v1'
 );
 
+GRANT SELECT ON members TO authenticated;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', (SELECT uid::text FROM members WHERE n = 1), true);
 

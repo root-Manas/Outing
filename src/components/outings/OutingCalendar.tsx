@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, View, type TextStyle, type ViewStyle } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext.tsx';
 import { localTimeChoices, outingScheduleWindow } from '../../features/outings/outingSchedule.ts';
 import { Sans, Syne } from '../Wordmark.tsx';
@@ -203,7 +203,7 @@ export function OutingCalendar({ date, onChange }: { date: Date; onChange: (next
   );
 }
 
-const styles = StyleSheet.create({
+const styles: Record<string, ViewStyle | TextStyle> = {
   card: { borderRadius: 16, borderWidth: 2, borderBottomWidth: 5, overflow: 'hidden' },
   calBody: { paddingHorizontal: 10, paddingTop: 6, paddingBottom: 8 },
   monthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 },
@@ -250,4 +250,4 @@ const styles = StyleSheet.create({
   },
   dstRow: { flexDirection: 'row', gap: 12 },
   dstBtn: { minHeight: 36, justifyContent: 'center' },
-});
+};

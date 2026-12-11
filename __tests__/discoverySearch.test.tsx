@@ -55,6 +55,7 @@ jest.mock('../src/features/outings/useOutingClock.ts', () => ({
 jest.mock('../src/store/appStore.ts', () => ({
   useAppStore: (select: any) => select(mockState),
   normalizeMediaUrl: (url: string | undefined) => url || '',
+  stableUserIdFromUuid: (uid: string) => uid.length + 100,
 }));
 jest.mock('../src/lib/supabaseClient.ts', () => ({
   supabase: { rpc: jest.fn() },
@@ -71,6 +72,7 @@ const mockState = {
   outings: [],
   groups: [],
   outingParticipants: {},
+  getFollowState: () => 'none' as const,
 };
 const rpc = supabase.rpc as jest.Mock;
 const nav = { navigate: jest.fn() };

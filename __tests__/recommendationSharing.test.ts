@@ -1,3 +1,4 @@
+jest.mock('../src/components/AppDialog.tsx', () => ({ showAppAlert: jest.fn() }));
 import { Platform, Share } from 'react-native';
 import { shareContent } from '../src/features/people/shareContent.ts';
 import { readRecommendationPreferences, setRecommendationPreferences } from '../src/features/outings/recommendationPreferences.ts';
