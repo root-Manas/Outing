@@ -11,4 +11,5 @@ declare module '@env' {
   export const SUPABASE_PROJECT_ID: string;
   export const SUPABASE_PUBLISHABLE_KEY: string;
   export const SUPABASE_SECRET_KEY: string;
+  export const MAPBOX_ACCESS_TOKEN: string;
 }

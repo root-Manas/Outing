@@ -1,5 +1,6 @@
 import { Platform, PermissionsAndroid } from 'react-native';
 import type { GeolocationResponse } from '@react-native-community/geolocation';
+import { getMapboxToken } from './mapboxConfig.ts';
 import {
   checkLocationPermissionSilent,
   requestLocationPermissionOS,
@@ -127,6 +128,30 @@ export async function reverseGeocodePlace(latitude: number, longitude: number): 
   const key = `${latitude.toFixed(4)},${longitude.toFixed(4)}`;
   const hit = placeCache.get(key);
   if (hit) return hit;
+
+  const mapboxToken = getMapboxToken();
+  if (mapboxToken) {
+    const mbController = new AbortController();
+    const mbTimer = setTimeout(() => mbController.abort(), 3000);
+    try {
+      const mbUrl = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(String(longitude))},${encodeURIComponent(String(latitude))}.json?limit=1&types=poi,address,neighborhood,locality,place&access_token=${encodeURIComponent(mapboxToken)}`;
+      const mbRes = await fetch(mbUrl, { signal: mbController.signal });
+      if (mbRes.ok) {
+        const mbJson = await mbRes.json();
+        const feat = Array.isArray(mbJson?.features) ? mbJson.features[0] : null;
+        const mbLabel = (typeof feat?.text === 'string' && feat.text.trim())
+          ? (typeof feat?.place_name === 'string' ? feat.place_name.split(',').slice(0, 2).join(',').trim() : feat.text.trim())
+          : (typeof feat?.place_name === 'string' ? feat.place_name.trim() : '');
+        if (mbLabel) {
+          placeCache.set(key, mbLabel);
+          return mbLabel;
+        }
+      }
+    } catch {
+    } finally {
+      clearTimeout(mbTimer);
+    }
+  }
 
   const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(latitude))}&lon=${encodeURIComponent(String(longitude))}&zoom=16&addressdetails=1`;
   const controller = new AbortController();

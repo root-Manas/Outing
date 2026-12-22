@@ -112,9 +112,10 @@ export function useSavedPostList(owner: string | undefined, ids: number[], posts
     if (!owner || !missing) return;
     let active = true;
     const rows = cache.current.rows;
+    const captionsRef = pendingCaptions.current;
     async function load() {
       const pending = missing.split(',').map(Number).filter(id => !rows.has(id));
-      for (const id of pending) pendingCaptions.current.set(id, undefined);
+      for (const id of pending) captionsRef.set(id, undefined);
       for (let i = 0; i < pending.length; i += 50) {
         const batch = pending.slice(i, i + 50);
         const {data, error} = await supabase.rpc('read_saved_posts_v1', {p_ids: batch});
@@ -124,16 +125,16 @@ export function useSavedPostList(owner: string | undefined, ids: number[], posts
         for (const row of data) if (row && batch.includes(row.id)) rows.set(row.id, {
           id: row.id, authorUserId: row.user_id, user: row.author_name, avatar: row.author_name?.slice(0,2).toUpperCase() || '',
           avatarUrl: normalizeMediaUrl(row.author_avatar_url), activity: row.activity_id,
-          time: new Date(row.created_at).toLocaleDateString(), text: pendingCaptions.current.get(row.id) ?? row.text, likes: row.likes_count,
+          time: new Date(row.created_at).toLocaleDateString(), text: captionsRef.get(row.id) ?? row.text, likes: row.likes_count,
           comments: row.comments_count, likedByUser: row.liked_by_me, location: row.location_name,
           mediaUrl: normalizeMediaUrl(row.media_url), mediaKind: row.media_kind, outingId: row.outing_id,
         });
-        for (const id of batch) pendingCaptions.current.delete(id);
+        for (const id of batch) captionsRef.delete(id);
       }
       if (active) setLoaded({key, scope, rows: new Map(rows), failed: false});
     }
     void load().catch(() => { if (active) setLoaded({key, scope, rows: new Map(rows), failed: true}); });
-    return () => { active = false; pendingCaptions.current.clear(); };
+    return () => { active = false; captionsRef.clear(); };
   }, [owner, missing, scope, key]);
   const items = useMemo(() => {
     const found = loaded?.scope === scope ? loaded.rows : undefined;

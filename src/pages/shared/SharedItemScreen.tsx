@@ -34,7 +34,8 @@ export function SharedItemScreen({ route, navigation }: any) {
           avatar: (data.author_name || 'ME').slice(0, 2).toUpperCase(), avatarUrl: normalizeMediaUrl(data.author_avatar_url),
           activity: data.activity_id, time: new Date(data.created_at).toLocaleDateString(), text: data.text || '',
           likes: data.likes_count, comments: data.comments_count, likedByUser: data.liked_by_me, location: data.location_name, postArea: useAppStore.getState().posts.find(item => item.id === id)?.postArea,
-          mediaUrl: normalizeMediaUrl(data.media_url), mediaKind: data.media_kind, outingId: data.outing_id };
+          mediaUrl: normalizeMediaUrl(data.media_url), mediaKind: data.media_kind, outingId: data.outing_id,
+          outingPhase: data.outing_phase === 'post' ? 'post' : data.outing_phase === 'pre' ? 'pre' : undefined };
         useAppStore.setState(state => ({ posts: replaceItem(state.posts, post), likedPosts: { ...state.likedPosts, [id]: data.liked_by_me } }));
         navigation.replace('PostDetails', { postId: id, sharedPost: post, sharedFor: uid });
       } else if (kind === 'outing') {
@@ -52,7 +53,15 @@ export function SharedItemScreen({ route, navigation }: any) {
           || undefined;
         const event: Outing = { id, title: data.title, activity: data.activity_id, group: data.group_name || 'Group',
           groupId: data.group_id, host: data.host_name, hostUserId: data.host_id, createdBy: stableUserIdFromUuid(data.host_id),
-          ...localOutingSchedule(data.start_time), location: data.location_name || description.location || 'TBD',
+          ...localOutingSchedule(data.start_time),
+          endTime: typeof data.end_time === 'string' ? data.end_time : undefined,
+          joinClosesAt: typeof data.join_closes_at === 'string' ? data.join_closes_at : undefined,
+          venuePoint: typeof data.venue_latitude === 'number' && Number.isFinite(data.venue_latitude)
+            && typeof data.venue_longitude === 'number' && Number.isFinite(data.venue_longitude)
+            && Math.abs(data.venue_latitude) <= 90 && Math.abs(data.venue_longitude) <= 180
+            ? { latitude: data.venue_latitude, longitude: data.venue_longitude }
+            : useAppStore.getState().outings.find(item => item.id === id)?.venuePoint,
+          location: data.location_name || description.location || 'TBD',
           coverUrl: resolvedCoverUrl,
           attendees: data.attendance_count, max: data.max_attendees, visibility: data.is_private ? 'private' : 'public',
           joinMode: data.join_mode, invitedUserIds: attendance === 'invited' ? [member] : [],
@@ -74,7 +83,7 @@ export function SharedItemScreen({ route, navigation }: any) {
     }
     void load().catch(() => { if (active && useAppStore.getState().session?.user.id === uid) { if (fromNotification) navigation.replace('Notifications'); else setStatus('error'); } });
     return () => { active = false; };
-  }, [kind, id, uid, navigation, attempt, fromNotification]);
+  }, [kind, id, uid, navigation, attempt, fromNotification, routeCoverUrl]);
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header back onBack={() => navigation.goBack()} title="Shared link" showNotification={false} />

@@ -52,6 +52,7 @@ const getOwnMessageDeliveryState = (msg: DirectMessage): MessageDeliveryState | 
 
 interface ChatThreadScreenProps {
   initialDraft?: string;
+  initialDisplayName?: string;
   type: ThreadType;
   id: UserRef;
   onBack: () => void;
@@ -195,7 +196,7 @@ const Bubble = React.memo(function Bubble({
   );
 });
 
-export function ChatThreadScreen({ type, id, onBack, initialDraft }: ChatThreadScreenProps) {
+export function ChatThreadScreen({ type, id, onBack, initialDraft, initialDisplayName }: ChatThreadScreenProps) {
   const { t } = useTheme();
   const inputRef = useRef<TextInput>(null);
   const isFocused = useIsFocused();
@@ -280,14 +281,17 @@ export function ChatThreadScreen({ type, id, onBack, initialDraft }: ChatThreadS
         return;
       }
       const targetUserId = stableUserIdFromUuid(validUserThreadUid);
-      const directId = openDirectConversation(targetUserId, undefined, validUserThreadUid);
+      let directId = openDirectConversation(targetUserId, undefined, validUserThreadUid);
+      if (directId <= 0) {
+        directId = createDirectConversation(targetUserId, undefined, validUserThreadUid);
+      }
       if (directId > 0) { setActiveType('direct'); setActiveId(directId); }
       else { setActiveType('user'); setActiveId(validUserThreadUid); }
     } else {
       setActiveType(type);
       setActiveId(id);
     }
-  }, [type, id, openDirectConversation, validUserThreadUid]);
+  }, [type, id, openDirectConversation, createDirectConversation, validUserThreadUid]);
 
   const getNumericUserId = useCallback((uid: UserRef) => (
     typeof uid === 'number' ? uid : (isUuid(uid) ? stableUserIdFromUuid(uid) : 0)
@@ -297,11 +301,16 @@ export function ChatThreadScreen({ type, id, onBack, initialDraft }: ChatThreadS
     const num = getNumericUserId(userId);
     if (typeof userId === 'string' && !isUuid(userId)) return { id: userId, num, name: 'Member', avatar: '👤' };
     if (String(userId) === String(currentUserId)) return { id: userId, num, name: 'You', avatar: 'YOU' };
-    const name = chatGroups.find(group => group.id === Number(activeId))?.memberNames?.[num] || directConversations.find(conv => conv.userId === num)?.displayName;
+    const name = chatGroups.find(group => group.id === Number(activeId))?.memberNames?.[num]
+      || directConversations.find(conv => conv.userId === num)?.displayName
+      || (validUserThreadUid && String(userId) === String(num) || userId === validUserThreadUid ? initialDisplayName : undefined);
     return { id: userId, num, name: name || 'Member', avatar: name?.trim().slice(0, 1).toUpperCase() || 'M' };
-  }, [activeId, chatGroups, currentUserId, directConversations, getNumericUserId]);
+  }, [activeId, chatGroups, currentUserId, directConversations, getNumericUserId, initialDisplayName, validUserThreadUid]);
 
   const recipient = useRef(validUserThreadUid || directConversations.find(c => type === 'direct' && c.id === Number(id))?.targetUserUid);
+  useEffect(() => {
+    recipient.current = validUserThreadUid || directConversations.find(c => type === 'direct' && c.id === Number(id))?.targetUserUid;
+  }, [validUserThreadUid, directConversations, type, id]);
   const activeDirect = activeType === 'direct'
     ? directConversations.find(c => recipient.current ? c.targetUserUid === recipient.current : c.id === Number(activeId))
     : null;

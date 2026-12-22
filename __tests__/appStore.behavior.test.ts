@@ -814,7 +814,7 @@ describe('feed RPC outcomes and Saved-only mutations', () => {
     rpc.mockResolvedValueOnce({error: {message: 'offline'}}).mockResolvedValueOnce({data: [], error: null});
     await expect(useAppStore.getState().fetchFeed(undefined, undefined, {force: true})).resolves.toBe('failed');
     await expect(useAppStore.getState().fetchFeed(undefined, undefined, {force: true})).resolves.toBe('loaded');
-    expect(rpc).toHaveBeenLastCalledWith('get_feed_v1', expect.objectContaining({p_user_id: owner}));
+    expect(rpc).toHaveBeenLastCalledWith('get_feed_v2', expect.objectContaining({p_user_id: owner}));
   });
 
   it.each([[1, 2], [3, 4]])('shares background reads but runs a forced refresh for %s, %s', async (lat, lng) => {
@@ -830,7 +830,7 @@ describe('feed RPC outcomes and Saved-only mutations', () => {
     const refreshed = fetchFeed(lat, lng, {force: true});
     expect(rpc).toHaveBeenCalledTimes(2);
     await expect(refreshed).resolves.toBe('loaded');
-    expect(rpc).toHaveBeenLastCalledWith('get_feed_v1', expect.objectContaining({p_lat: lat, p_lng: lng}));
+    expect(rpc).toHaveBeenLastCalledWith('get_feed_v2', expect.objectContaining({p_lat: lat, p_lng: lng}));
     finishOld({data: [{id: 8, text: 'Stale'}], error: null});
     await Promise.all([old, shared]);
     expect(useAppStore.getState().posts.map(item => item.id)).toEqual([9]);
@@ -845,7 +845,7 @@ describe('feed RPC outcomes and Saved-only mutations', () => {
     const old = fetchFeed(1, 2);
     useAppStore.setState({session: {user: {id: 'new-owner'}} as any});
     const next = fetchFeed(1, 2);
-    expect(rpc).toHaveBeenLastCalledWith('get_feed_v1', expect.objectContaining({p_user_id: 'new-owner'}));
+    expect(rpc).toHaveBeenLastCalledWith('get_feed_v2', expect.objectContaining({p_user_id: 'new-owner'}));
     await expect(next).resolves.toBe('loaded');
     finishOld({data: [{id: 8}], error: null});
     await expect(old).resolves.toBe('superseded');

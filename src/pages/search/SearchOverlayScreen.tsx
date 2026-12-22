@@ -175,7 +175,7 @@ export function SearchOverlayScreen({ navigation }: any) {
       for (const o of outings) {
         const date = outingStart(o).getTime();
         if (
-          !(date > now) ||
+          !(date + 4 * 3600_000 >= now) ||
           (activity && o.activity !== activity) ||
           !canBrowseOuting(o, userId, attendance[o.id]?.[userId], uid)
         )
@@ -264,7 +264,7 @@ export function SearchOverlayScreen({ navigation }: any) {
   const topics = useMemo(() => {
     const visible = outings.filter(
       o =>
-        outingStart(o).getTime() > now &&
+        outingStart(o).getTime() + 4 * 3600_000 >= now &&
         canBrowseOuting(o, userId, attendance[o.id]?.[userId], uid),
     );
     return [
@@ -513,37 +513,53 @@ export function SearchOverlayScreen({ navigation }: any) {
                   flexDirection: 'row',
                   gap: 12,
                   marginTop: 12,
-                  padding: 18,
+                  padding: 16,
                   borderRadius: 16,
-                  borderWidth: 2,
-                  borderBottomWidth: 5,
+                  borderWidth: 1.5,
+                  borderBottomWidth: 3,
                   borderColor: t.borderHi,
-                  backgroundColor: t.invBg,
+                  backgroundColor: t.surface,
                 }}
               >
-                <View style={{ flex: 1, gap: 8 }}>
-                  <Sans size={13} color={t.inv}>
+                <View style={{ flex: 1, gap: 6 }}>
+                  <Sans size={12} weight="700" color={t.accent}>
                     {feature.detail}
                   </Sans>
-                  <Syne size={25} style={{ color: t.inv }}>
+                  <Syne size={22} style={{ color: t.text }}>
                     {feature.title}
                   </Syne>
-                  {!!counts.get(Number(feature.id)) && <Sans size={12} color={t.inv}>{socialProofLabel(counts.get(Number(feature.id)))}</Sans>}
-                  {feature.venue && (
-                    <PlaceLink value={feature.venue} color={t.inv} />
+                  {!!counts.get(Number(feature.id)) && (
+                    <Sans size={12} color={t.textSub}>
+                      {socialProofLabel(counts.get(Number(feature.id)))}
+                    </Sans>
                   )}
-                  <Sans size={13} color={t.inv}>
+                  {feature.venue && (
+                    <PlaceLink value={feature.venue} color={t.textSub} />
+                  )}
+                  <Sans size={12} color={t.textDim}>
                     {shortTime(feature.time!)}
                   </Sans>
                 </View>
-                <View style={{ minWidth: 58, alignItems: 'center' }}>
-                  <Syne size={36} style={{ color: t.inv }}>
+                <View
+                  style={{
+                    minWidth: 54,
+                    alignSelf: 'flex-start',
+                    alignItems: 'center',
+                    paddingVertical: 8,
+                    paddingHorizontal: 10,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: t.border,
+                    backgroundColor: t.surfaceHigh,
+                  }}
+                >
+                  <Syne size={28} style={{ color: t.text }}>
                     {new Date(feature.time!).getDate()}
                   </Syne>
-                  <Sans size={14} color={t.inv}>
+                  <Sans size={12} weight="700" color={t.textSub}>
                     {new Date(feature.time!).toLocaleDateString(undefined, {
                       month: 'short',
-                    })}
+                    }).toUpperCase()}
                   </Sans>
                 </View>
               </Pressable>
@@ -578,8 +594,8 @@ export function SearchOverlayScreen({ navigation }: any) {
               marginBottom: 10,
               padding: 14,
               borderRadius: 14,
-              borderWidth: 2,
-              borderBottomWidth: 4,
+              borderWidth: 1.5,
+              borderBottomWidth: 3,
               borderColor: t.borderHi,
               backgroundColor: t.surface,
               gap: 12,
@@ -591,20 +607,20 @@ export function SearchOverlayScreen({ navigation }: any) {
               <View
                 style={{
                   width: 46,
-                  borderRadius: 8,
-                  borderWidth: 2,
-                  borderColor: t.borderHi,
-                  backgroundColor: t.invBg,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: t.border,
+                  backgroundColor: t.surfaceHigh,
                   alignItems: 'center',
                   paddingVertical: 5,
                 }}
               >
-                <Sans size={10} weight="700" color={t.inv}>
+                <Sans size={10} weight="700" color={t.textSub}>
                   {new Date(item.time).toLocaleDateString(undefined, {
                     month: 'short',
                   }).toUpperCase()}
                 </Sans>
-                <Syne size={18} style={{ color: t.inv }}>
+                <Syne size={18} style={{ color: t.text }}>
                   {new Date(item.time).getDate()}
                 </Syne>
               </View>

@@ -25,8 +25,8 @@ import { readMediaArea } from '../../features/media/mediaArea.ts';
 import { Validation } from '../../lib/validation.ts';
 import { feedPreviewUrl } from '../../features/media/feedPreview.ts';
 import { checkTextSafetyLocal, moderateContent } from '../../features/moderation/contentModeration.ts';
+import { computeOutingPostPhase } from '../../features/outings/outingCheckIn.ts';
 import { pickComposerMedia, type MediaSource } from '../../features/media/captureMedia.ts';
-import { MediaSourceOptions } from '../../components/MediaSourceOptions.tsx';
 import { ComposerMediaKind, ComposerMode, getComposerValidationError } from '../../features/feed/feedComposerValidation.ts';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useTransientNotice } from '../../hooks/useTransientNotice';
@@ -165,10 +165,33 @@ export function FeedScreen({ route, navigation }: any) {
     [currentUserId, invitations, outingParticipants, outings, session?.user?.id],
   );
 
-  const outingOptions = useMemo(
-    () => visibleOutings.filter(o => outingStart(o).getTime() >= Date.now()).sort((a,b) => outingStart(a).getTime() - outingStart(b).getTime()),
-    [visibleOutings],
-  );
+  const outingOptions = useMemo(() => {
+    const uid = session?.user?.id;
+    const nowMs = Date.now();
+    return visibleOutings
+      .filter((o) => {
+        if (outingStart(o).getTime() >= nowMs) return true;
+        const { canPostRecap } = computeOutingPostPhase(o, {
+          userId: currentUserId,
+          uid,
+          status: getOutingStatus(o.id, currentUserId),
+        }, nowMs);
+        return canPostRecap;
+      })
+      .sort((a, b) => outingStart(a).getTime() - outingStart(b).getTime());
+  }, [visibleOutings, session?.user?.id, currentUserId, getOutingStatus]);
+
+  useEffect(() => {
+    const recapId = route?.params?.recapOutingId;
+    if (typeof recapId !== 'number') return;
+    setComposerMode('outing');
+    setSelectedOutingId(recapId);
+    setDraft('');
+    setSelectedMedia(null);
+    setComposerError('');
+    setComposeVisible(true);
+    navigation.setParams({ recapOutingId: undefined });
+  }, [route?.params?.recapOutingId, navigation]);
 
   const profile = useAppStore((s) => s.profile);
 
@@ -327,6 +350,14 @@ export function FeedScreen({ route, navigation }: any) {
         return;
       }
 
+      const outingPhase = taggedOuting
+        ? computeOutingPostPhase(taggedOuting, {
+            userId: currentUserId,
+            uid: session?.user?.id,
+            status: getOutingStatus(taggedOuting.id, currentUserId),
+          }).phase
+        : undefined;
+
       const nextPost: Post = {
         id: Date.now(), user: 'You', avatar: profile.initials || 'ME',
         authorUserId: session?.user?.id,
@@ -335,6 +366,7 @@ export function FeedScreen({ route, navigation }: any) {
         likes: 0, comments: 0, location: selectedMedia ? (area ? postAreaLabel(area) : undefined) : profileCity,
         geoTagged: !!(selectedMedia && area), postArea: selectedMedia ? area : undefined,
         mediaKind: selectedMedia?.kind, mediaUrl: uploadedUrl, outingId: taggedOuting?.id,
+        outingPhase,
       };
 
       const published = await createPost(nextPost);
@@ -810,7 +842,16 @@ export function FeedScreen({ route, navigation }: any) {
                     <Syne size={14} style={{ color: t.text }}>{profile.name || 'You'}</Syne>
                     <Sans size={11} color={t.textMute}>
                       {composerMode === 'outing' && selectedOutingId
-                        ? `Tagging: ${visibleOutings.find(o => o.id === selectedOutingId)?.title || 'Outing'}`
+                        ? (() => {
+                            const o = visibleOutings.find(x => x.id === selectedOutingId);
+                            if (!o) return 'Tagging: Outing';
+                            const { phase } = computeOutingPostPhase(o, {
+                              userId: currentUserId,
+                              uid: session?.user?.id,
+                              status: getOutingStatus(o.id, currentUserId),
+                            });
+                            return `Tagging: ${o.title} (${phase === 'post' ? 'Verified Recap · +20 XP' : 'Pre-Outing'})`;
+                          })()
                         : `Activity: ${activityCatalog.find(a => a.id === selectedActivity)?.label || 'Choose'}`}
                     </Sans>
                   </View>
@@ -911,19 +952,29 @@ export function FeedScreen({ route, navigation }: any) {
                       keyExtractor={o => String(o.id)}
                       showsHorizontalScrollIndicator={false}
                       contentContainerStyle={{ gap: 8, paddingVertical: 6 }}
-                      renderItem={({ item: o }) => (
-                        <Pressable
-                          onPress={() => setSelectedOutingId(o.id)}
-                          style={{ width: 180, padding: 12, backgroundColor: t.surface, borderRadius: 12, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi }}
-                        >
-                          <Syne size={13} style={{ color: t.text }} numberOfLines={1}>
-                            {o.title}
-                          </Syne>
-                          <Sans size={12} color={t.textMute}>
-                            {o.date} · {o.time}
-                          </Sans>
-                        </Pressable>
-                      )}
+                      renderItem={({ item: o }) => {
+                        const { phase } = computeOutingPostPhase(o, {
+                          userId: currentUserId,
+                          uid: session?.user?.id,
+                          status: getOutingStatus(o.id, currentUserId),
+                        });
+                        return (
+                          <Pressable
+                            onPress={() => setSelectedOutingId(o.id)}
+                            style={{ width: 190, padding: 12, backgroundColor: t.surface, borderRadius: 12, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, gap: 3 }}
+                          >
+                            <Sans size={10} weight="700" color={t.textMute} style={{ letterSpacing: 0.6 }}>
+                              {phase === 'post' ? 'RECAP · +20 XP' : 'PRE-OUTING'}
+                            </Sans>
+                            <Syne size={13} style={{ color: t.text }} numberOfLines={1}>
+                              {o.title}
+                            </Syne>
+                            <Sans size={12} color={t.textMute}>
+                              {o.date} · {o.time}
+                            </Sans>
+                          </Pressable>
+                        );
+                      }}
                     />
                   ) : (
                     <Sans size={13} color={t.textMute}>

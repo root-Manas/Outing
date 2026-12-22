@@ -10,8 +10,8 @@ export function SplashScreen() {
       <Text accessibilityLabel="Outing" style={[styles.wordmark, { color: t.text }]}>
         Outing<Text style={{ color: t.accent }}>.</Text>
       </Text>
-      <View style={[styles.rule, { backgroundColor: t.borderHi }]} />
-      <Text style={[styles.tagline, { color: t.text }]}>Real plans, real people. Meet up nearby.</Text>
+      <View style={[styles.rule, { backgroundColor: t.text }]} />
+      <Text style={[styles.tagline, { color: t.text }]}>Find your people. Make a plan nearby.</Text>
       <Text style={[styles.footer, { color: t.textMute }]}>Free to join · Community-first</Text>
     </View>
   );

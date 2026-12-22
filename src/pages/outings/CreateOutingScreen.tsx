@@ -6,6 +6,7 @@ import { BackHandler, Image, Keyboard, View, ScrollView, Text, TextInput, Pressa
 import { launchImageLibrary } from 'react-native-image-picker';
 import { useTheme } from '../../theme/ThemeContext.tsx';
 import { OutingCalendar } from '../../components/outings/OutingCalendar.tsx';
+import { computeJoinClosesAt, JoinCutoffPicker, type CutoffState } from '../../components/outings/JoinCutoffPicker.tsx';
 import { Header } from '../../components/Header.tsx';
 import { Syne, Sans } from '../../components/Wordmark.tsx';
 import { NeoBtn } from '../../components/NeoBtn.tsx';
@@ -16,7 +17,7 @@ import { uploadMedia } from '../../features/media/uploadService.ts';
 import { rememberOutingCover, useAppStore } from '../../store/appStore.ts';
 import { OutingInvitePeople, type InviteChoice } from '../../components/outings/OutingInvitePeople.tsx';
 import { outingScheduleWindow, validNewOutingDate } from '../../features/outings/outingSchedule.ts';
-import { createOuting, setOutingCover } from '../../features/outings/outingLifecycle';
+import { createOuting, setOutingCover, setOutingScheduleOptions } from '../../features/outings/outingLifecycle';
 import { Validation } from '../../lib/validation.ts';
 import { moderateContent } from '../../features/moderation/contentModeration.ts';
 
@@ -51,6 +52,8 @@ export function CreateOutingScreen({ navigation }: any) {
   const [form, setForm] = useState({ title: '', activity: 'coffee', groupName: '', location: '', outingDetails: '', capacity: '20' });
   const [coverPhoto, setCoverPhoto] = useState<{ uri: string; fileName?: string; mimeType?: string } | null>(null);
   const [dateTime, setDateTime] = useState(() => { const { min } = outingScheduleWindow(); min.setHours(9); return min; });
+  const [endDateTime, setEndDateTime] = useState(() => { const { min } = outingScheduleWindow(); min.setHours(11); return min; });
+  const [cutoff, setCutoff] = useState<CutoffState>({ key: 'start', customAmount: '12', customUnit: 'hours' });
   const [activityPickerVisible, setActivityPickerVisible] = useState(false);
   const [access, setAccess] = useState<AccessType>('public_open');
   const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([]);
@@ -73,6 +76,8 @@ export function CreateOutingScreen({ navigation }: any) {
   const showInviteBlock = access === 'public_review';
 
 
+  const joinClosesAt = computeJoinClosesAt(dateTime, cutoff);
+
   const validateStep = (current = step): string | null => {
     if (current === 'create') {
       const vTitle = Validation.outingTitle(form.title);
@@ -83,6 +88,10 @@ export function CreateOutingScreen({ navigation }: any) {
       const vDate = Validation.outingDate(fmtDate(dateTime), fmtTime(dateTime));
       if (!vDate.isValid) return vDate.error;
       if (!validNewOutingDate(dateTime)) return 'Choose a date from tomorrow through six months ahead.';
+      if (endDateTime < dateTime) return 'End date and time must be on or after the start.';
+      if (!joinClosesAt || joinClosesAt.getTime() <= Date.now()) {
+        return 'Join cutoff is already in the past. Choose a shorter window.';
+      }
     }
     if (current === 'access') {
       const vCap = Validation.maxAttendees(validCapacity);
@@ -140,7 +149,10 @@ export function CreateOutingScreen({ navigation }: any) {
       if (__DEV__ && !currentUserUid) {
         const groupInvitees = (showInviteBlock ? selectedGroupIds : []).flatMap(id => groupMembers[id] || []);
         const { outingId } = createLocalOuting({
-          title: form.title.trim(), activity: form.activity, date: fmtDate(dateTime), time: fmtTime(dateTime), startTime: dateTime.toISOString(),
+          title: form.title.trim(), activity: form.activity, date: fmtDate(dateTime), time: fmtTime(dateTime),
+          startTime: dateTime.toISOString(),
+          endTime: endDateTime.toISOString(),
+          joinClosesAt: joinClosesAt?.toISOString(),
           location: savedVenue(form.location), outingDetails: form.outingDetails.trim(), max: validCapacity,
           visibility: 'public', joinMode: access === 'public_open' ? 'instant' : 'host_review',
           newGroupName: form.groupName.trim() || `${form.title.trim()} Crew`,
@@ -163,6 +175,7 @@ export function CreateOutingScreen({ navigation }: any) {
         invited_user_ids: showInviteBlock ? invitedUsers : [],
         invited_group_ids: showInviteBlock ? selectedGroupIds : [],
       });
+      await setOutingScheduleOptions(outingId, endDateTime, joinClosesAt).catch(() => undefined);
       let uploadedCoverUrl: string | undefined;
       if (coverPhoto?.uri) {
         const uploaded = await uploadMedia(coverPhoto.uri, undefined, 'posts', {
@@ -268,8 +281,21 @@ export function CreateOutingScreen({ navigation }: any) {
             )}
 
             <View style={{ marginTop: 20 }}>
-              <Label t={t}>When</Label>
-              <OutingCalendar date={dateTime} onChange={setDateTime} />
+              <Label t={t}>When (date & time range)</Label>
+              <OutingCalendar
+                rangeMode
+                date={dateTime}
+                endDate={endDateTime}
+                onRangeChange={(start, end) => {
+                  setDateTime(start);
+                  setEndDateTime(end);
+                }}
+              />
+            </View>
+
+            <View style={{ marginTop: 18 }}>
+              <Label t={t}>Close joining by</Label>
+              <JoinCutoffPicker start={dateTime} value={cutoff} onChange={setCutoff} />
             </View>
 
             <View style={{ marginTop: 16 }}>

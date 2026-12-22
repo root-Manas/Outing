@@ -1,3 +1,5 @@
+import { getMapboxToken } from './mapboxConfig.ts';
+
 const pinPattern = /^(?:(.+?)\s+@\s+)?([+-]?\d{1,3}(?:\.\d+)?)\s*,\s*([+-]?\d{1,3}(?:\.\d+)?)$/;
 
 function mapsPathTarget(url: URL) {
@@ -118,6 +120,42 @@ export async function searchVenue(value: string): Promise<{ label: string; latit
   }
   const { NativeModules } = require('react-native') as typeof import('react-native');
   type Result = { label: string; latitude: number; longitude: number };
+  const token = getMapboxToken();
+  if (token && text.length >= 2) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      let proximityParam = '';
+      try {
+        const { useAppStore } = require('../../store/appStore.ts') as typeof import('../../store/appStore.ts');
+        const profile = useAppStore.getState()?.profile;
+        if (typeof profile?.longitude === 'number' && typeof profile?.latitude === 'number'
+          && Number.isFinite(profile.longitude) && Number.isFinite(profile.latitude)) {
+          proximityParam = `&proximity=${encodeURIComponent(`${profile.longitude},${profile.latitude}`)}`;
+        }
+      } catch {
+      }
+      const endpoint = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(text)}.json?limit=8&autocomplete=true&fuzzyMatch=true&types=poi,address,place,locality,neighborhood${proximityParam}&access_token=${encodeURIComponent(token)}`;
+      const response = await fetch(endpoint, { signal: controller.signal });
+      if (response.ok) {
+        const json = await response.json();
+        const features = Array.isArray(json?.features) ? json.features : [];
+        const mapped = features
+          .map((item: any) => {
+            const center = Array.isArray(item?.center) ? item.center : [];
+            const lng = Number(center[0]);
+            const lat = Number(center[1]);
+            const label = typeof item?.place_name === 'string' ? item.place_name.trim() : typeof item?.text === 'string' ? item.text.trim() : '';
+            return label && Number.isFinite(lat) && Number.isFinite(lng) ? { label, latitude: lat, longitude: lng } : null;
+          })
+          .filter((item: Result | null): item is Result => !!item);
+        if (mapped.length > 0) return mapped;
+      }
+    } catch {
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let results: Result[];
   try {

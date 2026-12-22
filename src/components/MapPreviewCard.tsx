@@ -4,6 +4,8 @@ import { showAppAlert } from './AppDialog.tsx';
 import { useTheme } from '../theme/ThemeContext.tsx';
 import { Sans } from './Wordmark.tsx';
 import { venueMapsUrl } from '../features/outings/outingVenue.ts';
+import { mapTileUrl } from '../features/outings/mapboxConfig.ts';
+import { GmapsPin } from './outings/GmapsPin.tsx';
 import { reverseGeocodePlace } from '../features/outings/locationService.ts';
 
 const TILE_SIZE = 256;
@@ -41,7 +43,8 @@ export function MapPreviewCard({
   showFooter?: boolean;
   embedded?: boolean;
 }) {
-  const { t } = useTheme();
+  const { t, theme } = useTheme();
+  const isDark = theme === 'dark';
   const [boxWidth, setBoxWidth] = useState(0);
   const [tileErrors, setTileErrors] = useState(0);
   const [resolvedLabel, setResolvedLabel] = useState('');
@@ -75,15 +78,15 @@ export function MapPreviewCard({
       for (let col = 0; col < 3; col++) {
         const tx = ((cx + (col - 1)) % n + n) % n;
         list.push({
-          key: `${zoom}-${tx}-${ty}`,
-          uri: `https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png`,
+          key: `${zoom}-${tx}-${ty}-${isDark ? 'd' : 'l'}`,
+          uri: mapTileUrl(zoom, tx, ty, isDark),
           col,
           row,
         });
       }
     }
     return { tiles: list, offsetX: TILE_SIZE + dx, offsetY: TILE_SIZE + dy };
-  }, [latitude, longitude, zoom, valid]);
+  }, [latitude, longitude, zoom, valid, isDark]);
 
   if (!valid) return null;
 
@@ -146,82 +149,76 @@ export function MapPreviewCard({
             position: 'absolute',
             left: '50%',
             top: '50%',
-            marginLeft: -16,
-            marginTop: -30,
+            marginLeft: -13,
+            marginTop: -31,
             alignItems: 'center',
           }}
         >
+          <GmapsPin />
+        </View>
+
+        {embedded && (
           <View
             style={{
-              width: 32,
-              height: 32,
-              borderRadius: 16,
-              borderWidth: 2.5,
-              borderColor: t.inv,
-              backgroundColor: t.invBg,
-              alignItems: 'center',
-              justifyContent: 'center',
+              position: 'absolute',
+              right: 10,
+              bottom: 10,
+              paddingHorizontal: 10,
+              paddingVertical: 5,
+              borderRadius: 8,
+              borderWidth: 2,
+              borderBottomWidth: 3,
+              borderColor: t.borderHi,
+              backgroundColor: t.surface,
             }}
           >
-            <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: t.inv }} />
+            <Sans size={11} weight="700" color={t.text}>Open Maps ↗</Sans>
           </View>
-          <View style={{ width: 4, height: 8, backgroundColor: t.invBg, marginTop: -2 }} />
-        </View>
-
-        <View
-          style={{
-            position: 'absolute',
-            left: 8,
-            bottom: 8,
-            paddingHorizontal: 6,
-            paddingVertical: 2,
-            borderRadius: 4,
-            backgroundColor: 'rgba(255,255,255,0.88)',
-          }}
-        >
-          <Sans size={9} weight="600" color="#000000">© OpenStreetMap</Sans>
-        </View>
-
-        <View
-          style={{
-            position: 'absolute',
-            right: 10,
-            bottom: 10,
-            paddingHorizontal: 10,
-            paddingVertical: 5,
-            borderRadius: 8,
-            borderWidth: 2,
-            borderBottomWidth: 3,
-            borderColor: t.borderHi,
-            backgroundColor: t.surface,
-          }}
-        >
-          <Sans size={11} weight="700" color={t.text}>Open in Maps</Sans>
-        </View>
+        )}
       </Pressable>
 
-      {showFooter && !embedded && (
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            paddingHorizontal: 12,
-            paddingVertical: 8,
-            borderTopWidth: 2,
-            borderTopColor: t.borderHi,
-            backgroundColor: t.surface,
-            gap: 8,
-          }}
-        >
-          <Sans size={12} weight="700" color={t.text} numberOfLines={1} style={{ flex: 1 }}>
-            {(needsResolve ? resolvedLabel : label) || `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`}
-          </Sans>
-          <Sans size={11} color={t.textMute}>
-            {latitude.toFixed(4)}, {longitude.toFixed(4)}
-          </Sans>
-        </View>
-      )}
+      {showFooter && !embedded && (() => {
+        const displayTitle = (needsResolve ? resolvedLabel : label) || `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+        const parts = displayTitle.split(',').map((p) => p.trim()).filter(Boolean);
+        const heading = parts[0] || displayTitle;
+        const sub = parts.slice(1).join(', ') || `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+        return (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingHorizontal: 14,
+              paddingVertical: 11,
+              borderTopWidth: 2,
+              borderTopColor: t.borderHi,
+              backgroundColor: t.surface,
+              gap: 10,
+            }}
+          >
+            <View style={{ flex: 1, gap: 2 }}>
+              <Sans size={13} weight="700" color={t.text} numberOfLines={1}>{heading}</Sans>
+              <Sans size={11} color={t.textMute} numberOfLines={1}>{sub}</Sans>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${heading} in Maps`}
+              onPress={openMaps}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 8,
+                borderWidth: 2,
+                borderBottomWidth: 3,
+                borderColor: t.borderHi,
+                backgroundColor: t.invBg,
+              }}
+            >
+              <Sans size={11} weight="700" color={t.inv}>Open Maps ↗</Sans>
+            </Pressable>
+          </View>
+        );
+      })()}
     </View>
   );
 }

@@ -28,6 +28,7 @@ import { useTransientNotice } from '../../hooks/useTransientNotice';
 import { PlaceLink } from '../../components/PlaceLink.tsx';
 import { MapPreviewCard } from '../../components/MapPreviewCard.tsx';
 import { outingVenue, venueCoordinates } from '../../features/outings/outingVenue.ts';
+import { isOutingFinished, outingEndMs } from '../../features/outings/outingCheckIn.ts';
 
 export function OutingsScreen({ navigation }: any) {
   const { t } = useTheme();
@@ -68,6 +69,7 @@ export function OutingsScreen({ navigation }: any) {
   const cityFallback = useApproximateCity(owner, preferences.enabled && !profile.city?.trim()
     && !(Number.isFinite(profile.latitude) && Number.isFinite(profile.longitude)));
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const posts = useAppStore(s => s.posts);
   const extra = useInterestOutings(owner, profile.activities, preferences.weights, personal, refreshVersion);
   const extraById = useMemo(() => new Map(extra.map(card => [card.id, card])), [extra]);
   const candidates = useMemo(() => {
@@ -77,7 +79,7 @@ export function OutingsScreen({ navigation }: any) {
     return Array.from(byId.values());
   }, [outings, extra, personal]);
   const activityCatalog = useActivityCatalog(candidates.map(item => item.activity));
-  const upcoming = useMemo(() => candidates.filter(o => outingStart(o).getTime() >= now
+  const upcoming = useMemo(() => candidates.filter(o => outingEndMs(o) + 4 * 3600_000 >= now
     && canBrowseOuting(o, currentUserId, outingParticipants[o.id]?.[currentUserId] ?? extraById.get(o.id)?.viewerStatus, owner, invitations.has(o.id))),
     [candidates, now, invitations, currentUserId, outingParticipants, owner, extraById]);
   const deviceCoordinates = useHomeCoordinates();
@@ -148,6 +150,24 @@ export function OutingsScreen({ navigation }: any) {
     }
   }
 
+  const recapOuting = useMemo(() => {
+    if (!owner) return undefined;
+    const myPostedOutingIds = new Set(
+      posts
+        .filter((p) => (p.authorUserId ? p.authorUserId === owner : p.user === 'You') && p.outingId && p.outingPhase === 'post')
+        .map((p) => p.outingId!),
+    );
+    return outings.find((o) => {
+      if (myPostedOutingIds.has(o.id)) return false;
+      if (!isOutingFinished(o, now)) return false;
+      const elapsed = now - outingStart(o).getTime();
+      if (elapsed > 72 * 3600_000) return false;
+      const isHost = o.hostUserId ? o.hostUserId === owner : o.createdBy === currentUserId;
+      const myStatus = outingParticipants[o.id]?.[currentUserId];
+      return isHost || myStatus === 'attended';
+    });
+  }, [outings, outingParticipants, posts, currentUserId, owner, now]);
+
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Header wordmark />
@@ -171,6 +191,23 @@ export function OutingsScreen({ navigation }: any) {
 
         <FlatList
           data={visibleOutings}
+          ListHeaderComponent={recapOuting ? (
+            <View style={{ marginBottom: sp.md }}>
+              <NeoCard
+                onPress={() => navigation.navigate('FeedTab', { recapOutingId: recapOuting.id })}
+                style={{ padding: sp.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, backgroundColor: t.surfaceHigh }}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Sans size={10} weight="700" color={t.textMute} style={{ letterSpacing: 0.8 }}>POST-OUTING RECAP</Sans>
+                  <Syne size={15} numberOfLines={1} style={{ color: t.text }}>How was {recapOuting.title}?</Syne>
+                  <Sans size={12} color={t.textSub}>Share a moment for +20 XP</Sans>
+                </View>
+                <View style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, borderWidth: 2, borderColor: t.borderHi, backgroundColor: t.surface }}>
+                  <Sans size={12} weight="700" color={t.text}>Post →</Sans>
+                </View>
+              </NeoCard>
+            </View>
+          ) : null}
           onViewableItemsChanged={viewport.onViewableItemsChanged}
           keyExtractor={item => String(item.id)}
           initialNumToRender={4}
