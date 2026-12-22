@@ -1,6 +1,6 @@
 /* global AbortSignal */
-const repository = 'https://github.com/root-Manas/cinder-4821';
-const endpoint = 'https://api.github.com/repos/root-Manas/cinder-4821/releases/latest';
+const repository = 'https://github.com/root-Manas/Outing';
+const endpoint = 'https://api.github.com/repos/root-Manas/Outing/releases/latest';
 
 module.exports = async function download(req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -11,7 +11,7 @@ module.exports = async function download(req, res) {
   let destination = repository + '/releases';
   let version;
   try {
-    const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'cinder-4821-downloads' };
+    const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'outing-downloads' };
     if (process.env.GITHUB_TOKEN) headers.Authorization = 'Bearer ' + process.env.GITHUB_TOKEN;
     const response = await fetch(endpoint, {
       headers,
@@ -21,7 +21,7 @@ module.exports = async function download(req, res) {
       const release = await response.json();
       const match = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/.exec(release.tag_name);
       if (match && !release.draft && !release.prerelease) {
-        const name = match[1] === '1.0.3' ? 'cinder-1.0.3.apk' : 'cinder-4821-' + match[1] + '.apk';
+        const name = 'Outing-' + match[1] + '.apk';
         if (release.assets?.some(asset => asset.name === name && asset.state === 'uploaded' && asset.size > 0)) {
           version = match[1];
           destination = repository + '/releases/download/' + match[0] + '/' + name;

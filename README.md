@@ -1,37 +1,80 @@
 # Outing
 
-Outing is a React Native app for finding nearby activities and organizing them with other people. Members can host or join outings, share posts and stories, and keep in touch through direct and group chat. [Download the Android app](https://getouting.vercel.app/download).
+**Find your people. Make a plan nearby.**
 
-## Run on Android
+Outing is a React Native community app for discovering local activities, hosting plans, sharing moments, and chatting with people nearby.
 
-Use Node.js 22.11 or later, pnpm 10.25.0, and an Android development environment with a connected device or emulator. From the repository root, install the dependencies and start Metro.
+[![Download for Android](https://img.shields.io/badge/Download-Android_APK-111111?style=for-the-badge)](https://getouting.vercel.app/download)
+[![Releases](https://img.shields.io/badge/GitHub-Releases-111111?style=for-the-badge)](https://github.com/root-Manas/Outing/releases)
+
+<p align="center">
+  <img src="docs/media/showcase-banner.png" alt="Outing mobile screens: Home, Outing Details, Feed, and Profile" width="100%" />
+</p>
+
+## App walkthrough
+
+<p align="center">
+  <img src="docs/media/outing-walkthrough.gif" alt="Animated walkthrough of Outing screens from launch to profile" width="300" />
+</p>
+
+## Key features
+
+- **Local outings**: Browse nearby plans by category, date, or city. Host outings with a drag-range date and time picker, Mapbox pin selection, join cutoffs, and cover art.
+- **Verified check-ins and XP**: Check in with one tap (`I'm Here`) when an outing starts to earn XP, climb levels, unlock badges, and tag posts as pre-outing or verified recap.
+- **Feed and stories**: Publish posts, photos, videos, and 24-hour stories with reactions, comments, saves, and outing links.
+- **Search and discovery**: Filter outings, groups, and members by activity or name, and follow people directly from results.
+- **Direct and group chat**: Message hosts and outing groups in real time with typing indicators, read receipts, and photo sharing.
+- **Safety and moderation**: Automated media and text moderation checks uploads before publishing, backed by block and report controls.
+
+## Screen gallery
+
+| Home & Outings | Outing Details | Create Outing |
+| :---: | :---: | :---: |
+| <img src="docs/media/home.png" alt="Home outings feed" width="220" /> | <img src="docs/media/outing-details.png" alt="Outing details and map preview" width="220" /> | <img src="docs/media/create-outing.png" alt="Create outing calendar and form" width="220" /> |
+
+| Feed & Stories | Feed Composer | Search & Discover |
+| :---: | :---: | :---: |
+| <img src="docs/media/feed.png" alt="Community feed and stories" width="220" /> | <img src="docs/media/feed-composer.png" alt="Feed post composer" width="220" /> | <img src="docs/media/search.png" alt="Search outings and people" width="220" /> |
+
+| Chat | Profile & XP | Splash |
+| :---: | :---: | :---: |
+| <img src="docs/media/chat.png" alt="Direct and group chat list" width="220" /> | <img src="docs/media/profile.png" alt="User profile with XP and badges" width="220" /> | <img src="docs/media/splash.png" alt="Outing splash screen" width="220" /> |
+
+## Tech stack
+
+- **Mobile**: React Native 0.84, React 19, TypeScript, Zustand, Mapbox maps and geocoding
+- **Backend**: Supabase (Postgres, PostGIS, Row Level Security, RPCs, Edge Functions, Storage, Realtime)
+- **Web & Deep Links**: Vercel (`share-site`) serving `/`, `/download`, `/android-version.json`, and `/s/*` share previews
+- **Notifications**: Firebase Cloud Messaging (Android)
+
+## Project structure
+
+| Area | Path |
+| --- | --- |
+| Outing screens and logic | [src/pages/outings](src/pages/outings), [src/features/outings](src/features/outings) |
+| Feed and stories | [src/pages/feed](src/pages/feed), [src/features/feed](src/features/feed) |
+| Search and chat | [src/pages/search](src/pages/search), [src/pages/chat](src/pages/chat) |
+| Profile and settings | [src/pages/profile](src/pages/profile) |
+| Backend migrations and functions | [supabase/migrations](supabase/migrations), [supabase/functions](supabase/functions) |
+| Web landing and share links | [share-site](share-site) |
+
+## Run locally
+
+Use Node.js 22.11 or later, pnpm 10.25.0, and the Android SDK with a connected device or emulator.
 
 ```powershell
 pnpm install --frozen-lockfile
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-For a new checkout, set the mobile Supabase URL and anonymous key in the local environment file. Keep signing credentials and server keys outside the mobile configuration. [.env.example](.env.example)
+Set your Supabase URL, anon key, and Mapbox public token in `.env` ([.env.example](.env.example)), then start Metro and run Android:
 
 ```powershell
 pnpm start
+pnpm run android:device
 ```
 
-In a second terminal, run `pnpm run android:device` to build and launch the debug app for the connected device. The signed release includes its JavaScript bundle and runs independently of Metro.
-
-## Find the code
-
-| Area | Entry points |
-| --- | --- |
-| Outings | Discover by activity or date, create an outing, manage access and view the roster. [Outing screens](src/pages/outings) |
-| Feed | Browse the ranked feed, open comments, edit saved posts, and publish posts or stories. [Feed screens](src/pages/feed) · [Feed data](src/features/feed) |
-| Discovery and chat | Find people and activities, invite contacts, and exchange direct or group messages. [Search](src/pages/search) · [Chat](src/pages/chat) |
-| Profile | View posts and edit a profile. Account settings contain credential and privacy controls. Device preferences contain appearance and notification settings. [Profile screens](src/pages/profile) |
-| Backend and web | Supabase handles authentication, database functions and access policies. Edge Functions handle media access and push delivery. The Vercel site serves share links and the Android download. [Database migrations](supabase/migrations) · [Edge Functions](supabase/functions) · [Share site](share-site) |
-
 ## Verify changes
-
-Run these from the repository root. Jest exercises the mobile code with mocked platform services. SQL regression tests run separately against a local Supabase database.
 
 ```powershell
 pnpm run typecheck
@@ -39,16 +82,10 @@ pnpm run lint
 pnpm exec jest --runInBand
 ```
 
-With Docker running and the local Supabase stack configured, run `pnpm exec supabase start`, then `pnpm exec supabase test db --local`. [SQL tests](supabase/tests)
+## Android release
 
-### PostGIS status
+Signed Android releases are published directly under [GitHub Releases](https://github.com/root-Manas/Outing/releases) as `Outing-X.Y.Z.apk` and served at `https://getouting.vercel.app/download`.
 
-Production uses PostGIS geography columns for profiles, groups, outings and posts. The compatibility migration prepares feed, nearby-outing and venue-pin functions to work after moving PostGIS to the `extensions` schema. As of December 1, 2026, the extension remains in `public` and the `spatial_ref_sys` advisor finding is open. [Compatibility migration](supabase/migrations/20261201000006_postgis_move_compatibility.sql)
+## License
 
-## Publish an Android update
-
-1. Set the three-part version in `package.json`, verify the changes, and merge the reviewed release commit into `main`.
-2. Build the unsigned production APK from that commit with `APP_ENV=production` and `OUTING_UNSIGNED_APK=1`. Attach it as `candidate.apk` to the private `candidate-vX.Y.Z` prerelease at that exact commit.
-3. Run the manual signing workflow on `main` with the candidate's lowercase SHA-256. The workflow checks the commit, version, application ID and candidate digest before signing. [Signing workflow](.github/workflows/sign-android.yml)
-4. Download the `signed-apk` artifact, verify its signing certificate against the previous trusted release, and publish the signed bytes as `cinder-4821-X.Y.Z.apk` under the stable `vX.Y.Z` tag in the Cinder distribution repository. [Cinder releases](https://github.com/root-Manas/cinder-4821/releases)
-5. Download the APK through the landing site and compare its SHA-256 with the signed artifact. The site resolves the latest stable release by tag and asset name. [Download handler](share-site/api/download.js)
+The compiled Outing app is free to download and use. All rights to the source code and assets are reserved. See [LICENSE](LICENSE) for full terms.
