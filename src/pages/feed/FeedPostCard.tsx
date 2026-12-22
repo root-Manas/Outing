@@ -257,6 +257,9 @@ export const FeedPostCard = React.memo(function FeedPostCard({
             onPress={() => onOpenOuting(taggedOuting.id)}
             style={styles.flexOne}
           >
+            <Sans size={10} weight="700" color={t.textMute} style={{ letterSpacing: 0.6, marginBottom: 2 }}>
+              {post.outingPhase === 'post' ? 'RECAP ✓' : 'PRE-OUTING'}
+            </Sans>
             <Syne size={14} style={{ color: t.text }}>{taggedOuting.title}</Syne>
             <Sans size={11} color={t.textSub}>
               {taggedOuting.date} · {taggedOuting.time} · {taggedOuting.attendees} going
@@ -276,6 +279,9 @@ export const FeedPostCard = React.memo(function FeedPostCard({
           style={[styles.outingCard, { backgroundColor: t.surfaceHigh }]}
         >
           <View style={styles.flexOne}>
+            <Sans size={10} weight="700" color={t.textMute} style={{ letterSpacing: 0.6, marginBottom: 2 }}>
+              {post.outingPhase === 'post' ? 'RECAP ✓' : 'PRE-OUTING'}
+            </Sans>
             <Syne size={14} style={{ color: t.text }}>Tagged outing</Syne>
             <Sans size={11} color={t.textSub}>Tap to view outing details</Sans>
           </View>

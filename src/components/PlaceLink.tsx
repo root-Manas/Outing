@@ -24,17 +24,19 @@ export function PlaceLink({ value, label, coords, size = 13, color, style }: Pro
   const destination = pin || value?.trim() || label?.trim();
   const baseTitle = destination ? outingVenue(label?.trim() || value?.trim() || destination).label : '';
   const parsedCoords = coords ?? (destination ? venueCoordinates(destination) : undefined);
+  const parsedLat = parsedCoords?.latitude;
+  const parsedLon = parsedCoords?.longitude;
   const needsResolve = /^pinned location$/i.test(baseTitle);
 
   useEffect(() => {
     setResolvedName('');
-    if (!needsResolve || !parsedCoords) return;
+    if (!needsResolve || parsedLat === undefined || parsedLon === undefined) return;
     let active = true;
-    void reverseGeocodePlace(parsedCoords.latitude, parsedCoords.longitude).then((name) => {
+    void reverseGeocodePlace(parsedLat, parsedLon).then((name) => {
       if (active && name) setResolvedName(name);
     });
     return () => { active = false; };
-  }, [needsResolve, parsedCoords?.latitude, parsedCoords?.longitude]);
+  }, [needsResolve, parsedLat, parsedLon]);
 
   if (!destination) return null;
   const title = (needsResolve && resolvedName) ? resolvedName : baseTitle;

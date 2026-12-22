@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, ScrollView, Pressable, Linking, BackHandler } from 'react-native';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { View, ScrollView, Pressable, Linking, BackHandler, Modal, FlatList, KeyboardAvoidingView, Platform, Keyboard } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext.tsx';
 import { NeoBtn } from '../../components/NeoBtn.tsx';
 import { MapPreviewCard } from '../../components/MapPreviewCard.tsx';
@@ -53,7 +53,7 @@ export function OnboardingScreen() {
   }, [owner, offerDeviceSetup]);
   const [recoveringPassword, setRecoveringPassword] = useState(false);
   const [form, setForm] = useState({
-    firstName: '', lastName: '', username: '', email: '', password: '', mobile: '',
+    name: '', username: '', email: '', password: '', mobile: '',
     countryCode: 'IN',
     age: '', gender: 'other', city: '',
     latitude: undefined as number | undefined,
@@ -68,6 +68,7 @@ export function OnboardingScreen() {
   const [isCheckingUsername, setIsCheckingUsername] = useState(false);
   const [isResolvingLocation, setIsResolvingLocation] = useState(false);
   const [countryDropdownOpen, setCountryDropdownOpen] = useState(false);
+  const [countrySearch, setCountrySearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [locationError, setLocationError] = useState<string | null>(null);
   const locating = useRef(false);
@@ -101,6 +102,18 @@ export function OnboardingScreen() {
 
   const toggleAct = (id: string) =>
     set('activities', form.activities.includes(id) ? form.activities.filter((x) => x !== id) : [...form.activities, id]);
+
+  const filteredCountries = useMemo(() => {
+    const query = countrySearch.trim().toLowerCase();
+    const options = getCountryOptions();
+    if (!query) return options;
+    return options.filter(
+      (country) =>
+        country.label.toLowerCase().includes(query) ||
+        country.dialCode.toLowerCase().includes(query) ||
+        country.code.toLowerCase().includes(query)
+    );
+  }, [countrySearch]);
 
   const selectedCountry: CountryOption = (step === 2 || step === 3) && form.countryCode !== 'IN'
     ? getCountryOptions().find(country => country.code === form.countryCode) || {code:'IN', label:'India', dialCode:'+91'}
@@ -175,8 +188,10 @@ export function OnboardingScreen() {
 
     setIsSending(true);
     setError(null);
+    const [firstName = '', ...restName] = form.name.trim().split(/\s+/);
+    const lastName = restName.join(' ');
     const { error: signUpErr, errorCode: signUpCode, signedIn } = await signUpWithEmailPassword({
-      firstName: form.firstName, lastName: form.lastName,
+      firstName, lastName,
       email: form.email, password: form.password, mobile: parsedSignupPhone!.number,
     });
     if (signUpErr) {
@@ -210,8 +225,7 @@ export function OnboardingScreen() {
     const parsedProfilePhone = profile.mobile ? phoneTools().parsePhoneNumberFromString(profile.mobile) : null;
     setForm((prev) => ({
       ...prev,
-      firstName: profile.firstName || prev.firstName,
-      lastName: profile.lastName || prev.lastName,
+      name: profile.name || [profile.firstName, profile.lastName].filter(Boolean).join(' ') || prev.name,
       username: profile.username || prev.username,
       countryCode: parsedProfilePhone?.country || prev.countryCode,
       mobile: parsedProfilePhone?.nationalNumber || profile.mobile?.replace(/\D/g, '') || prev.mobile,
@@ -322,19 +336,19 @@ export function OnboardingScreen() {
   );
 
   const renderSplash = () => (
-    <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 48 }}>
-      <View style={{ backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 5, borderColor: t.borderHi, borderRadius: 16, padding: 24 }}>
-        <Syne size={56} style={{ color: t.text, marginBottom: 14 }}>Outing.</Syne>
-        <View style={{ width: 56, height: 3, backgroundColor: t.borderHi, marginBottom: 20 }} />
-        <Sans size={17} weight="500" color={t.textSub} style={{ lineHeight: 26, marginBottom: 32 }}>
-          Real plans, real people. Meet up nearby.
-        </Sans>
-        <NeoBtn full invert onPress={() => { next(); }}>Get Started</NeoBtn>
-        <View style={{ height: 12 }} />
-        <NeoBtn full onPress={() => { setStep(99); }}>Log in</NeoBtn>
-      </View>
+    <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 48 }}>
+      <Syne size={64} style={{ color: t.text, marginBottom: 16 }}>Outing.</Syne>
+      <View style={{ width: 56, height: 3, backgroundColor: t.text, marginBottom: 24 }} />
+      <Sans size={17} weight="400" color={t.textMute} style={{ lineHeight: 30, marginBottom: 48 }}>
+        Find your people. Make a plan nearby.
+      </Sans>
+      <NeoBtn full invert onPress={() => { next(); }}>Get Started</NeoBtn>
+      <View style={{ height: 14 }} />
+      <Pressable onPress={() => { setStep(99); }} style={{ alignItems: 'center', paddingVertical: 8 }}>
+        <Sans size={14} weight="700" color={t.text}>Already have an account? Log in</Sans>
+      </Pressable>
       <View style={{ marginTop: 18 }}>
-        <Sans size={12} color={t.textMute} style={{ textAlign: 'center' }}>Free to join · Community-first</Sans>
+        <Sans size={12} color={t.textDim} style={{ textAlign: 'center' }}>Free to join · Community-first</Sans>
       </View>
     </View>
   );
@@ -376,24 +390,16 @@ export function OnboardingScreen() {
   };
 
   const renderName = () => {
-    const vFirst = Validation.name(form.firstName);
-    const vLast = Validation.name(form.lastName);
+    const vName = Validation.name(form.name);
     return (
       <View style={{ padding: 24, paddingTop: 40 }}>
         <Syne size={32} style={{ color: t.text, marginBottom: 8 }}>What shall{'\n'}we call you?</Syne>
         <Sans size={14} color={t.textMute} style={{ marginBottom: 28, lineHeight: 23 }}>This is how you'll appear across Outing.</Sans>
-        <View style={{ flexDirection: 'row', gap: 12 }}>
-          <View style={{ flex: 1 }}>
-            <SLabel>First Name</SLabel>
-            <NeoInput value={form.firstName} onChangeText={(v) => set('firstName', v)} placeholder="First" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <SLabel>Last Name</SLabel>
-            <NeoInput value={form.lastName} onChangeText={(v) => set('lastName', v)} placeholder="Last" />
-          </View>
-        </View>
+        <SLabel>Name</SLabel>
+        <NeoInput value={form.name} onChangeText={(v) => set('name', v)} placeholder="Your name" autoCapitalize="words" />
+        {form.name.length > 0 && !vName.isValid && <Sans size={11} color={t.danger} style={{ marginTop: 6 }}>{vName.error}</Sans>}
         <View style={{ height: 24 }} />
-        <NeoBtn full onPress={next} disabled={!vFirst.isValid || !vLast.isValid}>Continue →</NeoBtn>
+        <NeoBtn full onPress={next} disabled={!vName.isValid}>Continue →</NeoBtn>
       </View>
     );
   };
@@ -402,7 +408,7 @@ export function OnboardingScreen() {
     const vEmail = Validation.email(form.email);
     const vPass = Validation.password(form.password);
     return (
-      <View style={{ padding: 24, paddingTop: 40 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 24, paddingTop: 40, paddingBottom: 40 }}>
         <Syne size={32} style={{ color: t.text, marginBottom: 8 }}>Secure your{'\n'}account.</Syne>
         <Sans size={14} color={t.textMute} style={{ marginBottom: 28, lineHeight: 23 }}>Email, password, and contact details for your Outing account.</Sans>
 
@@ -418,28 +424,78 @@ export function OnboardingScreen() {
         <View style={{ height: 16 }} />
         <SLabel>Phone Number</SLabel>
         <Pressable
-          onPress={() => setCountryDropdownOpen((prev) => !prev)}
+          accessibilityRole="button"
+          accessibilityLabel="Select country code"
+          onPress={() => {
+            Keyboard.dismiss();
+            setCountrySearch('');
+            setCountryDropdownOpen(true);
+          }}
           style={{ backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 3.5, borderColor: t.borderHi, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 12, marginBottom: 10 }}
         >
           <Sans size={14} weight="700" color={t.text}>{selectedCountry.label} ({selectedCountry.dialCode})</Sans>
-          <Sans size={11} color={t.textMute}>Tap to change country</Sans>
+          <Sans size={11} color={t.textMute}>Tap to search country</Sans>
         </Pressable>
-        {countryDropdownOpen ? (
-          <ScrollView style={{ borderWidth: 2, borderColor: t.borderHi, borderRadius: 10, marginBottom: 10, maxHeight: 220 }}>
-            {getCountryOptions().map((country) => (
-              <Pressable
-                key={country.code}
-                onPress={() => {
-                  set('countryCode', country.code);
-                  setCountryDropdownOpen(false);
-                }}
-                style={{ backgroundColor: form.countryCode === country.code ? t.surfaceHigh : t.surface, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: 1, borderTopColor: t.border }}
-              >
-                <Sans size={13} weight="600" color={t.text}>{country.label} ({country.dialCode})</Sans>
-              </Pressable>
-            ))}
-          </ScrollView>
-        ) : null}
+        <Modal
+          visible={countryDropdownOpen}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setCountryDropdownOpen(false)}
+        >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={{ flex: 1, backgroundColor: 'rgba(17,17,17,0.45)', justifyContent: 'center', padding: 20 }}
+          >
+            <Pressable
+              style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
+              onPress={() => setCountryDropdownOpen(false)}
+            />
+            <View style={{ backgroundColor: t.bg, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, borderRadius: 14, maxHeight: '75%', overflow: 'hidden' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 2, borderBottomColor: t.borderHi, backgroundColor: t.surface }}>
+                <Sans size={15} weight="700" color={t.text}>Select Country</Sans>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Close country picker"
+                  onPress={() => setCountryDropdownOpen(false)}
+                  style={{ paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1.5, borderColor: t.borderHi, borderRadius: 8, backgroundColor: t.surfaceHigh }}
+                >
+                  <Sans size={12} weight="700" color={t.text}>Close</Sans>
+                </Pressable>
+              </View>
+              <View style={{ padding: 12, borderBottomWidth: 1.5, borderBottomColor: t.border, backgroundColor: t.surface }}>
+                <NeoInput
+                  value={countrySearch}
+                  onChangeText={setCountrySearch}
+                  placeholder="Search country or code (e.g. India, +91)"
+                />
+              </View>
+              <FlatList
+                data={filteredCountries}
+                keyExtractor={(item) => item.code}
+                keyboardShouldPersistTaps="handled"
+                style={{ maxHeight: 320 }}
+                ListEmptyComponent={
+                  <View style={{ padding: 20, alignItems: 'center' }}>
+                    <Sans size={13} color={t.textMute}>No matching country found.</Sans>
+                  </View>
+                }
+                renderItem={({ item: country }) => (
+                  <Pressable
+                    onPress={() => {
+                      set('countryCode', country.code);
+                      setCountryDropdownOpen(false);
+                      setCountrySearch('');
+                    }}
+                    style={{ backgroundColor: form.countryCode === country.code ? t.surfaceHigh : t.surface, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: t.border, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}
+                  >
+                    <Sans size={13} weight={form.countryCode === country.code ? '700' : '600'} color={t.text}>{country.label}</Sans>
+                    <Sans size={13} weight="700" color={t.textMute}>{country.dialCode}</Sans>
+                  </Pressable>
+                )}
+              />
+            </View>
+          </KeyboardAvoidingView>
+        </Modal>
         <NeoInput
           value={form.mobile}
           onChangeText={(v) => set('mobile', v.replace(/\D/g, '').slice(0, 15))}
@@ -463,7 +519,7 @@ export function OnboardingScreen() {
             <Sans size={13} color={t.textMute}>Already have an account? <Sans size={13} weight="700" color={t.text}>Log in</Sans></Sans>
           </Pressable>
         </View>
-      </View>
+      </ScrollView>
     );
   };
 
@@ -581,14 +637,17 @@ export function OnboardingScreen() {
   const steps = [renderSplash, renderName, renderAccount, renderIdentity, renderContactLoc, renderActivities];
 
   return (
-    <View style={{ flex: 1, backgroundColor: t.bg }}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={{ flex: 1, backgroundColor: t.bg }}
+    >
       {step > 0 && progressBar}
       {steps[step]()}
       {owner && step === 5 && offerDeviceSetup && (
         <PermissionGate owner={owner} onClose={() => setOfferDeviceSetup(false)} />
       )}
 
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

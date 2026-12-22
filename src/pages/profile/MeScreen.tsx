@@ -257,7 +257,9 @@ export function MeScreen() {
           </View>
         )}
         onPost={id => navigation.navigate('SharedItem', { kind: 'post', id })}
-        onOuting={id => navigation.navigate('SharedItem', { kind: 'outing', id })}
+        onOuting={id => useAppStore.getState().outings.some(o => o.id === id)
+          ? navigation.navigate('OutingDetails', { outingId: id })
+          : navigation.navigate('SharedItem', { kind: 'outing', id })}
         onPerson={id => navigation.navigate('UserDetails', { userUid: id })}
         onMyOutings={() => navigation.navigate('MyOutings')}
       />

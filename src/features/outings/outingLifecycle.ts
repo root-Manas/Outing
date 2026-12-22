@@ -44,6 +44,19 @@ export async function setOutingCover(outingId: number, coverUrl: string): Promis
   if (error && error.code !== 'PGRST202') throw error;
 }
 
+export async function setOutingScheduleOptions(
+  outingId: number,
+  endTime?: Date | null,
+  joinClosesAt?: Date | null,
+): Promise<void> {
+  const { error } = await supabase.rpc('set_outing_schedule_options_v1', {
+    p_outing: outingId,
+    p_end_time: endTime ? endTime.toISOString() : null,
+    p_join_closes_at: joinClosesAt ? joinClosesAt.toISOString() : null,
+  });
+  if (error && error.code !== 'PGRST202') throw error;
+}
+
 export interface EditOutingInput {
   outing_id: number;
   title: string;

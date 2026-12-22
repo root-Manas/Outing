@@ -317,7 +317,7 @@ export function ProfileRankSection({
 
 const styles = StyleSheet.create({
   container: { paddingHorizontal: 18, gap: 14, paddingBottom: 14 },
-  rankCard: { borderRadius: 16, borderWidth: 2, borderBottomWidth: 5, overflow: 'hidden' },
+  rankCard: { borderRadius: 16, borderWidth: 2, overflow: 'hidden' },
   rankTop: {
     flexDirection: 'row',
     alignItems: 'center',

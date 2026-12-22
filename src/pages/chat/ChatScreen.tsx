@@ -94,6 +94,7 @@ export function ChatScreen({ route, navigation }: any) {
           key={`${active.type}:${active.id}`}
           initialDraft={active.type === 'user' && active.id === routeUserUid && typeof route?.params?.draft === 'string'
             ? route.params.draft : undefined}
+          initialDisplayName={typeof route?.params?.displayName === 'string' ? route.params.displayName : undefined}
           type={active.type}
           id={active.id}
           onBack={closeThread}

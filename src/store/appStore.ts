@@ -127,6 +127,7 @@ export interface Post {
   mediaUrl?: string;
   mediaKind?: 'image' | 'video';
   outingId?: number;
+  outingPhase?: 'pre' | 'post';
   geoTagged?: boolean;
   postArea?: PostArea;
   likedByUser?: boolean;
@@ -134,6 +135,8 @@ export interface Post {
 
 export interface Outing extends EventItem {
   startTime?: string;
+  endTime?: string;
+  joinClosesAt?: string;
   coverUrl?: string;
   venuePoint?: { latitude: number; longitude: number };
   discoveryOnly?: boolean;
@@ -215,12 +218,15 @@ export interface NotificationItem {
   read: boolean;
   userId?: number;
   outingId?: number;
+  outingPhase?: 'pre' | 'post';
   groupId?: number;
   chatId?: number;
 }
 
 interface CreateOutingPayload {
   startTime?: string;
+  endTime?: string;
+  joinClosesAt?: string;
   title: string;
   activity: string;
   date: string;
@@ -266,6 +272,8 @@ interface ProfileSummary {
 
 interface UpdateOutingPayload {
   startTime?: string;
+  endTime?: string;
+  joinClosesAt?: string;
   title: string;
   activity: string;
   date: string;
@@ -1209,6 +1217,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       group: targetGroup?.name || 'Outing Group',
       groupId: targetGroup?.id || targetGroupId,
       startTime: payload.startTime,
+      endTime: payload.endTime,
+      joinClosesAt: payload.joinClosesAt,
       date: payload.date,
       time: payload.time,
       location: payload.location,
@@ -1341,6 +1351,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       title: payload.title.trim(),
       activity: payload.activity,
       startTime: payload.startTime,
+      endTime: payload.endTime ?? outing.endTime,
+      joinClosesAt: payload.joinClosesAt ?? outing.joinClosesAt,
       date: payload.date,
       time: payload.time,
       location: payload.location.trim(),
@@ -1759,7 +1771,9 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     const targetUid = resolveUserRef(state, targetId);
     if (uid !== state.currentUserId) return -1;
     const existing = state.directConversations.find((conversation) =>
-      conversation.userId === targetUid || (!!targetUserUid && conversation.targetUserUid === targetUserUid),
+      targetUserUid
+        ? conversation.targetUserUid === targetUserUid
+        : conversation.userId === targetUid && !conversation.targetUserUid,
     );
     if (existing) return existing.id;
     return -1;
@@ -1772,7 +1786,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     if (uid !== state.currentUserId) return -1;
     if (!targetUserUid) return -1;
     let existing = state.directConversations.find((c) =>
-      c.userId === targetUid || (!!targetUserUid && c.targetUserUid === targetUserUid),
+      c.targetUserUid === targetUserUid || (!c.targetUserUid && c.userId === targetUid),
     );
     if (existing) return existing.id;
 
@@ -2490,6 +2504,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           text: post.text,
           activity_id: post.activity,
           outing_id: post.outingId,
+          outing_phase: post.outingPhase ?? null,
           media_url: post.mediaUrl,
           media_kind: post.mediaKind,
           location_name: post.location,
@@ -2918,12 +2933,23 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     const sequence = ++feedRequestSequence;
     const isCurrent = () => sequence === feedRequestSequence && revision === accountRevision && get().session?.user?.id === sessionUserId;
     const request = (async (): Promise<FeedFetchResult> => {
-      let { data, error } = await withAuthRetry(() => supabase.rpc('get_feed_v1', {
+      let { data, error } = await withAuthRetry(() => supabase.rpc('get_feed_v2', {
         p_user_id: sessionUserId,
         p_lat: lat ?? null,
         p_lng: lng ?? null,
         p_radius_m: 20000,
       }));
+      if (!isCurrent()) return 'superseded';
+      if (error && (error as any).code === 'PGRST202') {
+        const v1Fallback = await withAuthRetry(() => supabase.rpc('get_feed_v1', {
+          p_user_id: sessionUserId,
+          p_lat: lat ?? null,
+          p_lng: lng ?? null,
+          p_radius_m: 20000,
+        }));
+        data = v1Fallback.data as any;
+        error = v1Fallback.error as any;
+      }
       if (!isCurrent()) return 'superseded';
       if (error && (error as any).code === 'PGRST202') {
         const fallback = await supabase.rpc('get_feed', {
@@ -2969,6 +2995,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             mediaUrl: normalizeMediaUrl(p.media_url),
             mediaKind: p.media_kind,
             outingId: p.outing_id,
+            outingPhase: p.outing_phase === 'post' ? 'post' : p.outing_phase === 'pre' ? 'pre' : undefined,
           };
         });
         set({ posts: mappedPosts, likedPosts: nextLikedPosts });
@@ -3043,6 +3070,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             host: existing?.host,
             groupId: o.group_id,
             ...localOutingSchedule(o.start_time),
+            endTime: typeof o.end_time === 'string' ? o.end_time : existing?.endTime,
+            joinClosesAt: typeof o.join_closes_at === 'string' ? o.join_closes_at : existing?.joinClosesAt,
             venuePoint: typeof o.venue_latitude === 'number' && Number.isFinite(o.venue_latitude)
               && typeof o.venue_longitude === 'number' && Number.isFinite(o.venue_longitude)
               && Math.abs(o.venue_latitude) <= 90 && Math.abs(o.venue_longitude) <= 180
@@ -3645,6 +3674,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
             group: byId.get(Number(o.id))?.group || 'Group',
             groupId: Number(o.group_id || 0),
             ...schedule,
+            endTime: typeof o.end_time === 'string' ? o.end_time : byId.get(Number(o.id))?.endTime,
+            joinClosesAt: typeof o.join_closes_at === 'string' ? o.join_closes_at : byId.get(Number(o.id))?.joinClosesAt,
             venuePoint: typeof o.venue_latitude === 'number' && typeof o.venue_longitude === 'number'
               ? { latitude: o.venue_latitude, longitude: o.venue_longitude } : undefined,
             location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || 'TBD',
@@ -3774,6 +3805,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
               group: groupName,
               groupId: o.group_id || 0,
               ...schedule,
+              endTime: typeof o.end_time === 'string' ? o.end_time : state.outings.find(previous => previous.id === o.id)?.endTime,
+              joinClosesAt: typeof o.join_closes_at === 'string' ? o.join_closes_at : state.outings.find(previous => previous.id === o.id)?.joinClosesAt,
               venuePoint: typeof o.venue_latitude === 'number' && typeof o.venue_longitude === 'number'
                 ? { latitude: o.venue_latitude, longitude: o.venue_longitude } : undefined,
               location: (typeof o.location_name === 'string' && o.location_name.trim()) || parsed.location || 'TBD',

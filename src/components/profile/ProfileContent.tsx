@@ -4,6 +4,8 @@ import { useIsFocused } from '@react-navigation/native';
 import { useTheme } from '../../theme/ThemeContext.tsx';
 import { Sans, Syne } from '../Wordmark.tsx';
 import { Header } from '../Header.tsx';
+import { LoadingPlaceholder } from '../LoadingPlaceholder.tsx';
+import { NeoCard } from '../NeoCard.tsx';
 import { FeedVideo } from '../feed/FeedVideo.tsx';
 import { outingVenue } from '../../features/outings/outingVenue.ts';
 import {
@@ -112,19 +114,31 @@ function renderProfileRow({
     );
   if (item.kind === 'outing')
     return (
-      <Pressable accessibilityRole="button" onPress={() => open(item)} style={[row, { gap: 4 }]}>
-        <Sans size={12} color={t.textMute}>
-          {date(item.stamp)} · {outingRole}
-        </Sans>
-        <Syne style={{ color: t.text }} size={18}>
-          {item.title}
-        </Syne>
-        {!!item.place && <Sans color={t.textSub}>{outingVenue(item.place).label}</Sans>}
-        <Sans size={12} color={t.textMute}>
-          {item.going}
-          {item.max ? ' / ' + item.max : ''} going{item.status === 'cancelled' ? ' · Cancelled' : ''}
-        </Sans>
-      </Pressable>
+      <View style={{ paddingHorizontal: 18, paddingTop: 12 }}>
+        <NeoCard onPress={() => open(item)} style={{ padding: 14, gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: t.invBg }}>
+              <Sans size={11} weight="700" color={t.inv}>{date(item.stamp)}</Sans>
+            </View>
+            <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: t.surfaceHigh, borderWidth: 1.5, borderColor: t.borderHi }}>
+              <Sans size={10} weight="700" color={t.text}>
+                {item.status === 'cancelled' ? 'Cancelled' : outingRole}
+              </Sans>
+            </View>
+          </View>
+          <Syne style={{ color: t.text }} size={17} numberOfLines={2}>
+            {item.title}
+          </Syne>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <Sans size={12} color={t.textSub} numberOfLines={1} style={{ flex: 1 }}>
+              {item.place ? outingVenue(item.place).label : 'Location TBD'}
+            </Sans>
+            <Sans size={12} weight="700" color={t.textMute}>
+              {item.going}{item.max ? ' / ' + item.max : ''} going
+            </Sans>
+          </View>
+        </NeoCard>
+      </View>
     );
   return (
     <View style={[row, { gap: 8 }]}>
@@ -364,7 +378,14 @@ function PagedList({
         })
       }
       ListFooterComponent={
-        loading ? (
+        loading && !items.length ? (
+          <View style={{ paddingHorizontal: 18, paddingTop: 12 }}>
+            <LoadingPlaceholder
+              variant={section === 'Posts' ? 'feed' : section === 'Outings' ? 'outing' : 'list'}
+              label={'Loading ' + section.toLowerCase()}
+            />
+          </View>
+        ) : loading ? (
           <ActivityIndicator
             accessibilityLabel={'Loading ' + section.toLowerCase()}
             color={t.textMute}

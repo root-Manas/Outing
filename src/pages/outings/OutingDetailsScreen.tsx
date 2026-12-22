@@ -1,11 +1,12 @@
-import { socialProofLabel, useOutingSocialProof } from '../../features/outings/useOutingSocialProof.ts';
+import { useOutingSocialProof } from '../../features/outings/useOutingSocialProof.ts';
 import { PlaceLink } from '../../components/PlaceLink.tsx';
 import { MapPreviewCard } from '../../components/MapPreviewCard.tsx';
 import { OutingCalendar } from '../../components/outings/OutingCalendar.tsx';
+import { computeJoinClosesAt, JoinCutoffPicker, resolveCutoffState, type CutoffState } from '../../components/outings/JoinCutoffPicker.tsx';
 import { useOutingViewInterest } from '../../features/outings/useOutingViewInterest.ts';
 import { OutingVenueInput } from '../../components/outings/OutingVenueInput.tsx';
 import { outingVenue, savedVenue, venueCoordinates, venueError } from '../../features/outings/outingVenue.ts';
-import { daysToOutingLabel, localOutingSchedule, outingStart, validNewOutingDate } from '../../features/outings/outingSchedule.ts';
+import { localOutingSchedule, outingStart, validNewOutingDate } from '../../features/outings/outingSchedule.ts';
 import { shareContent } from '../../features/people/shareContent.ts';
 import React, { useEffect, useState } from 'react';
 import { View, ScrollView, Pressable, Modal, TextInput, Image } from 'react-native';
@@ -25,10 +26,12 @@ import { Validation } from '../../lib/validation.ts';
 import { useIsFocused } from '@react-navigation/native';
 import { outingAccess } from '../../features/outings/outingAccess.ts';
 import { leaveOuting, useOutingInvitations, joinOrRsvpOuting, getOutingRequests, reviewOutingRequest } from '../../features/outings/outingAttendance.ts';
+import { checkInSelf, isCheckInWindowOpen, isOutingFinished } from '../../features/outings/outingCheckIn.ts';
+import { readHomeLocationFix } from '../../features/outings/locationService.ts';
 import { useOutingClock } from '../../features/outings/useOutingClock.ts';
 import { useOutingOccupancy } from '../../features/outings/useOutingOccupancy.ts';
 import { useTransientNotice } from '../../hooks/useTransientNotice';
-import { editOuting, setOutingCover } from '../../features/outings/outingLifecycle';
+import { editOuting, setOutingCover, setOutingScheduleOptions } from '../../features/outings/outingLifecycle';
 import { fetchPublicProfile } from '../../features/people/profileService';
 import { initials as toInitials } from '../../lib/format';
 import { rememberOutingCover, useAppStore, type Outing } from '../../store/appStore.ts';
@@ -93,6 +96,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const [messageHost, setMessageHost] = useState(false);
   const [leaveError, setLeaveError] = useState('');
   const [joining, setJoining] = useState(false);
+  const [checkingIn, setCheckingIn] = useState(false);
   const joiningLock = React.useRef(false);
   const [notice, setNotice] = useTransientNotice(2600);
   const reviewLock = React.useRef(false);
@@ -103,10 +107,15 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const [editVisible, setEditVisible] = useState(false);
   const [editBusy, setEditBusy] = useState(false);
   const [loadingChat, setLoadingChat] = useState(false);
+  const [rosterOpenSignal] = useState(0);
+  const scrollRef = React.useRef<ScrollView>(null);
+  const rosterY = React.useRef(0);
   const [editTitle, setEditTitle] = useState('');
   const [editCover, setEditCover] = useState<{ uri: string; fileName?: string; mimeType?: string } | null>(null);
   const [editCoverRemoved, setEditCoverRemoved] = useState(false);
   const [editSchedule, setEditSchedule] = useState(() => new Date());
+  const [editEndSchedule, setEditEndSchedule] = useState(() => new Date());
+  const [editCutoff, setEditCutoff] = useState<CutoffState>({ key: 'start', customAmount: '12', customUnit: 'hours' });
   const [editLocation, setEditLocation] = useState('');
   const [editDetails, setEditDetails] = useState('');
   const [editMax, setEditMax] = useState('10');
@@ -117,11 +126,20 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     invited: invitations.has(outing.id), now });
   const isHost = access?.kind === 'host';
   const hasStarted = outing ? !(outingStart(outing).getTime() > now) : true;
+  const checkInOpen = outing ? isCheckInWindowOpen(outing, now) : false;
+  const outingFinished = outing ? isOutingFinished(outing, now) : false;
+  const canViewAttendees = !!sessionUid && !!outing && (
+    isHost
+    || (outing.visibility === 'public' && outing.joinMode === 'instant')
+    || status === 'confirmed'
+    || status === 'attended'
+  );
+  const joiningClosed = !!(outing?.joinClosesAt && new Date(outing.joinClosesAt).getTime() <= now);
   const [pendingRows, setPendingRows] = useState<{user_id: string; display_name: string}[]>([]);
   const [requestsError, setRequestsError] = useState(false);
   const focused = useIsFocused();
   const [laidOut, setLaidOut] = useState(false);
-  const followedGoing = useOutingSocialProof(sessionUid, focused && outing && access?.kind !== 'private' ? [outing.id] : []).get(outingId);
+  useOutingSocialProof(sessionUid, focused && outing && access?.kind !== 'private' ? [outing.id] : []);
   useOutingViewInterest(sessionUid, outing?.id, outing?.activity,
     focused && !!access && access.kind !== 'private' && !isHost && !hasStarted && !editVisible && !withdrawVisible);
   useEffect(() => {
@@ -161,7 +179,10 @@ export function OutingDetailsScreen({ navigation, route }: any) {
     setEditTitle(outing.title);
     setEditCover(null);
     setEditCoverRemoved(false);
-    setEditSchedule(outingStart(outing));
+    const startDate = outingStart(outing);
+    setEditSchedule(startDate);
+    setEditEndSchedule(outing.endTime ? new Date(outing.endTime) : new Date(startDate.getTime() + 2 * 3600_000));
+    setEditCutoff(resolveCutoffState(startDate, outing.joinClosesAt));
     setEditLocation(outing.location);
     setEditDetails(outing.outingDetails);
     setEditMax(String(outing.max || 0));
@@ -185,6 +206,35 @@ export function OutingDetailsScreen({ navigation, route }: any) {
   const start = outingStart(outing);
   const { date: editDate, time: editTime } = localOutingSchedule(editSchedule.toISOString());
   const withdrawLabel = access.kind === 'joined' ? 'Leave outing' : access.kind === 'pending' ? 'Withdraw request' : 'Decline invitation';
+
+  const handleSelfCheckIn = async () => {
+    if (!outing || checkingIn) return;
+    setCheckingIn(true);
+    try {
+      const loc = await readHomeLocationFix().catch(() => null);
+      const point = loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)
+        ? { latitude: loc.latitude, longitude: loc.longitude }
+        : null;
+      const res = await checkInSelf(outing.id, point);
+      if (res.status === 'attended') {
+        setNotice(`Checked in! +${res.xp || 35} XP earned.`);
+      } else if (res.status === 'already') {
+        setNotice('You are already checked in.');
+      } else if (res.status === 'needs_host') {
+        setNotice('Location too far or GPS off. Ask the host or a mod to check you in.');
+      } else if (res.status === 'too_early') {
+        setNotice('Check-in opens 30 minutes before the outing starts.');
+      } else if (res.status === 'closed') {
+        setNotice('Check-in window has closed.');
+      } else {
+        setNotice('Check-in unavailable.');
+      }
+    } catch {
+      setNotice('Could not check in. Please try again.');
+    } finally {
+      setCheckingIn(false);
+    }
+  };
 
   const confirm = async () => {
     if (joiningLock.current || !access.canJoin) return;
@@ -321,6 +371,15 @@ export function OutingDetailsScreen({ navigation, route }: any) {
       setNotice('Choose a date from tomorrow through six months ahead.');
       return;
     }
+    const editJoinClosesAt = computeJoinClosesAt(editSchedule, editCutoff);
+    if (editEndSchedule < editSchedule) {
+      setNotice('End date and time must be on or after the start.');
+      return;
+    }
+    if (!editJoinClosesAt || editJoinClosesAt.getTime() <= Date.now()) {
+      setNotice('Join cutoff is already in the past. Choose a shorter window.');
+      return;
+    }
     if (!Number.isInteger(max) || max < outing.attendees) {
       setNotice('Capacity must be a whole number and cover all attendees.');
       return;
@@ -348,14 +407,18 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           location, details, private: editVisibility === 'private',
           join_mode: editJoinMode, capacity: max,
         });
+        await setOutingScheduleOptions(outing.id, editEndSchedule, editJoinClosesAt).catch(() => undefined);
         useAppStore.setState((state) => ({
           outings: state.outings.map((item) =>
-            item.id === outing.id ? { ...item, coverUrl: nextCoverUrl } : item,
+            item.id === outing.id
+              ? { ...item, coverUrl: nextCoverUrl, endTime: editEndSchedule.toISOString(), joinClosesAt: editJoinClosesAt.toISOString() }
+              : item,
           ),
         }));
         await useAppStore.getState().syncBackendData({ force: true }).catch(() => undefined);
       } else {
         const result = await updateOuting(outing.id, { title, activity: outing.activity, date: editDate, startTime: editSchedule.toISOString(),
+          endTime: editEndSchedule.toISOString(), joinClosesAt: editJoinClosesAt.toISOString(),
           time: editTime, location, outingDetails: details, visibility: editVisibility, joinMode: editJoinMode, max });
         if (result.error) throw new Error(result.error);
         useAppStore.setState((state) => ({
@@ -395,7 +458,7 @@ export function OutingDetailsScreen({ navigation, route }: any) {
         </View>
       </View>
 
-      <ScrollView onLayout={() => setLaidOut(true)} contentContainerStyle={{ paddingBottom: 110 }} bounces={false} showsVerticalScrollIndicator={false}>
+      <ScrollView ref={scrollRef} onLayout={() => setLaidOut(true)} contentContainerStyle={{ paddingBottom: 110 }} bounces={false} showsVerticalScrollIndicator={false}>
         <View style={{ margin: sp.lg, marginBottom: 0, backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 5, borderColor: t.borderHi, borderRadius: 16, overflow: 'hidden' }}>
           {!!outing.coverUrl && (
             <View style={{ height: 190, backgroundColor: t.surfaceHigh, borderBottomWidth: 2, borderBottomColor: t.borderHi }}>
@@ -421,13 +484,27 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           </View>
         </View>
 
-        <View style={{ margin: sp.lg, marginBottom: 0, gap: 14, backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, borderRadius: 14, padding: sp.md }}>
+        <View style={{ margin: sp.md, marginBottom: 0, gap: 12, backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, borderRadius: 14, padding: sp.md }}>
           <View style={{ gap: 3 }}>
             <Sans size={11} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.8 }}>When</Sans>
             <Sans size={15} weight="600" color={t.text}>
               {start.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}{' at '}
               {start.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+              {outing.endTime ? (() => {
+                const end = new Date(outing.endTime);
+                const sameDay = end.toDateString() === start.toDateString();
+                return sameDay
+                  ? ` – ${end.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
+                  : ` – ${end.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} at ${end.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+              })() : ''}
             </Sans>
+            {outing.joinClosesAt ? (
+              <Sans size={12} color={joiningClosed ? t.danger : t.textMute}>
+                {joiningClosed
+                  ? 'Joining closed'
+                  : `Joining closes ${new Date(outing.joinClosesAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} at ${new Date(outing.joinClosesAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`}
+              </Sans>
+            ) : null}
           </View>
           <View style={{ gap: 8 }}>
             <Sans size={11} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.8 }}>Location</Sans>
@@ -456,9 +533,9 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           </View>
         </View>
 
-        <View style={{ padding: sp.lg, borderBottomWidth: 2, borderBottomColor: t.borderHi }}>
-          <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>Organizer</Syne>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: t.surface, padding: sp.md, borderRadius: 12, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi }}>
+        <View style={{ paddingHorizontal: sp.md, paddingTop: sp.md, paddingBottom: sp.sm, borderBottomWidth: 1, borderBottomColor: t.border }}>
+          <Syne size={15} style={{ color: t.text, marginBottom: sp.xs }}>Organizer</Syne>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: t.surface, padding: 12, borderRadius: 12, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi }}>
             <OrganizerIdentity key={JSON.stringify([sessionUid, outing.hostUserId, isHost, outing.createdBy])}
               lookupUid={sessionUid && !isHost ? outing.hostUserId : undefined}
               name={isHost ? profile.name || profile.username || outing.host || 'You' : outing.host || 'Member'}
@@ -469,35 +546,58 @@ export function OutingDetailsScreen({ navigation, route }: any) {
                 invert
                 disabled={!outing.hostUserId}
                 onPress={() => {
-                  if (outing.hostUserId) navigateToChatThread(navigation, outing.hostUserId);
+                  if (outing.hostUserId) navigateToChatThread(navigation, outing.hostUserId, undefined, outing.host);
                 }}
               >Contact</NeoBtn>
             ) : null}
           </View>
         </View>
 
-        {!!outing.outingDetails?.trim() && <View style={{ padding: sp.lg, borderBottomWidth: 2, borderBottomColor: t.borderHi }}>
-          <Syne size={16} style={{ color: t.text, marginBottom: sp.sm }}>Details</Syne>
-          <Sans size={14} color={t.textSub} style={{ lineHeight: 22 }}>{outing.outingDetails}</Sans>
+        {!!outing.outingDetails?.trim() && <View style={{ paddingHorizontal: sp.md, paddingVertical: sp.sm, borderBottomWidth: 1, borderBottomColor: t.border }}>
+          <Syne size={15} style={{ color: t.text, marginBottom: 4 }}>Details</Syne>
+          <Sans size={14} color={t.textSub} style={{ lineHeight: 21 }}>{outing.outingDetails}</Sans>
         </View>}
 
-        <View style={{ paddingHorizontal: sp.lg, paddingTop: sp.lg, paddingBottom: sp.sm }}>
-          <View style={{ flexDirection: 'row', gap: sp.sm }}>
-            <View style={{ flex: 1, backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, borderRadius: 12, padding: sp.md }}>
-              <Sans size={10} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4 }}>Attendance</Sans>
-              <Syne size={22} style={{ color: t.text }}>{outing.attendees} going</Syne>
-              {!!followedGoing && <Sans size={12} color={t.textSub}>{socialProofLabel(followedGoing)}</Sans>}
+        {!isHost && status === 'confirmed' && checkInOpen && (
+          <View style={{ marginHorizontal: sp.md, marginTop: sp.sm, padding: 12, borderRadius: 12, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, backgroundColor: t.surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Syne size={15} style={{ color: t.text }}>Arrived at the outing?</Syne>
+              <Sans size={12} color={t.textMute}>Self check-in unlocks +35 XP</Sans>
             </View>
-            <View style={{ flex: 1, backgroundColor: t.surface, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, borderRadius: 12, padding: sp.md }}>
-              <Sans size={10} weight="700" color={t.textMute} style={{ textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4 }}>Days to outing</Sans>
-              <Syne size={22} style={{ color: t.text }}>{daysToOutingLabel(start, new Date(now))}</Syne>
-            </View>
+            <NeoBtn small invert disabled={checkingIn} onPress={() => { void handleSelfCheckIn(); }}>
+              {checkingIn ? 'Checking…' : "I'm Here ✓"}
+            </NeoBtn>
           </View>
-        </View>
+        )}
 
-        {!!sessionUid && (isHost || status === 'confirmed' || status === 'attended') &&
-          <OutingRoster key={sessionUid + ':' + outing.id} owner={sessionUid} outing={outing.id}
-            openProfile={uid => navigation.navigate('UserDetails', { userUid: uid })} />}
+        {status === 'attended' && (
+          <View style={{ marginHorizontal: sp.md, marginTop: sp.sm, padding: 12, borderRadius: 12, borderWidth: 2, borderBottomWidth: 4, borderColor: t.borderHi, backgroundColor: t.surfaceHigh, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Syne size={14} style={{ color: t.text }}>Checked in ✓</Syne>
+              <Sans size={12} color={t.textMute}>
+                {outingFinished ? 'Share a verified recap for +20 XP' : 'Verified attendance (+35 XP)'}
+              </Sans>
+            </View>
+            {outingFinished && (
+              <NeoBtn small invert onPress={() => navigation.navigate('Main', { screen: 'FeedTab', params: { recapOutingId: outing.id } })}>
+                Recap →
+              </NeoBtn>
+            )}
+          </View>
+        )}
+
+        {canViewAttendees && (
+          <View onLayout={(e) => { rosterY.current = e.nativeEvent.layout.y; }}>
+            <OutingRoster
+              key={sessionUid + ':' + outing.id}
+              owner={sessionUid!}
+              outing={outing.id}
+              defaultOpen={canViewAttendees}
+              openSignal={rosterOpenSignal}
+              openProfile={uid => navigation.navigate('UserDetails', { userUid: uid })}
+            />
+          </View>
+        )}
 
         {isHost && !hasStarted && (outing.joinMode === 'host_review' || pendingRequests.length > 0 || requestsError) ? (
           <View style={{ padding: sp.lg, borderBottomWidth: 1, borderBottomColor: t.border }}>
@@ -574,9 +674,9 @@ export function OutingDetailsScreen({ navigation, route }: any) {
           {access.canWithdraw && <NeoBtn small invert={!access.canJoin} disabled={joining} onPress={() => {
             setLeaveReason(''); setMessageHost(false); setLeaveError(''); setWithdrawVisible(true);
           }} style={{ flex: 1, borderRadius: 14, minHeight: 44, elevation: 0, shadowOpacity: 0 }}>{withdrawLabel}</NeoBtn>}
-          {access.canJoin ? <NeoBtn small invert disabled={joining} onPress={confirm} style={{ flex: 1, borderRadius: 14, minHeight: 44, elevation: 0, shadowOpacity: 0 }}>
+          {access.canJoin && !joiningClosed ? <NeoBtn small invert disabled={joining} onPress={confirm} style={{ flex: 1, borderRadius: 14, minHeight: 44, elevation: 0, shadowOpacity: 0 }}>
             {joining ? 'Saving…' : access.label}
-          </NeoBtn> : !access.canWithdraw && <Sans size={15} weight="700" style={{ flex: 1, textAlign: 'right', paddingVertical: 10 }} color={t.text}>{access.label}</Sans>}
+          </NeoBtn> : !access.canWithdraw && <Sans size={15} weight="700" style={{ flex: 1, textAlign: 'right', paddingVertical: 10 }} color={joiningClosed ? t.danger : t.text}>{joiningClosed ? 'Joining closed' : access.label}</Sans>}
         </View>
       )}
 
@@ -656,8 +756,20 @@ export function OutingDetailsScreen({ navigation, route }: any) {
                 )}
               </View>
               <View style={{ gap: 7 }}>
-                <Sans size={12} weight="700" color={t.textSub}>Date and time</Sans>
-                <OutingCalendar date={editSchedule} onChange={setEditSchedule} />
+                <Sans size={12} weight="700" color={t.textSub}>Date and time range</Sans>
+                <OutingCalendar
+                  rangeMode
+                  date={editSchedule}
+                  endDate={editEndSchedule}
+                  onRangeChange={(startVal, endVal) => {
+                    setEditSchedule(startVal);
+                    setEditEndSchedule(endVal);
+                  }}
+                />
+              </View>
+              <View style={{ gap: 7 }}>
+                <Sans size={12} weight="700" color={t.textSub}>Close joining by</Sans>
+                <JoinCutoffPicker start={editSchedule} value={editCutoff} onChange={setEditCutoff} />
               </View>
               <View style={{ gap: 7 }}>
                 <Sans size={12} weight="700" color={t.textSub}>Location</Sans>
