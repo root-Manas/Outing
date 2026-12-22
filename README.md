@@ -1,32 +1,49 @@
+<div align="center">
+
+<img src="share-site/public/outing-icon.png" alt="Outing app icon" width="84" height="84" />
+
 # Outing
 
 **Find your people. Make a plan nearby.**
 
-Outing is a React Native community app for discovering local activities, hosting plans, sharing moments, and chatting with people nearby.
+A React Native community app for discovering local activities, hosting plans, sharing moments, and chatting with people nearby.
 
-[![Download for Android](https://img.shields.io/badge/Download-Android_APK-111111?style=for-the-badge)](https://getouting.vercel.app/download)
-[![Releases](https://img.shields.io/badge/GitHub-Releases-111111?style=for-the-badge)](https://github.com/root-Manas/Outing/releases)
+[![Download Outing v1.1.7](https://img.shields.io/badge/Download-Outing_v1.1.7_APK-111111?style=for-the-badge&logo=android&logoColor=white)](https://getouting.vercel.app/download)
+[![GitHub Release](https://img.shields.io/badge/Release-v1.1.7-16a34a?style=for-the-badge&logo=github&logoColor=white)](https://github.com/root-Manas/Outing/releases/tag/v1.1.7)
+[![License](https://img.shields.io/badge/License-Source_Available-525252?style=for-the-badge)](LICENSE)
 
-<p align="center">
-  <img src="docs/media/showcase-banner.png" alt="Outing mobile screens: Home, Outing Details, Feed, and Profile" width="100%" />
-</p>
+<br />
 
-## App walkthrough
+<img src="docs/media/showcase-banner.png" alt="Outing screens: Home, Outing Details, Feed, and Profile" width="100%" />
 
-<p align="center">
-  <img src="docs/media/outing-walkthrough.gif" alt="Animated walkthrough of Outing screens from launch to profile" width="300" />
-</p>
+</div>
 
-## Key features
+---
 
-- **Local outings**: Browse nearby plans by category, date, or city. Host outings with a drag-range date and time picker, Mapbox pin selection, join cutoffs, and cover art.
-- **Verified check-ins and XP**: Check in with one tap (`I'm Here`) when an outing starts to earn XP, climb levels, unlock badges, and tag posts as pre-outing or verified recap.
-- **Feed and stories**: Publish posts, photos, videos, and 24-hour stories with reactions, comments, saves, and outing links.
-- **Search and discovery**: Filter outings, groups, and members by activity or name, and follow people directly from results.
-- **Direct and group chat**: Message hosts and outing groups in real time with typing indicators, read receipts, and photo sharing.
-- **Safety and moderation**: Automated media and text moderation checks uploads before publishing, backed by block and report controls.
+## Walkthrough
+
+<div align="center">
+  <img src="docs/media/outing-walkthrough.gif" alt="Outing app walkthrough" width="290" />
+</div>
+
+---
+
+## Features
+
+| | |
+| --- | --- |
+| **Local outings** | Browse plans by activity, date, or distance. Host outings with a drag-range date and time picker, Mapbox pin selection, join cutoffs, and cover photos. |
+| **Verified check-ins and XP** | Tap **I'm Here** when an outing starts to verify attendance, earn XP, level up, unlock badges, and tag posts as pre-outing or verified recap. |
+| **Feed and stories** | Share text posts, photos, videos, and 24-hour stories with reactions, threaded comments, saves, and outing links. |
+| **Search and discovery** | Filter outings, groups, and members by activity or name, and follow people straight from search results. |
+| **Direct and group chat** | Message hosts and outing groups in real time with typing indicators, read receipts, and photo sharing. |
+| **Content safety** | Automated text and media moderation checks uploads before publishing, backed by block and report controls. |
+
+---
 
 ## Screen gallery
+
+<div align="center">
 
 | Home & Outings | Outing Details | Create Outing |
 | :---: | :---: | :---: |
@@ -40,41 +57,60 @@ Outing is a React Native community app for discovering local activities, hosting
 | :---: | :---: | :---: |
 | <img src="docs/media/chat.png" alt="Direct and group chat list" width="220" /> | <img src="docs/media/profile.png" alt="User profile with XP and badges" width="220" /> | <img src="docs/media/splash.png" alt="Outing splash screen" width="220" /> |
 
+</div>
+
+---
+
 ## Tech stack
 
-- **Mobile**: React Native 0.84, React 19, TypeScript, Zustand, Mapbox maps and geocoding
-- **Backend**: Supabase (Postgres, PostGIS, Row Level Security, RPCs, Edge Functions, Storage, Realtime)
-- **Web & Deep Links**: Vercel (`share-site`) serving `/`, `/download`, `/android-version.json`, and `/s/*` share previews
-- **Notifications**: Firebase Cloud Messaging (Android)
+<p>
+  <img src="https://img.shields.io/badge/React_Native-0.84-111111?style=flat-square&logo=react&logoColor=white" alt="React Native 0.84" />
+  <img src="https://img.shields.io/badge/React-19-111111?style=flat-square&logo=react&logoColor=white" alt="React 19" />
+  <img src="https://img.shields.io/badge/TypeScript-5-111111?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Supabase-Postgres_&_PostGIS-111111?style=flat-square&logo=supabase&logoColor=white" alt="Supabase" />
+  <img src="https://img.shields.io/badge/Mapbox-Maps_&_Geocoding-111111?style=flat-square&logo=mapbox&logoColor=white" alt="Mapbox" />
+  <img src="https://img.shields.io/badge/Vercel-Share_&_Download_Site-111111?style=flat-square&logo=vercel&logoColor=white" alt="Vercel" />
+</p>
 
-## Project structure
+## Repository layout
 
 | Area | Path |
 | --- | --- |
-| Outing screens and logic | [src/pages/outings](src/pages/outings), [src/features/outings](src/features/outings) |
-| Feed and stories | [src/pages/feed](src/pages/feed), [src/features/feed](src/features/feed) |
-| Search and chat | [src/pages/search](src/pages/search), [src/pages/chat](src/pages/chat) |
+| Outing screens and logic | [src/pages/outings](src/pages/outings) · [src/features/outings](src/features/outings) |
+| Feed and stories | [src/pages/feed](src/pages/feed) · [src/features/feed](src/features/feed) |
+| Search and chat | [src/pages/search](src/pages/search) · [src/pages/chat](src/pages/chat) |
 | Profile and settings | [src/pages/profile](src/pages/profile) |
-| Backend migrations and functions | [supabase/migrations](supabase/migrations), [supabase/functions](supabase/functions) |
+| Backend migrations and functions | [supabase/migrations](supabase/migrations) · [supabase/functions](supabase/functions) |
 | Web landing and share links | [share-site](share-site) |
 
-## Run locally
+---
 
-Use Node.js 22.11 or later, pnpm 10.25.0, and the Android SDK with a connected device or emulator.
+## Download Outing
+
+The signed final Android release is **`Outing-1.1.7.apk`** (`v1.1.7`), published on [GitHub Releases](https://github.com/root-Manas/Outing/releases/tag/v1.1.7) and served at [`https://getouting.vercel.app/download`](https://getouting.vercel.app/download).
+
+1. Download `Outing-1.1.7.apk` from [getouting.vercel.app/download](https://getouting.vercel.app/download) or [GitHub Releases](https://github.com/root-Manas/Outing/releases/tag/v1.1.7).
+2. Open the APK on your Android device and allow installation from your browser or file manager if prompted.
+
+---
+
+## Local development
+
+Requires Node.js 22.11+, pnpm 10.25.0, and the Android SDK with a connected device or emulator.
 
 ```powershell
 pnpm install --frozen-lockfile
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Set your Supabase URL, anon key, and Mapbox public token in `.env` ([.env.example](.env.example)), then start Metro and run Android:
+Add your Supabase URL, anon key, and Mapbox public token to `.env` ([.env.example](.env.example)), then run:
 
 ```powershell
 pnpm start
 pnpm run android:device
 ```
 
-## Verify changes
+Run checks:
 
 ```powershell
 pnpm run typecheck
@@ -82,10 +118,8 @@ pnpm run lint
 pnpm exec jest --runInBand
 ```
 
-## Android release
-
-Signed Android releases are published directly under [GitHub Releases](https://github.com/root-Manas/Outing/releases) as `Outing-X.Y.Z.apk` and served at `https://getouting.vercel.app/download`.
+---
 
 ## License
 
-The compiled Outing app is free to download and use. All rights to the source code and assets are reserved. See [LICENSE](LICENSE) for full terms.
+The compiled Outing Android app is free to download and use for personal, non-commercial use. All rights to the source code and assets are reserved. See [LICENSE](LICENSE) for full terms.
