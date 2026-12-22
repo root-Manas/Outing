@@ -1,30 +1,31 @@
-<div align="center">
+<p align="center">
+  <img src="share-site/public/outing-icon.png" alt="Outing app icon" width="84" height="84" />
+</p>
 
-<img src="share-site/public/outing-icon.png" alt="Outing app icon" width="84" height="84" />
+<h1 align="center">Outing</h1>
 
-# Outing
+<p align="center"><strong>Find your people. Make a plan nearby.</strong></p>
 
-**Find your people. Make a plan nearby.**
+<p align="center">A React Native community app for discovering local activities, hosting plans, sharing moments, and chatting with people nearby.</p>
 
-A React Native community app for discovering local activities, hosting plans, sharing moments, and chatting with people nearby.
+<p align="center">
+  <a href="https://getouting.vercel.app/download"><img src="https://img.shields.io/badge/Download-Outing_v1.1.7_APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Download Outing v1.1.7" /></a>
+  <a href="https://github.com/root-Manas/Outing/releases/tag/v1.1.7"><img src="https://img.shields.io/badge/Release-v1.1.7-16a34a?style=for-the-badge&logo=github&logoColor=white" alt="GitHub Release v1.1.7" /></a>
+  <img src="https://img.shields.io/badge/Android-7.0%2B_(API_24_to_36)-111111?style=for-the-badge&logo=android&logoColor=white" alt="Android 7.0+ (API 24 to 36)" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Source_Available-525252?style=for-the-badge" alt="Source Available License" /></a>
+</p>
 
-[![Download Outing v1.1.7](https://img.shields.io/badge/Download-Outing_v1.1.7_APK-111111?style=for-the-badge&logo=android&logoColor=white)](https://getouting.vercel.app/download)
-[![GitHub Release](https://img.shields.io/badge/Release-v1.1.7-16a34a?style=for-the-badge&logo=github&logoColor=white)](https://github.com/root-Manas/Outing/releases/tag/v1.1.7)
-[![License](https://img.shields.io/badge/License-Source_Available-525252?style=for-the-badge)](LICENSE)
-
-<br />
-
-<img src="docs/media/showcase-banner.png" alt="Outing screens: Home, Outing Details, Feed, and Profile" width="100%" />
-
-</div>
+<p align="center">
+  <img src="docs/media/showcase-banner.png" alt="Outing screens: Home, Outing Details, Feed, and Profile" width="100%" />
+</p>
 
 ---
 
 ## Walkthrough
 
-<div align="center">
+<p align="center">
   <img src="docs/media/outing-walkthrough.gif" alt="Outing app walkthrough" width="290" />
-</div>
+</p>
 
 ---
 
@@ -43,8 +44,6 @@ A React Native community app for discovering local activities, hosting plans, sh
 
 ## Screen gallery
 
-<div align="center">
-
 | Home & Outings | Outing Details | Create Outing |
 | :---: | :---: | :---: |
 | <img src="docs/media/home.png" alt="Home outings feed" width="220" /> | <img src="docs/media/outing-details.png" alt="Outing details and map preview" width="220" /> | <img src="docs/media/create-outing.png" alt="Create outing calendar and form" width="220" /> |
@@ -56,8 +55,6 @@ A React Native community app for discovering local activities, hosting plans, sh
 | Chat | Profile & XP | Splash |
 | :---: | :---: | :---: |
 | <img src="docs/media/chat.png" alt="Direct and group chat list" width="220" /> | <img src="docs/media/profile.png" alt="User profile with XP and badges" width="220" /> | <img src="docs/media/splash.png" alt="Outing splash screen" width="220" /> |
-
-</div>
 
 ---
 
@@ -88,6 +85,9 @@ A React Native community app for discovering local activities, hosting plans, sh
 ## Download Outing
 
 The signed final Android release is **`Outing-1.1.7.apk`** (`v1.1.7`), published on [GitHub Releases](https://github.com/root-Manas/Outing/releases/tag/v1.1.7) and served at [`https://getouting.vercel.app/download`](https://getouting.vercel.app/download).
+
+- **Supported Android versions**: Android 7.0 (Nougat, API 24) and newer, targeting Android 16 (API 36)
+- **Architecture**: `arm64-v8a`
 
 1. Download `Outing-1.1.7.apk` from [getouting.vercel.app/download](https://getouting.vercel.app/download) or [GitHub Releases](https://github.com/root-Manas/Outing/releases/tag/v1.1.7).
 2. Open the APK on your Android device and allow installation from your browser or file manager if prompted.

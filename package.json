@@ -12,9 +12,6 @@
     "start": "react-native start",
     "test": "jest",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "seed:test-data": "node scripts/seed-test-data.mjs seed",
-    "seed:test-data:flush": "node scripts/seed-test-data.mjs flush",
-    "smoke:backend:persistence": "node scripts/smoke-backend-persistence.mjs",
     "supabase:function:serve": "supabase functions serve generate-upload-url --env-file .env",
     "supabase:function:deploy": "supabase functions deploy generate-upload-url"
   },
